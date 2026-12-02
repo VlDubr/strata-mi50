@@ -1,0 +1,104 @@
+[
+  {
+    "name": "r2_dec_stream",
+    "env": {
+      "STRATA_LFUSE": "1",
+      "STRATA_SH_STREAM": "1",
+      "STRATA_VERIFY_ASYNC_LAUNCH": "1"
+    }
+  },
+  {
+    "name": "r2_dec_kernels",
+    "env": {
+      "STRATA_SMALL_UNR": "3",
+      "STRATA_GR_Q32_G": "2",
+      "STRATA_GR_Q8_PFS": "1",
+      "STRATA_PLE_BATCH": "1",
+      "STRATA_MMVF_ROWS": "1"
+    }
+  },
+  {
+    "name": "r2_dec_lfuse_no_sh",
+    "env": {
+      "STRATA_LFUSE": "1",
+      "STRATA_SMALL_UNR": "3",
+      "STRATA_GR_Q32_G": "2",
+      "STRATA_GR_Q8_PFS": "1",
+      "STRATA_PLE_BATCH": "1"
+    }
+  },
+  {
+    "name": "r2_combo_pf3072_own",
+    "env": {
+      "STRATA_HIP_PROMPT_F16": "1",
+      "STRATA_GDN_HEAD": "1",
+      "STRATA_GDN_PP": "2",
+      "STRATA_GDN_CONVL2": "2",
+      "STRATA_GDN_NOY": "1",
+      "STRATA_CVEC_FUSE": "1",
+      "STRATA_TOPK_REG_MIN_BLOCKS": "4096",
+      "STRATA_SPLIT_OWN": "1",
+      "STRATA_PF_W16_CACHE_MIB": "auto",
+      "STRATA_LFUSE": "1",
+      "STRATA_SH_STREAM": "1",
+      "STRATA_SMALL_UNR": "3",
+      "STRATA_GR_Q32_G": "2",
+      "STRATA_GR_Q8_PFS": "1",
+      "STRATA_PLE_BATCH": "1",
+      "STRATA_MMVF_ROWS": "1",
+      "STRATA_VERIFY_ASYNC_LAUNCH": "1",
+      "STRATA_PREFILL_TIMING": "1"
+    },
+    "capture_timing": true
+  },
+  {
+    "name": "r2_combo_pf2048",
+    "args": {"--prefill": "2048"},
+    "env": {
+      "STRATA_HIP_PROMPT_F16": "1",
+      "STRATA_GDN_HEAD": "1",
+      "STRATA_GDN_PP": "2",
+      "STRATA_GDN_CONVL2": "2",
+      "STRATA_GDN_NOY": "1",
+      "STRATA_CVEC_FUSE": "1",
+      "STRATA_TOPK_REG_MIN_BLOCKS": "4096",
+      "STRATA_SPLIT_OWN": "1",
+      "STRATA_PF_W16_CACHE_MIB": "auto",
+      "STRATA_LFUSE": "1",
+      "STRATA_SH_STREAM": "1",
+      "STRATA_SMALL_UNR": "3",
+      "STRATA_GR_Q32_G": "2",
+      "STRATA_GR_Q8_PFS": "1",
+      "STRATA_PLE_BATCH": "1",
+      "STRATA_MMVF_ROWS": "1",
+      "STRATA_VERIFY_ASYNC_LAUNCH": "1",
+      "STRATA_PREFILL_TIMING": "1"
+    },
+    "capture_timing": true
+  },
+  {
+    "name": "r2_combo_pf1536",
+    "args": {"--prefill": "1536"},
+    "env": {
+      "STRATA_HIP_PROMPT_F16": "1",
+      "STRATA_GDN_HEAD": "1",
+      "STRATA_GDN_PP": "2",
+      "STRATA_GDN_CONVL2": "2",
+      "STRATA_GDN_NOY": "1",
+      "STRATA_CVEC_FUSE": "1",
+      "STRATA_TOPK_REG_MIN_BLOCKS": "4096",
+      "STRATA_SPLIT_OWN": "1",
+      "STRATA_PF_W16_CACHE_MIB": "auto",
+      "STRATA_LFUSE": "1",
+      "STRATA_SH_STREAM": "1",
+      "STRATA_SMALL_UNR": "3",
+      "STRATA_GR_Q32_G": "2",
+      "STRATA_GR_Q8_PFS": "1",
+      "STRATA_PLE_BATCH": "1",
+      "STRATA_MMVF_ROWS": "1",
+      "STRATA_VERIFY_ASYNC_LAUNCH": "1",
+      "STRATA_PREFILL_TIMING": "1"
+    },
+    "capture_timing": true
+  }
+]

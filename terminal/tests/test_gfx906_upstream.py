@@ -44,6 +44,7 @@ class UpstreamIntegration(unittest.TestCase):
     def test_missing_system_sdk_never_uses_rdna_wheels(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {"ROCM_PATH": directory, "STRATA_ROCM_INDEX": "https://rdna.invalid/"}), \
+                patch.object(setup, "rocm_prefixes", return_value=[Path(directory)]), \
                 patch.object(setup, "run") as run, patch.object(setup, "rocm_index") as index:
             for archs in ("gfx906", ["gfx906"], ["gfx1201", "gfx906"]):
                 with self.subTest(archs=archs), contextlib.redirect_stdout(io.StringIO()) as out, \

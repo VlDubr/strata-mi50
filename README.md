@@ -9,7 +9,7 @@
 
 <p align="center">
   Qwen3.8-Flash-Next on four MI50 32 GB cards:<br>
-  <b>84 tok/s</b> for one user, <b>117–121 tok/s</b> in total for ten users at once, up to <b>262,144 tokens</b> of context.<br>
+  <b>86–88 tok/s</b> for one user, <b>1,520–1,888 tok/s</b> real prefill, <b>113–125 tok/s</b> in total for ten users at once, up to <b>262,144 tokens</b> of context.<br>
   GLM-5.3-Flash (320B) on the same cards: <b>36 tok/s</b>, <b>131,072 tokens</b> of context, four conversations, pictures.
 </p>
 
@@ -61,41 +61,44 @@ architecture on ROCm 10, adds MI50-specific decode speed-ups that keep the outpu
 
 ## Performance
 
-**4x MI50 32 GB, Unsloth UD-Q5_K_XL, engine 0.1.65 (Strata v0.2.19), 2026-11-23.** AMD EPYC 7302, 107 GB RAM, Ubuntu, ROCm 10.0
+**4x MI50 32 GB, Unsloth UD-Q5_K_XL, engine 0.1.72 (Strata v0.2.24), 2026-12-02.** AMD EPYC 7302, 107 GB RAM, Ubuntu, ROCm 10.0
 in the container, GPU DPM level `high`. Qwen3.8-Flash-Next, int8 KV cache, MTP speculative decoding, layer split
-12 / 24 / 36, 8 batch slots with the picture readers. The deployed config adds `STRATA_PW_WITH_BATCH=1`,
-`STRATA_PIPED_MTP=1` and `--batch-mtp` to the parallel profile below:
+12 / 24 / 36, 8 batch slots with the picture readers, all 24,576 experts resident in VRAM with zero prefill borrow on
+all four cards. The deployed config uses `--prefill 2048` and adds `STRATA_LFUSE=1`, `STRATA_SH_STREAM=1`,
+`STRATA_VERIFY_ASYNC_LAUNCH=1`, `STRATA_HIP_PROMPT_F16=1`, `STRATA_GDN_HEAD=1`, `STRATA_GDN_PP=2`,
+`STRATA_GDN_CONVL2=2`, `STRATA_GDN_NOY=1`, `STRATA_CVEC_FUSE=1`, `STRATA_TOPK_REG_MIN_BLOCKS=4096` and
+`STRATA_SPLIT_OWN=1` on top of `STRATA_PW_WITH_BATCH=1`, `STRATA_PIPED_MTP=1` and `--batch-mtp`:
 
 | | Deployed (8 slots, tuned) |
 | --- | ---: |
 | Context per conversation | **262,144** |
-| Decode, 1 request | **84.3 tok/s** (chat 87.0 · code 85.7 · story 80.2) |
-| Decode after a 17.7K-token prompt | 84.7 tok/s |
-| Decode, 10 at once, total | **117.1–120.5 tok/s** |
-| Prefill, real | 1,187 tok/s (17.7K-token document, `cached_tokens` 0) |
+| Decode, 1 request | **86.4 tok/s** (chat 89.6 · code 87.0 · story 82.7; 88.0 without FP16 prefill) |
+| Decode after a 17.7K / 69.5K-token prompt | 85.6 / 75.3 tok/s |
+| Decode, 10 at once, total | **112.8–124.8 tok/s** |
+| Prefill, real | **1,518–1,523 tok/s** (17.7K doc) · **1,888 tok/s** (69.5K doc, `cached_tokens` 0) |
 | Prefill, effective | equal to real: no K/V reuse in these runs |
 
 <details>
 <summary><b>How it was measured, and what was not</b></summary>
 
-- **Solo decode**: four fixed greedy prompts (chat/code/story 500 tokens, a 17.7K-token document 200 tokens), each with
-  a per-run nonce prefix so the conversation cache cannot reuse K/V. The mean of chat/code/story is 84.28 tok/s;
-  decode and prefill come from the engine's own `/metrics` row. Without `STRATA_PW_WITH_BATCH=1` the same workload
-  gives 62.85 tok/s (the batch slots turn the solo path's pipeline overlap off); the flag keeps it on: +33%.
-- **10 at once**: `par_bench.py 10` sends 10 different prompts at once (greedy, streaming, 300 tokens each), two
-  interleaved rounds against the stock config: 117.1/120.5 tuned vs 113.9/113.5 stock (+3–6%). *Total* is all output
-  tokens divided by the wall time from the first send to the last token.
+- **Solo decode**: four fixed greedy prompts (chat/code/story 500 tokens, 2 reps; a 17.7K-token document 200 tokens, 1
+  rep) on fresh container starts with `cached_tokens` 0. `mean3` is 86.28–86.42 tok/s (+2.7% vs v0.2.24 baseline
+  83.90–84.12); with `STRATA_LFUSE=1` + `STRATA_SH_STREAM=1` + `STRATA_VERIFY_ASYNC_LAUNCH=1` alone (default BF16/FP32
+  prompt path), `mean3` reaches **88.00 tok/s** (+4.6%).
+- **10 at once**: `par_bench.py 10` (10 different prompts at once, greedy, streaming, 300 tokens each): 112.8–124.8 tok/s
+  vs 116.6 tok/s baseline. *Total* is all output tokens divided by wall time from first send to last token.
 - **Real prefill**: new prompt tokens per second of prompt processing (`prompt_read / prompt_ms`), `cached_tokens` 0.
+  17.7K cold document jumped from **1,180 to 1,518–1,523 tok/s (+29%)** and a 69.5K cold document ran at **1,888 tok/s**.
   **Effective prefill** counts reused tokens too; with no reuse it equals the real rate.
-- **Exactness**: not asserted across variants this round (the nonce prefix changes the prompt, so hashes differ by
-  design). The v0.2.12 merge's `eqcheck.py` 8/8 parity was measured without nonces.
-- **Not measured**: sampled decoding, more than two rounds per point, long soak, MI60, other models, the split and
-  GLM images on v0.2.19.
-- The v0.2.19 checks and the tuning A/B, with raw payloads and harnesses:
-  [docs/gfx906-results/20261123-mi50x4-v0219](docs/gfx906-results/20261123-mi50x4-v0219/README.md) and
-  [docs/GFX906.md](docs/GFX906.md#upstream-v0219-synchronization-2026-11-22). The 2026-11-08 two-profile round
-  (solo 84.0 / parallel 172.3–181.9 tok/s, engine 0.1.58) is kept in
-  [docs/GFX906.md](docs/GFX906.md#upstream-v0212-synchronization-2026-11-08).
+- **Exactness**: deterministic hashes repeat identically across runs of the deployed config (`chat`, `code`, `story`,
+  `long`); `STRATA_HIP_PROMPT_F16=1` changes prompt rounding bits (same as upstream's RX 6000 / 780M default).
+- **Not measured**: sampled decoding, formal KL gate on MI50 for `STRATA_HIP_PROMPT_F16=1`, long soak, MI60, other
+  models, the split and GLM images on v0.2.24.
+- The v0.2.24 checks and tuning rounds, with raw payloads, phase profiles and harnesses:
+  [docs/gfx906-results/20261202-mi50x4-v0224](docs/gfx906-results/20261202-mi50x4-v0224/README.md) and
+  [docs/GFX906.md](docs/GFX906.md#upstream-v0224-synchronization-2026-12-02). Earlier v0.2.19 (84.3 solo / 1,187
+  real prefill, engine 0.1.65) and v0.2.12 results are kept in
+  [docs/GFX906.md](docs/GFX906.md#upstream-v0219-synchronization-2026-11-22).
 
 </details>
 
