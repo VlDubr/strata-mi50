@@ -39,6 +39,25 @@ Images: `strata-gfx906:0.2.24-mi50` and `strata-gfx906:0.2.24-mi50-vision`.
 - `STRATA_GDN_HEAD=1`, `STRATA_GDN_PP=2`, `STRATA_GDN_CONVL2=2`, `STRATA_GDN_NOY=1`, `STRATA_CVEC_FUSE=1`, `STRATA_TOPK_REG_MIN_BLOCKS=4096`: exact GDN/prefill fusions (`gdn recurrence` 85 → 42 ms).
 - `STRATA_LFUSE=1`, `STRATA_SH_STREAM=1`, `STRATA_VERIFY_ASYNC_LAUNCH=1`: decode launch fusion + concurrent shared-expert HIP stream (+4.6% solo decode on the default prompt path; +2.7% combined with FP16 prefill).
 
+## DFlash2 vs MTP A/B (2026-12-03)
+
+Tested Strata's tuned Qwen3.8-Flash-Next DFlash2 pack (`qwen3.8-flash-next-dflash2.strata1.q4_0-selq4.pack`, 324 MiB, Q4_0 weights + Q4_0 selector codebooks, 564 MiB VRAM on GPU3 with `draft_vocab_cyrillic.bin`, `--draft-fallback none`, graphs captured in ~149 ms on ROCm 10 / `gfx906`) against the deployed MTP config (`r3_pf2048_par8`) and a no-drafter baseline (prompt-lookup only, `--pipeline-windows 2` off). Same deployed stack (`layer_split: "12,24,36"`, `parallel: 8`, `--prefill 2048`, `STRATA_HIP_PROMPT_F16=1`, GDN/decode env flags, `cached_tokens: 0`).
+
+| Mode | mean3 decode | chat / code / story | Drafts accepted (chat / code / story) | 17.7K prefill (real) | 69.5K prefill (real) | 10 clients agg | Notes |
+|---|---:|---|---|---:|---:|---:|---|
+| No drafter (prompt-lookup only) | 35.95–36.55 | 33.5–35.0 / 38.4–38.6 / 35.4–36.1 | 2/12 · 65/129 · 32/81 | 1,602.9–1,604.0 | 1,948.5–1,959.2 | 97.8–107.4 | `--pipeline-windows 2` disabled |
+| DFlash2 `--spec 6 --draft-conf 0.35` | 57.18 | 58.0 / 61.7 / 51.9 | 139/250 (56%) · 316/537 (59%) · 226/447 (51%) | 1,596.1 | 1,437.7 (outlier) | 109.3 | 53.9 / 59.0 dec at 17.7K / 69.5K |
+| DFlash2 `--spec 6 --draft-conf 0.55` | 60.37 | 61.5 / 65.8 / 53.9 | 135/192 (70%) · 299/411 (73%) · 217/344 (63%) | 672.6 (outlier) | 1,954.9 | 105.0 | 57.3 / 52.7 dec at 17.7K / 69.5K |
+| DFlash2 `--spec 6 --draft-conf 0.70` | **60.67** | **61.4 / 67.6 / 53.0** | **134/167 (80%) · 300/379 (79%) · 206/283 (73%)** | 1,602.9 | 1,958.5 | 101.7 | 0/0 drafts at 17.7K & 69.5K (21.3 / 36.7 dec) |
+| DFlash2 `--spec 8 --draft-conf 0.55` | 51.17 | 51.8 / 48.6 / 53.1 | 136/199 (68%) · 303/440 (69%) · 216/350 (62%) | **1,610.9** | **1,959.0** | 106.7 | Wider verify window costs more MoE reads |
+| **MTP (deployed `tuned.json`)** | **86.28–86.42** | **89.7 / 86.9 / 82.5** | **~86–90% (`--spec 2 --spec-min-p 0.8`)** | 1,517.8–1,523.4 | 1,888.1 | **112.8–124.8** | Keeps `--pipeline-windows 2` & `--batch-mtp` |
+
+Why MTP wins decisively (+42% solo decode, higher 10-client throughput) on 4x MI50 layer split:
+1. DFlash2 gathers hidden-state taps from all 4 stages onto GPU3 after each verify window, which architecturally disables `--pipeline-windows 2` (`engine/src/program/generate.cpp`): the 4 cards run sequentially instead of keeping 2 windows in flight across stages.
+2. Wide verify windows (`--spec 6..8`) on MI50 multiply MoE expert reads across 48 layers per step (`--spec 8` regresses from 60.4 to 51.2 tok/s).
+3. Under concurrent load (`parallel: 8`, 4 groups of 2), MTP drafts inside pipelined groups (`--batch-mtp` + `STRATA_PIPED_MTP=1`), whereas DFlash2 does not.
+4. DFlash2's only gains — +4–5% cold prefill (skipping the MTP layer on GPU3: 1,603–1,611 vs 1,518–1,523 tok/s at 17.7K; 1,959 vs 1,888 tok/s at 69.5K), +~1 GiB extra free VRAM on GPU3, and ~40 s faster startup — do not offset −30% decode speed. Production stays on MTP.
+
 ## Not measured
 
 Sampled decoding, KL divergence gate for `STRATA_HIP_PROMPT_F16=1` on MI50 (coherence verified on Russian/English/code/vision/69.5K prompts; deterministic hashes repeat identically across runs of the deployed config), long soak, MI60, other models, and the split / GLM images on v0.2.24.
@@ -47,4 +66,6 @@ Sampled decoding, KL divergence gate for `STRATA_HIP_PROMPT_F16=1` on MI50 (cohe
 
 - `v0224-ab.jsonl` — live baseline, Rounds 1–2, and final verification rows (including `STRATA_PREFILL_TIMING=1` breakdowns).
 - `v0224-r3.jsonl` — Round 3 matrix (solo, 17.7K, 69.5K, 10 concurrent clients, VRAM logs).
-- `v0224_bench.py`, `r1-variants.json`, `r2-variants.json`, `r3_runner.py` — harnesses as run.
+- `v0224-dflash2-real.jsonl` — DFlash2 (`strata1.q4_0-selq4`, 4 variants, confirmed `df2_active: true`) A/B results.
+- `v0224-nodraft.jsonl` — no-drafter (prompt-lookup only, `--pipeline-windows 2` off) baseline captured before enabling `drafting: "dflash2"`.
+- `v0224_bench.py`, `r1-variants.json`, `r2-variants.json`, `r3_runner.py`, `df2_bench.py` — harnesses as run.
