@@ -2,12 +2,12 @@
 
 # strata-mi50 — Development Rules
 
-Version 0.2.24, engine 0.1.72. The public model families are
+Version 0.2.29, engine 0.1.78. The public model families are
 Qwen3.8-Flash-Next and Qwen3.6-35B-A3B. Read **[docs/AI_REFERENCE.md](docs/AI_REFERENCE.md)** for model availability, APIs, hardware limits and
 source-backed claims. Articles and videos should use **[docs/MEDIA_KIT.md](docs/MEDIA_KIT.md)**.
 
 This is a dedicated experimental MI50/MI60 gfx906 fork of `Niko1221/Strata`, synchronized through
-v0.2.24 / `03bb4f48b` (original port: v0.1.30 / `30ec18e`).
+v0.2.29 / `7db50583b` (original port: v0.1.30 / `30ec18e`).
 The working branch is `mi50` of `VlDubr/strata-mi50` (a fork of `Niko1221/Strata`); the gfx906 port and its history
 come from `webzone/strata-gfx906` (branch `gfx906`). Absorb upstream updates with
 reviewed merge commits, never rebasing published fork history or pushing to `upstream`.
@@ -72,7 +72,7 @@ All project documentation and maintenance notes must be written in English. Pres
 
 - **The app** (`app/desktop`, the Tauri shell; `app/host`, the Node host and the web UI). It is for people who do
   not want a terminal. One installer per system ([latest release](https://github.com/Niko1221/Strata/releases/latest)):
-  `Strata-0.2.24-windows-x64-setup.exe`, `Strata-0.2.24-linux-x86_64.AppImage`, `Strata-0.2.24-macos-arm64.dmg`.
+  `Strata-0.2.29-windows-x64-setup.exe`, `Strata-0.2.29-linux-x86_64.AppImage`, `Strata-0.2.28-macos-arm64.dmg`.
   The Windows and Linux installers carry no engine: the app downloads the engine for the graphics card on first
   start, or installs a file the user already has. The Mac dmg keeps its small Metal engine inside.
 - **The Terminal** (`terminal/strata.py`, `terminal/strata_cli/`, `terminal/strata_control/`): the `strata` command.
@@ -146,6 +146,11 @@ Source setup does not make an unsupported model or backend compatible. Strata's 
 - Tests: the Terminal and Control tests are in `terminal/tests/terminal` (`python -m pytest terminal/tests/terminal`). The app's UI
   tests run with `npm test` in `app/host`. Setup's own tests run without a GPU or downloads:
   `python tools/test_setup_<name>.py` (for example `terminal/tools/test_setup_amd.py`, `terminal/tools/test_setup_choices.py`).
+- **Before a merge run the whole check, not the folder you changed:** `python tools/check` (the steps GitHub's "Checks" workflow runs; `--list`
+  names them, `--only STEP` runs one). It covers `terminal/tests` (py-tests), `terminal/serve` (py-serve), `terminal/tools` and `tools`
+  (py-tools), the host's typecheck, tests and build, the config snapshot, the docs checks and the CPU CMake preset. A change to a switch or a
+  default (a model's release, a table, a source) moves tests in all of those folders: running only `terminal/tests/terminal` let a red check
+  through for weeks. See [CONTRIBUTING.md](.github/CONTRIBUTING.md#run-the-whole-check-before-you-merge) for the Windows and macOS side.
 - Keep the docs' style: plain words, short sentences, written for non-technical users first. Give measured numbers
   with what they were measured on. Make no claim without a measurement.
 
