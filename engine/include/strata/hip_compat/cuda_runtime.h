@@ -36,6 +36,9 @@
 #define cudaErrorMemoryAllocation hipErrorOutOfMemory
 #define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
 #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
+#define cudaErrorStreamCaptureInvalidated hipErrorStreamCaptureInvalidated   // MFlashKV launch_status
+#define cudaErrorNotSupported hipErrorNotSupported                           // MFlashKV cuda_error
+#define cudaErrorInvalidDevice hipErrorInvalidDevice                         // MFlashKV cuda_error
 #define cudaError_t hipError_t
 #define cudaEventCreate hipEventCreate
 #define cudaEventCreateWithFlags hipEventCreateWithFlags
@@ -82,6 +85,7 @@
 #define cudaHostRegisterMapped hipHostRegisterMapped
 #define cudaHostRegisterPortable hipHostRegisterPortable
 #define cudaHostRegisterReadOnly hipHostRegisterReadOnly
+#define cudaHostRegisterIoMemory hipHostRegisterIoMemory   // MFlashKV maps the target doorbell page as IO memory
 #define cudaHostUnregister hipHostUnregister
 #define cudaLaunchHostFunc hipLaunchHostFunc
 #define cudaMalloc hipMalloc

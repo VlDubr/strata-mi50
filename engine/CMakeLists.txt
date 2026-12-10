@@ -797,6 +797,12 @@ target_link_libraries(strata-plan PRIVATE strata_plan)
 # Only built when a GPU backend is on, so the Phase 1 targets keep working without a toolkit.
 strata_gpu_engine()
 
+# ---- MFlashKV: opt-in experimental NVMe / O_DIRECT 4 KiB SSD KV-cache offload (MiniMax MFlashKV) ----
+# OFF builds nothing new and defines nothing. ON (with a GPU backend) builds the standalone strata_mflashkv
+# static library + its test, links it into strata_core (hence strata), and into strata-dsv41 when that is on.
+option(STRATA_ENABLE_MFLASHKV "Enable experimental MiniMax MFlashKV SSD KV-cache offload" OFF)
+strata_mflashkv()
+
 strata_cpu_kernels()
 
 # ---- plan v0.3 P6: the i-quant models' CPU experts (IQ2_XS / IQ3_XXS files) ----
@@ -1074,6 +1080,9 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     target_link_libraries(strata-dsv41 PRIVATE strata_prefill strata_dsv41_kernels ${_strata_gpu_runtime_target} ${_strata_gpu_blas_target})
     find_package(Threads REQUIRED)
     target_link_libraries(strata-dsv41 PRIVATE Threads::Threads)
+    if(STRATA_ENABLE_MFLASHKV AND TARGET strata_mflashkv)   # the DeepSeek engine path shares the SSD KV store
+      target_link_libraries(strata-dsv41 PRIVATE strata_mflashkv)
+    endif()
     if(WIN32 AND STRATA_ENABLE_HIP)   # cudaMemGetInfo is the DXGI-budgeted hip_compat::mem_get_info (src/core/device.cu): on a Strix Halo the
       # carve-out is not all the GPU may use, and the engine sizes its expert tiers by what the budget says is free
       target_link_libraries(strata-dsv41 PRIVATE strata_core)

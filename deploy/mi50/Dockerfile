@@ -26,13 +26,18 @@ RUN python3 -m venv .venv \
 
 # 0.2.19: no llama.cpp download any more; the engine builds against the vendored ggml at the fork's pin
 # (engine/third_party/strata-ggml, commit 3cf03257), so no -DSTRATA_GGML_DIR is needed.
+# STRATA_ENABLE_MFLASHKV=ON compiles the opt-in NVMe/O_DIRECT KV store (strata-dsv41 --kv-ssd, docs Phase 3);
+# default OFF: without it the engine refuses --kv-ssd and nothing changes.
+ARG STRATA_ENABLE_MFLASHKV=OFF
+ARG BUILD_JOBS
 
 RUN cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
         -DSTRATA_PORTABLE=ON -DSTRATA_BUILD_TESTS=OFF \
+        -DSTRATA_ENABLE_MFLASHKV=${STRATA_ENABLE_MFLASHKV} \
         -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ \
         -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_PREFIX_PATH=/opt/rocm \
-    && cmake --build build -j "$(nproc)" --target strata
+    && cmake --build build -j "${BUILD_JOBS:-$(nproc)}" --target strata
 
 # Stamp the engine the way setup.py's build_engine_hip() does, so setup reuses it instead of building the
 # deprecated fork wave64 backend. setup.py lives in terminal/ now: its ROOT is /opt/strata/terminal and it

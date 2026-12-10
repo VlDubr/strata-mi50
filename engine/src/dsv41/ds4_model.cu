@@ -3964,7 +3964,8 @@ struct Model::Impl {
         if (o.verbose) std::fprintf(stderr, "ds4: loaded in %.1f s\n%s", (now_ms() - t0) / 1000.0, describe().c_str());
         if (chunk > 0) (void) pick_flow_min();   // (the startup line)
         if (g.glm5) g5_stream_setup();
-        reset();
+        if (!build_slot_identity(err)) return false;
+        if (!reset_checked(err)) return false;
         start_warm();
         return true;
     }
@@ -7419,7 +7420,44 @@ struct Model::Impl {
         return sqs.empty() || s == sq_bound ? toks : sqs[(size_t) s].toks;
     }
 
-    void reset() {
+    std::string gpu_reset_err_;
+    bool gpu_dirty(std::string& err) const {
+        err = gpu_reset_err_;
+        return !gpu_reset_err_.empty();
+    }
+
+    bool reset_checked(std::string& err) {
+        if (!gpu_reset_err_.empty()) {
+            err = gpu_reset_err_;
+            return false;
+        }
+        cudaError_t fail_ce = cudaSuccess;
+        auto note_ce = [&](cudaError_t ce) {
+            if (ce != cudaSuccess && fail_ce == cudaSuccess) fail_ce = ce;
+        };
+        for (Layer& l0 : L)
+            for (int m = 0; m < l0.nm; ++m) {
+                Layer& l = member(l0, m);
+                Dev& d = devs[(size_t) l.dev];
+                note_ce(cudaSetDevice(d.id));
+                if (l.win) note_ce(cudaMemsetAsync(l.win, 0, (size_t) g.win * win_rb(), d.st));
+                if (l.k_state) {
+                    const size_t DI = (size_t) g.kda_heads * g.kda_hd;
+                    note_ce(cudaMemsetAsync(l.k_state, 0, DI * g.kda_hd * 4, d.st));
+                    note_ce(cudaMemsetAsync(l.k_conv, 0, 9 * DI * 4, d.st));
+                }
+                if (l.c_kv) note_ce(cudaMemsetAsync(l.c_kv, 0, (size_t) l.ratio * g.hd * 4, d.st));
+                if (l.c_score) note_ce(cudaMemsetAsync(l.c_score, 0, (size_t) l.ratio * g.hd * 4, d.st));
+            }
+        for (Dev& d : devs) {
+            note_ce(cudaSetDevice(d.id));
+            note_ce(cudaStreamSynchronize(d.st));
+        }
+        if (fail_ce != cudaSuccess) {
+            gpu_reset_err_ = std::string("GPU reset failed: ") + cudaGetErrorString(fail_ce);
+            err = gpu_reset_err_;
+            return false;
+        }
         pos = 0;
         mtp_fill = 0;
         toks.clear();
@@ -7427,24 +7465,12 @@ struct Model::Impl {
         slot_held = false;
         for (Check& c0 : ck) c0.pos = -1;
         mk.clear();
-        for (Layer& l0 : L)
-            for (int m = 0; m < l0.nm; ++m) {
-                Layer& l = member(l0, m);
-                Dev& d = devs[(size_t) l.dev];
-                cudaSetDevice(d.id);
-                if (l.win) cudaMemsetAsync(l.win, 0, (size_t) g.win * win_rb(), d.st);
-                if (l.k_state) {
-                    const size_t DI = (size_t) g.kda_heads * g.kda_hd;
-                    cudaMemsetAsync(l.k_state, 0, DI * g.kda_hd * 4, d.st);
-                    cudaMemsetAsync(l.k_conv, 0, 9 * DI * 4, d.st);
-                }
-                if (l.c_kv) cudaMemsetAsync(l.c_kv, 0, (size_t) l.ratio * g.hd * 4, d.st);
-                if (l.c_score) cudaMemsetAsync(l.c_score, 0, (size_t) l.ratio * g.hd * 4, d.st);
-            }
-        for (Dev& d : devs) {
-            cudaSetDevice(d.id);
-            cudaStreamSynchronize(d.st);
-        }
+        return true;
+    }
+
+    void reset() {
+        std::string rerr;
+        (void) reset_checked(rerr);
     }
 
     // the state at pos into checkpoint `slot` (the window rings and the compressors' partial groups: the rest of the
@@ -7578,36 +7604,72 @@ struct Model::Impl {
     }
 
     bool restore(int64_t limit) {
+        if (!gpu_reset_err_.empty()) return false;
         const int b = best_check(limit);
         if (b < 0) return false;
         const Check& c = check_at(b);
-        for (size_t i = 0; i < L.size(); ++i)
-            for (int m = 0; m < L[i].nm; ++m) {   // (a group's members hold the same state: the lead's copy)
+        cudaError_t fail_ce = cudaSuccess;
+        bool copy_ok = true;
+        auto note_ce = [&](cudaError_t ce) -> bool {
+            if (ce == cudaSuccess) return true;
+            if (fail_ce == cudaSuccess) fail_ce = ce;
+            copy_ok = false;
+            return false;
+        };
+        std::vector<bool> queued(devs.size(), false);
+        for (size_t i = 0; i < L.size() && copy_ok; ++i)
+            for (int m = 0; m < L[i].nm && copy_ok; ++m) {   // (a group's members hold the same state: the lead's copy)
                 Layer& l = member(L[i], m);
                 Dev& d = devs[(size_t) l.dev];
-                cudaSetDevice(d.id);
+                if (!note_ce(cudaSetDevice(d.id))) break;
                 if (l.i_kg != nullptr && i < c.kg.size() && !c.kg[i].empty()) {
                     const size_t rb = (size_t) 2 * g.ix_hd, n = c.kg[i].size() / rb;
-                    for (size_t r = 0; r < n; ++r)
-                        cudaMemcpyAsync(l.i_kg + (size_t) ((c.pos - (int64_t) n + (int64_t) r) & (glm5::kKgRing - 1)) * rb, c.kg[i].data() + r * rb, rb * 2,
-                                        cudaMemcpyHostToDevice, d.st);
+                    if (n > 0) queued[(size_t) l.dev] = true;
+                    for (size_t r = 0; r < n && copy_ok; ++r)
+                        note_ce(cudaMemcpyAsync(
+                            l.i_kg + (size_t) ((c.pos - (int64_t) n + (int64_t) r) & (glm5::kKgRing - 1)) * rb,
+                            c.kg[i].data() + r * rb, rb * 2, cudaMemcpyHostToDevice, d.st));
+                    if (!copy_ok) break;
                 }
                 if (l.k_state != nullptr) {
+                    queued[(size_t) l.dev] = true;
                     const size_t ns = glm5_state_floats(), nc = glm5_conv_floats();
-                    cudaMemcpyAsync(l.k_state, c.kda[i].data(), ns * 4, cudaMemcpyHostToDevice, d.st);
-                    cudaMemcpyAsync(l.k_conv, c.kda[i].data() + ns, nc * 4, cudaMemcpyHostToDevice, d.st);
+                    if (!note_ce(cudaMemcpyAsync(l.k_state, c.kda[i].data(), ns * 4, cudaMemcpyHostToDevice, d.st)) ||
+                        !note_ce(cudaMemcpyAsync(l.k_conv, c.kda[i].data() + ns, nc * 4, cudaMemcpyHostToDevice, d.st)))
+                        break;
                 }
                 if (l.win == nullptr) continue;
-                cudaMemcpyAsync(l.win, c.win[i].data(), c.win[i].size(), cudaMemcpyHostToDevice, d.st);
+                queued[(size_t) l.dev] = true;
+                if (!note_ce(cudaMemcpyAsync(l.win, c.win[i].data(), c.win[i].size(), cudaMemcpyHostToDevice, d.st)))
+                    break;
                 if (l.c_kv) {
-                    cudaMemcpyAsync(l.c_kv, c.comp[2 * i].data(), c.comp[2 * i].size() * 4, cudaMemcpyHostToDevice, d.st);
-                    cudaMemcpyAsync(l.c_score, c.comp[2 * i + 1].data(), c.comp[2 * i + 1].size() * 4,
-                                    cudaMemcpyHostToDevice, d.st);
+                    if (!note_ce(cudaMemcpyAsync(l.c_kv, c.comp[2 * i].data(), c.comp[2 * i].size() * 4,
+                                                 cudaMemcpyHostToDevice, d.st)) ||
+                        !note_ce(cudaMemcpyAsync(l.c_score, c.comp[2 * i + 1].data(), c.comp[2 * i + 1].size() * 4,
+                                                 cudaMemcpyHostToDevice, d.st)))
+                        break;
                 }
             }
-        for (Dev& d : devs) {
-            cudaSetDevice(d.id);
-            cudaStreamSynchronize(d.st);
+        // Drain every device stream and confirm queued copies finished before reset() may touch ck/mk buffers.
+        bool drain_ok = true;
+        for (size_t di = 0; di < devs.size(); ++di) {
+            const cudaError_t ce1 = cudaSetDevice(devs[di].id);
+            const cudaError_t ce2 = cudaStreamSynchronize(devs[di].st);
+            note_ce(ce1);
+            note_ce(ce2);
+            if (queued[di] && (ce1 != cudaSuccess || ce2 != cudaSuccess))
+                drain_ok = false;
+        }
+        if (!copy_ok) {
+            if (!drain_ok) {
+                gpu_reset_err_ = std::string("restore GPU drain failed: ") + cudaGetErrorString(fail_ce);
+                std::fprintf(stderr, "ds4: %s\n", gpu_reset_err_.c_str());
+                return false;
+            }
+            std::fprintf(stderr, "ds4: restore GPU transfer failed (%s)\n", cudaGetErrorString(fail_ce));
+            std::string rerr;
+            (void) reset_checked(rerr);
+            return false;
         }
         pos = c.pos;
         mtp_fill = std::min<int64_t>(mtp_fill, pos);
@@ -7773,11 +7835,22 @@ struct Model::Impl {
         return (uint64_t) off;
     }
 
-    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err) {
+    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr) {
+        if (device_err) *device_err = false;
+        if (!gpu_reset_err_.empty()) {
+            if (device_err) *device_err = true;
+            err = gpu_reset_err_;
+            return false;
+        }
         if (g.glm5) {
             err = "GLM-5.3 keeps no conversation slots";
             return false;
         }
+        auto dev_fail = [&](const std::string& what, cudaError_t ce) -> bool {
+            if (device_err) *device_err = true;
+            err = what + ": " + cudaGetErrorString(ce);
+            return false;
+        };
         size_t off = 0;
         bool wrote = false, ok = false;
         // a load that stops after some of another conversation's state went into the layers leaves a state no
@@ -7826,13 +7899,13 @@ struct Model::Impl {
         std::memcpy(toks_in.data(), data + off, (size_t) n * 4);
         off += (size_t) n * 4;
         for (Dev& d : devs) {   // (their work ends before the state is written over)
-            cudaSetDevice(d.id);
-            cudaStreamSynchronize(d.st);
+            cudaError_t ce = cudaSetDevice(d.id);
+            if (ce != cudaSuccess) return dev_fail("device select", ce);
+            ce = cudaStreamSynchronize(d.st);
+            if (ce != cudaSuccess) return dev_fail("stream sync", ce);
         }
         for (size_t i = 0; i < L.size(); ++i) {
             Layer& l = L[i];
-            const Dev& d = devs[(size_t) l.dev];
-            cudaSetDevice(d.id);
             uint64_t wb = 0, cn = 0;
             if (!room(8)) {
                 err = "the slot is cut short";
@@ -7847,11 +7920,10 @@ struct Model::Impl {
             wrote = true;
             for (int m = 0; m < l.nm; ++m) {
                 Layer& lm = member(l, m);
-                cudaSetDevice(devs[(size_t) lm.dev].id);   // (a tensor-parallel group's members sit on different GPUs: #4350)
-                if (cudaMemcpy(lm.win, data + off, (size_t) wb, cudaMemcpyHostToDevice) != cudaSuccess) {
-                    err = l.name + "window ring: " + cudaGetErrorString(cudaGetLastError());
-                    return false;
-                }
+                cudaError_t ce = cudaSetDevice(devs[(size_t) lm.dev].id);   // (a tensor-parallel group's members sit on different GPUs: #4350)
+                if (ce != cudaSuccess) return dev_fail(l.name + "device select", ce);
+                ce = cudaMemcpy(lm.win, data + off, (size_t) wb, cudaMemcpyHostToDevice);
+                if (ce != cudaSuccess) return dev_fail(l.name + "window ring", ce);
             }
             off += (size_t) wb;
             std::memcpy(&cn, data + off, 8);
@@ -7868,12 +7940,12 @@ struct Model::Impl {
                 }
                 for (int m = 0; m < l.nm; ++m) {
                     Layer& lm = member(l, m);
-                    cudaSetDevice(devs[(size_t) lm.dev].id);
-                    if (cudaMemcpy(lm.c_kv, data + off, cb, cudaMemcpyHostToDevice) != cudaSuccess ||
-                        cudaMemcpy(lm.c_score, data + off + cb, cb, cudaMemcpyHostToDevice) != cudaSuccess) {
-                        err = l.name + "compressor's group: " + cudaGetErrorString(cudaGetLastError());
-                        return false;
-                    }
+                    cudaError_t ce = cudaSetDevice(devs[(size_t) lm.dev].id);
+                    if (ce != cudaSuccess) return dev_fail(l.name + "device select", ce);
+                    ce = cudaMemcpy(lm.c_kv, data + off, cb, cudaMemcpyHostToDevice);
+                    if (ce != cudaSuccess) return dev_fail(l.name + "compressor's group", ce);
+                    ce = cudaMemcpy(lm.c_score, data + off + cb, cb, cudaMemcpyHostToDevice);
+                    if (ce != cudaSuccess) return dev_fail(l.name + "compressor's group", ce);
                 }
                 off += 2 * cb;
             }
@@ -7898,15 +7970,18 @@ struct Model::Impl {
             }
             for (size_t di = 0; di < devs.size(); ++di) {
                 if (s.ckv[di] == nullptr && s.ik[di] == nullptr) continue;
-                cudaSetDevice(devs[di].id);
-                if (s.ckv[di] != nullptr && cudaMemcpy(s.ckv[di], data + off, cb, cudaMemcpyHostToDevice) != cudaSuccess) {
-                    err = "source layer " + std::to_string(s.layer) + "'s compressed KV: " + cudaGetErrorString(cudaGetLastError());
-                    return false;
+                cudaError_t ce = cudaSetDevice(devs[di].id);
+                if (ce != cudaSuccess)
+                    return dev_fail("source layer " + std::to_string(s.layer) + " device select", ce);
+                if (s.ckv[di] != nullptr) {
+                    ce = cudaMemcpy(s.ckv[di], data + off, cb, cudaMemcpyHostToDevice);
+                    if (ce != cudaSuccess)
+                        return dev_fail("source layer " + std::to_string(s.layer) + "'s compressed KV", ce);
                 }
-                if (s.ik[di] != nullptr &&
-                    cudaMemcpy(s.ik[di], data + off + cb, ib, cudaMemcpyHostToDevice) != cudaSuccess) {
-                    err = "source layer " + std::to_string(s.layer) + "'s index keys: " + cudaGetErrorString(cudaGetLastError());
-                    return false;
+                if (s.ik[di] != nullptr) {
+                    ce = cudaMemcpy(s.ik[di], data + off + cb, ib, cudaMemcpyHostToDevice);
+                    if (ce != cudaSuccess)
+                        return dev_fail("source layer " + std::to_string(s.layer) + "'s index keys", ce);
                 }
             }
             off += cb + ib;
@@ -7994,12 +8069,27 @@ struct Model::Impl {
         return true;
     }
 
-    std::string slot_identity() const {
-        const auto size_of = [](const std::string& p) {
+    std::string cached_slot_identity_;
+    bool build_slot_identity(std::string& err) {
+        const auto stat_file = [&](const std::string& p, bool allow_missing, uint64_t& out) -> bool {
             std::error_code ec;
             const auto s = std::filesystem::file_size(p, ec);
-            return ec ? 0ull : (unsigned long long) s;
+            if (!ec) {
+                out = (uint64_t) s;
+                return true;
+            }
+            if (allow_missing && ec == std::errc::no_such_file_or_directory) {
+                out = 0;
+                return true;
+            }
+            err = p + ": stat failed (" + ec.message() + ")";
+            return false;
         };
+        uint64_t ds4_sz = 0, engram_sz = 0, tensors_sz = 0;
+        if (!stat_file(pk.dir + "/ds4.txt", false, ds4_sz) ||
+            !stat_file(pk.dir + "/engram.bin", g.glm5, engram_sz) ||
+            !stat_file(pk.dir + "/tensors.txt", false, tensors_sz))
+            return false;
         std::ostringstream id;
         id << "strata-ds4-session-4 engine=" << STRATA_VERSION << " mtp=" << g.n_mtp << " dim=" << g.dim << " hd=" << g.hd
            << " win=" << g.win << " ratios=";
@@ -8008,12 +8098,20 @@ struct Model::Impl {
         for (int v : g.kv_src) id << v << ",";
         id << " ix=";
         for (int v : g.ix_src) id << v << ",";
-        id << " ds4.txt:" << size_of(pk.dir + "/ds4.txt") << " engram.bin:" << size_of(pk.dir + "/engram.bin")
-           << " tensors.txt:" << size_of(pk.dir + "/tensors.txt");
-        for (size_t i = 0; i < pk.files.size(); ++i)
-            id << " " << pk.files[i] << ":" << os::file_size(pk.fds[i]);
-        return id.str();
+        id << " ds4.txt:" << ds4_sz << " engram.bin:" << engram_sz << " tensors.txt:" << tensors_sz;
+        for (size_t i = 0; i < pk.files.size(); ++i) {
+            const uint64_t fsz = os::file_size(pk.fds[i]);
+            if (fsz == 0) {
+                err = pk.files[i] + ": stat failed or empty";
+                return false;
+            }
+            id << " " << pk.files[i] << ":" << fsz;
+        }
+        cached_slot_identity_ = id.str();
+        return true;
     }
+
+    std::string slot_identity() const { return cached_slot_identity_; }
 
     size_t bounce_bytes() const {
         return (size_t) kWin * ((size_t) g.hc * g.dim * 4 + 8 * 4 + topk_stride() * 4 + cand_stride() * 4);
@@ -15942,8 +16040,12 @@ struct Model::Impl {
 Model::Model() : p_(new Impl) {}
 Model::~Model() = default;
 bool Model::load(const Options& o, std::string& err) { return p_->load(o, err); }
-bool Model::step(int token, bool logits, std::string& err) { return p_->step(token, logits, err); }
+bool Model::step(int token, bool logits, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
+    return p_->step(token, logits, err);
+}
 bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, int after) {
+    if (p_->gpu_dirty(err)) return false;
     Impl& p = *p_;
     p.pm.last = -1;
     p.halted = false;
@@ -15959,6 +16061,7 @@ bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, in
     return p.feed_windows(tokens, n, logits_rows, err);
 }
 bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     Impl& p = *p_;
     p.pm.last = -1;
     p.halted = false;
@@ -15977,6 +16080,7 @@ bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::
 }
 bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
                        const std::vector<std::pair<int64_t, bool>>& inner, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     if (inner.empty()) return feed_mark(tokens, n, logits_rows, slot, err);
     Impl& p = *p_;
     const int64_t p0 = p.pos;
@@ -16032,6 +16136,7 @@ int Model::pipeline_stages() const { return std::max(1, (int) p_->groups.size())
 bool Model::cancelled() const { return p_->halted; }
 void Model::begin_request() { p_->begin_request(); }
 int Model::sample(float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {
+    if (!p_->gpu_reset_err_.empty()) return 0;
     return p_->sample(t, tp, tk, mp, seed, counter);
 }
 void Model::set_penalties(int last_n, float repeat, float freq, float present) {
@@ -16041,10 +16146,14 @@ void Model::set_penalties(int last_n, float repeat, float freq, float present) {
     p_->pen_freq = freq;
     p_->pen_present = present;
 }
-bool Model::logits(std::vector<float>& out) { return p_->logits(out); }
+bool Model::logits(std::vector<float>& out) {
+    if (!p_->gpu_reset_err_.empty()) return false;
+    return p_->logits(out);
+}
 int Model::image_token() const { return p_->img_tok; }
 int Model::dim() const { return p_->g.dim; }
 bool Model::encode_image(const uint8_t* rgb, int width, int height, std::vector<uint16_t>& span, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->encode_image(rgb, width, height, span, err);
 }
 void Model::vision_idle() { p_->vt.release_device(); }
@@ -16057,10 +16166,12 @@ int Model::draft_block() const { return p_->g.n_mtp > 0 ? p_->g.d_block : 0; }
 bool Model::gpus_are_gfx12() const { return p_->rdna4(); }
 bool Model::draft(int y, std::vector<int>& d, std::vector<float>& c, std::string& err, float t, float tp, int tk,
                   float mp, uint64_t seed, uint64_t counter) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->draft(y, d, c, err, t, tp, tk, mp, seed, counter);
 }
 bool Model::verify(int y, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter,
                    int& accepted, int& next, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->verify(y, d, t, tp, tk, mp, seed, counter, accepted, next, err);
 }
 int64_t Model::pos() const { return p_->pos; }
@@ -16073,12 +16184,15 @@ int Model::seq_bound() const { return p_->sq_bound; }
 int64_t Model::seq_pos(int s) const { return p_->seq_pos(s); }
 const std::vector<int32_t>& Model::seq_tokens(int s) const { return p_->seq_tokens(s); }
 bool Model::step_multi(const int* seqs, const int* tokens, int n, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->step_multi(seqs, tokens, n, err);
 }
 int Model::sample_multi(int row, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {
+    if (!p_->gpu_reset_err_.empty()) return 0;
     return p_->sample_multi(row, t, tp, tk, mp, seed, counter);
 }
 bool Model::step_multi_spec(const int* seqs, const int* const* toks, const int* lens, int n, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->step_runs(seqs, toks, lens, n, true, err);
 }
 bool Model::can_draft_multi(const int* seqs, int n) const { return p_->can_draft_multi(seqs, n); }
@@ -16086,25 +16200,37 @@ bool Model::spec_together() const { return !p_->g.glm5; }
 int Model::read_piece_rows() const { return p_->g.glm5 ? p_->glm5_chunk(1 << 20) : 0; }
 bool Model::draft_multi(const int* seqs, const int* ys, int n, std::vector<std::vector<int>>& d,
                         std::vector<std::vector<float>>& c, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->draft_multi(seqs, ys, n, d, c, err);
 }
 bool Model::verify_multi(int i, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed,
                          uint64_t counter, int& accepted, int& next, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
     return p_->verify_multi(i, d, t, tp, tk, mp, seed, counter, accepted, next, err);
 }
 int Model::verify_max() const { return kWin; }
 void Model::reset() { p_->reset(); }
-void Model::checkpoint(int slot) { p_->checkpoint(slot); }
-void Model::mark(bool shared) { p_->mark(shared); }
+bool Model::gpu_dirty(std::string& err) const { return p_->gpu_dirty(err); }
+void Model::checkpoint(int slot) {
+    if (!p_->gpu_reset_err_.empty()) return;
+    p_->checkpoint(slot);
+}
+void Model::mark(bool shared) {
+    if (!p_->gpu_reset_err_.empty()) return;
+    p_->mark(shared);
+}
 int Model::marks_cap() const { return Impl::marks_cap(); }
 size_t Model::check_bytes() const { return p_->check_bytes(); }
 bool Model::restore(int64_t limit) { return p_->restore(limit); }
 void Model::pin() { p_->pin(); }
 std::vector<int64_t> Model::check_positions() const { return p_->check_positions(); }
 int64_t Model::restorable(int64_t limit) const { return p_->restorable(limit); }
-uint64_t Model::slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at) { return p_->slot_save(out, err, at); }
-bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err) {
-    return p_->slot_load(data, bytes, n_pos, err);
+uint64_t Model::slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at) {
+    if (p_->gpu_dirty(err)) return 0;
+    return p_->slot_save(out, err, at);
+}
+bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err) {
+    return p_->slot_load(data, bytes, n_pos, err, device_err);
 }
 std::string Model::slot_identity() const { return p_->slot_identity(); }
 void Model::settle_idle(const std::atomic<bool>& cancel) { p_->cache_settle_idle(cancel); }

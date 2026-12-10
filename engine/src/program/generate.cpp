@@ -855,6 +855,12 @@ struct Options {
     std::string kv = "fp16";           ///< plan v0.3 P7: KV storage, fp16 (default) or int8 (half the VRAM)
     bool kv_given = false;             ///< --kv was on the command line (the Metal build says what its int8-only KV does with another value)
     int64_t kv_resident = 0;           ///< KV streaming: resident cells per QSA layer (0: all in VRAM)
+    /// `--kv-ssd SPEC`: the streamed K/V's authoritative copy on NVMe (`file:<path>` O_DIRECT or
+    /// `mflashkv:<dev>[:<idx>[:<qid>]]`) instead of pinned RAM.  Empty = off; needs an engine built with
+    /// STRATA_ENABLE_MFLASHKV and `--kv-resident N` (core/mflashkv_store.hpp, core/layer.hpp).
+    std::string kv_ssd;
+    int64_t kv_ssd_gib = 32;           ///< `--kv-ssd-gib N`: the store's capacity budget in GiB
+    int64_t kv_ssd_staging_mib = 128;  ///< `--kv-ssd-staging-mib N`: the store's bounded staging footprint in MiB
     bool kv_grow = false;              ///< the elastic K/V (--kv-grow, STRATA_KV_GROW=1; kvg_ensure)
     std::string dump_residual;
     /// The head input, `bb.mixed`.  It exists so the head can be SPLIT: steps 1-4 (the per-stream norm, the two
@@ -1294,6 +1300,14 @@ void usage() {
                  "  --kv-resident N      KV streaming: keep N cells of each QSA layer in VRAM (min 20480) and the\n"
                  "                       whole K/V in pinned RAM; the freed VRAM goes to expert slots. 0 (default):\n"
                  "                       all of it in VRAM. A context of N cells or fewer is not streamed\n"
+                 "  --kv-ssd SPEC        with --kv-resident: the streamed K/V's authoritative copy goes on NVMe\n"
+                 "                       instead of pinned RAM.  SPEC is file:PATH (an O_DIRECT 4 KiB file) or\n"
+                 "                       mflashkv:DEV[:IDX[:QID]] (GPU-initiated 4 KiB DMA, a dedicated offline\n"
+                 "                       NVMe).  Needs an engine built with -DSTRATA_ENABLE_MFLASHKV=ON; the\n"
+                 "                       windows run eagerly (no graph), so --pipeline-windows is off\n"
+                 "  --kv-ssd-gib N       --kv-ssd: the store's capacity budget in GiB (default 32, min 1)\n"
+                 "  --kv-ssd-staging-mib N\n"
+                 "                       --kv-ssd: the store's bounded staging footprint in MiB (default 128)\n"
                  "  --kv-grow            the K/V takes VRAM only for the cells the requests reach and the expert\n"
                  "                       cache holds the rest, giving slots back as the context grows (one GPU, with\n"
                  "                       --expert-profile; STRATA_KV_GROW=1/0 also). Default: the whole --max-context\n"
@@ -3825,6 +3839,130 @@ void peer_autonomous_guard(strata::core::PeerExperts& peer, const std::vector<in
 // with STRATA_LOGITS_DUMP the same logits byte for byte (RTX A6000, IQ3_S pack, MTP spec 4, default cache; decode about 3% slower than the default flags).
 static bool g_deterministic = false;
 
+/// The --batch slot sessions, one container per stage.
+using SsdSlotSessions = std::vector<std::vector<std::unique_ptr<strata::core::SessionState>>>;
+
+/// Hands one session's QSA states back: with --kv-ssd that is `session_release`, which returns each state's extent
+/// to the store and frees the state array `session_init` newed.  Without the macro nothing outside the session's
+/// arena needs handing back, so teardown stays exactly as it was.
+static void ssd_session_release(strata::core::SessionState& s) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    strata::core::session_release(s);
+#else
+    (void) s;
+#endif
+}
+
+/// Releases the slot sessions `v` holds from `from` up.  For the paths that DROP slots during the fit reduction
+/// (--batch does not fit, a window holds fewer rows than asked): destroying a `unique_ptr<SessionState>` alone
+/// leaves its QsaState array - and with --kv-ssd its extents - behind.
+static void release_slot_sessions_from(std::vector<std::unique_ptr<strata::core::SessionState>>& v, size_t from) {
+    for (size_t i = from; i < v.size(); ++i)
+        if (v[i]) ssd_session_release(*v[i]);
+}
+
+// `session_init` / `qsa_state_init` take the --kv-ssd store as an EXTRA TRAILING argument that only exists with
+// the macro (core/session.hpp, core/layer.hpp).  Splicing it in here keeps every call site one readable line, the
+// way kernels/kv_q8.cu splices its fp8 argument.
+#ifdef STRATA_ENABLE_MFLASHKV
+#define STRATA_KV_SSD_ARG(store_ptr) , (store_ptr)
+#else
+#define STRATA_KV_SSD_ARG(store_ptr)
+#endif
+
+#ifdef STRATA_ENABLE_MFLASHKV
+// `--kv-ssd` (core/mflashkv_store.hpp): the store every streamed QSA state offloads its authoritative K/V to.
+// The owner is a LOCAL of engine_main, declared before every session / slot / stage object: locals are torn down in
+// reverse order, so each QsaState's residency hands its extent back to a STILL-OPEN store and the store closes
+// inside engine_main - never from a namespace-scope static destructor after main() (where ~MFlashKvStore would run
+// cudaFree / cudaFreeHost / link teardown against a driver that is already tearing down), and never skipped by an
+// early `return` - the --serve loop leaves through its own path.  Without --kv-ssd it never opens: nothing changes.
+namespace {
+/// Which transport actually serves the SPEC.  A `file:` spec asks for O_DIRECT and falls back to buffered I/O
+/// when the filesystem or the driver refuses it - and the two are not the same thing to read about: buffered
+/// goes through the page cache, holding RAM the offload exists to save.  So the log says which one is ACTIVE.
+const char* kv_ssd_transport_name(strata::core::MFlashTransport t, bool direct_io) {
+    switch (t) {
+        case strata::core::MFlashTransport::FileDirect:
+            return direct_io ? "file (O_DIRECT 4 KiB)" : "file (buffered fallback, 4 KiB)";
+        case strata::core::MFlashTransport::RawLocal: return "mflashkv (GPU-initiated 4 KiB DMA)";
+        default: return "none";
+    }
+}
+
+// ---- THE SESSION RELEASE GUARDS (--kv-ssd) -------------------------------------------------------------
+//
+// `session_init` news a QsaState array nothing else frees, and with --kv-ssd each of those states owns an extent
+// in the store.  Letting a SessionState go without `session_release` therefore strands its extents for the life
+// of the process, and releasing AFTER the store closed would hand extents to a dead store.  engine_main declares
+// `kv_ssd` before every session and these guards AFTER each session it names: locals die in reverse order of
+// declaration, so every guard runs while its session is alive and while the store is still open - on the normal
+// path, on an early `return`, and when the --serve loop leaves engine_main.  `session_release` is idempotent.
+struct SessionReleaseGuard {
+    strata::core::SessionState* ss = nullptr;
+    ~SessionReleaseGuard() { if (ss != nullptr) strata::core::session_release(*ss); }
+};
+struct StageReleaseGuard {
+    std::vector<std::unique_ptr<GpuStage>>* stages = nullptr;
+    ~StageReleaseGuard() {
+        if (stages == nullptr) return;
+        for (const auto& st : *stages)
+            if (st) strata::core::session_release(st->ss);
+    }
+};
+struct SlotsReleaseGuard {
+    SsdSlotSessions* slots = nullptr;
+    ~SlotsReleaseGuard() {
+        if (slots == nullptr) return;
+        for (auto& v : *slots)
+            for (auto& u : v)
+                if (u) strata::core::session_release(*u);
+    }
+};
+
+struct KvSsdStore {
+    strata::core::MFlashKvStore store;
+    strata::core::MFlashSpec spec;
+    std::string text;          ///< the --kv-ssd SPEC as typed, for the log lines
+    bool opened = false;
+
+    /// Opens the store.  Call only AFTER the primary device is validated and made current: the store binds its
+    /// raw link and registers its staging buffers on that device.  The engine then hands `&store` to each
+    /// `session_init` - there is deliberately no process-global "current store" a state could outlive.
+    bool open(int device, uint64_t capacity_bytes, int64_t staging_mib, std::string& err) {
+        strata::core::MFlashOpenOptions opts;
+        opts.role = strata::core::MFlashStoreRole::QsaScratch;
+        opts.capacity_bytes = capacity_bytes;
+        // A raw endpoint sizes its namespace from the device, not from the logical budget: without the block
+        // count --kv-ssd-gib would be a number in the log that the store never enforces.
+        opts.raw_block_count = capacity_bytes / strata::core::kMFlashPageBytes;
+        opts.staging_bytes = (uint64_t) staging_mib << 20;   // --kv-ssd-staging-mib, the store's bounded footprint
+        opts.device = device;
+        opts.create_if_missing = true;
+        if (!store.open(spec, opts, err)) return false;
+        opened = true;
+        return true;
+    }
+
+    ~KvSsdStore() {
+        if (!opened) return;
+        const strata::core::MFlashStats ks = store.stats();
+        std::printf("%-24s %s, %s, %llu of %llu pages used\n", "KV on SSD", text.c_str(),
+                    kv_ssd_transport_name(store.transport(), store.is_direct_io()),
+                    (unsigned long long) store.used_pages(),
+                    (unsigned long long) store.total_pages());
+        std::printf("%-24s %llu pages read in %.0f ms, %llu written in %.0f ms, %llu staging bytes\n",
+                    "  KV SSD traffic", (unsigned long long) ks.ssd_read_blocks, ks.ssd_read_ms,
+                    (unsigned long long) ks.ssd_write_blocks, ks.ssd_write_ms,
+                    (unsigned long long) ks.staging_bytes);
+        std::printf("%-24s %.2f GiB of pinned RAM the streamed K/V did not hold\n", "  KV SSD RAM saved",
+                    (double) ks.ssd_bytes_saved_ram / 1073741824.0);
+        store.close();   // the release guards above returned every extent to this store before we got here
+    }
+};
+}  // namespace
+#endif  // STRATA_ENABLE_MFLASHKV
+
 #if defined(STRATA_USE_HIP) && defined(_WIN32)
 static int engine_main(int argc, char** argv) {   // main() is at the end of this file (#3431)
 #else
@@ -4126,6 +4264,9 @@ int main(int argc, char** argv) {
         else if (a == "--ple-sync-submit") o.ple_sync_submit = true;
         else if (a == "--kv") { o.kv = next("--kv"); o.kv_given = true; }
         else if (a == "--kv-resident") o.kv_resident = std::atoll(next("--kv-resident"));
+        else if (a == "--kv-ssd") o.kv_ssd = next("--kv-ssd");
+        else if (a == "--kv-ssd-gib") o.kv_ssd_gib = std::atoll(next("--kv-ssd-gib"));
+        else if (a == "--kv-ssd-staging-mib") o.kv_ssd_staging_mib = std::atoll(next("--kv-ssd-staging-mib"));
         else if (a == "--kv-grow") o.kv_grow = true;
         else if (a == "--no-kv-grow") o.kv_grow = false;
         else if (a == "--stream-token") o.stream_token = true;
@@ -5465,6 +5606,55 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "strata generate: --kv-resident must be >= 0\n");
         return 2;
     }
+    // --kv-ssd: the streamed K/V's authoritative copy on NVMe instead of pinned RAM.  Checked HERE (fail before any
+    // heavy work); the store itself opens further down, once the primary device is validated and current.  Without
+    // the flag nothing below runs.
+#ifdef STRATA_ENABLE_MFLASHKV
+    // Declared before every session / slot / stage object in this function, so it is destroyed after all of them
+    // (see KvSsdStore and the release guards below): the extents come back to a live store, and it closes here
+    // rather than after main().  An optional, so an ON build started WITHOUT --kv-ssd constructs and tears down
+    // no store at all - the MFlashKV members never exist.
+    std::optional<KvSsdStore> kv_ssd;
+#endif
+    if (!o.kv_ssd.empty()) {
+#ifndef STRATA_ENABLE_MFLASHKV
+        std::fprintf(stderr, "strata generate: --kv-ssd needs an engine built with -DSTRATA_ENABLE_MFLASHKV=ON "
+                             "(the MFlashKV / O_DIRECT KV store is not in this build)\n");
+        return 2;
+#else
+        if (o.kv_resident <= 0) {
+            std::fprintf(stderr, "strata generate: --kv-ssd needs --kv-resident N (N > 0): only a streamed K/V has "
+                                 "a copy to offload\n");
+            return 2;
+        }
+        if (o.kv_ssd_gib < 1 || o.kv_ssd_gib > 1048576) {
+            std::fprintf(stderr, "strata generate: --kv-ssd-gib must be 1 to 1048576\n");
+            return 2;
+        }
+        if (o.kv_ssd_staging_mib < 1 || o.kv_ssd_staging_mib > 1048576) {
+            std::fprintf(stderr, "strata generate: --kv-ssd-staging-mib must be 1 to 1048576\n");
+            return 2;
+        }
+        // FAIL CLOSED rather than quietly downgrade a pairing the SSD path cannot honour: the pipelined slot
+        // groups launch through `batch_launch`, a captured graph, and a streamed SSD state re-publishes its device
+        // page table host-side between windows.  `--batch-groups auto` and the layer-split default are not a
+        // request for the pipeline, so those simply resolve to one group (said once, further down).
+        if (o.batch_groups_set && !o.batch_groups_auto && o.batch_groups > 1) {
+            std::fprintf(stderr, "strata generate: --kv-ssd does not run with --batch-groups %d: the pipelined "
+                                 "groups launch captured graphs, and a streamed SSD K/V re-publishes its page "
+                                 "table between windows.  Drop --kv-ssd or use --batch-groups 1.\n",
+                         o.batch_groups);
+            return 2;
+        }
+        kv_ssd.emplace();   // only now, with every argument checked: see the optional above
+        std::string ssd_err;
+        if (!strata::core::MFlashSpec::parse(o.kv_ssd, kv_ssd->spec, ssd_err)) {
+            std::fprintf(stderr, "strata generate: --kv-ssd: %s\n", ssd_err.c_str());
+            return 2;
+        }
+        kv_ssd->text = o.kv_ssd;
+#endif
+    }
     strata::core::qsa_set_kv_resident(o.kv_resident);
     // Prompt lookup (the suffix drafter, on by default): the MTP keeps its --spec windows and a lookup window may be
     // up to 2 tokens longer; the draft policy (strata/spec/draft_policy.hpp) takes one only where it pays. Code
@@ -5940,6 +6130,46 @@ int main(int argc, char** argv) {
         }
         std::fprintf(stderr, "strata generate: primary device from STRATA_PRIMARY_DEVICE: CUDA%d\n", primary_device);
     }
+#ifdef STRATA_ENABLE_MFLASHKV
+    // --kv-ssd opens only now: the store binds its raw MFlashKV link and registers its staging buffers on the
+    // device it is given, so the primary must be validated and current first.  Every session size, `qsa_state_init`
+    // (which hands each streamed state its extent, core/layer.hpp) and drafter init happens below this line.
+    if (kv_ssd) {
+        if (!native_pack) {
+            std::fprintf(stderr, "strata generate: --kv-ssd requires a native pack (--native / GGUF pack); "
+                                 "legacy non-native graph capture is unsupported with --kv-ssd\n");
+            return 2;
+        }
+        if (kv_ssd->spec.transport == strata::core::MFlashTransport::RawLocal && multi_gpu && !split_same) {
+            std::fprintf(stderr, "strata generate: --kv-ssd mflashkv:... (RawLocal) supports only one GPU "
+                                 "(its raw NVMe link is bound to CUDA%d); use file:<path> for a multi-GPU --layer-split\n",
+                         primary_device);
+            return 2;
+        }
+        std::string ssd_err;
+        if (!kv_ssd->open(primary_device, (uint64_t) o.kv_ssd_gib << 30, o.kv_ssd_staging_mib, ssd_err)) {
+            std::fprintf(stderr, "strata generate: --kv-ssd %s: %s\n", o.kv_ssd.c_str(), ssd_err.c_str());
+            return 2;
+        }
+        // Staging buffers allocate lazily, bounded by the store's clamped budget [4 KiB, 512 MiB].
+        const uint64_t staging_active = kv_ssd->store.stats().staging_bytes;
+        const uint64_t staging_wanted = (uint64_t) o.kv_ssd_staging_mib << 20;
+        const uint64_t staging_budget = std::min<uint64_t>(std::max<uint64_t>(staging_wanted, 4096ULL), uint64_t(512) << 20);
+        char stage_note[192];
+        if (staging_budget == staging_wanted)
+            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB (%.1f MiB allocated so far)",
+                          (double) staging_budget / 1048576.0, (double) staging_active / 1048576.0);
+        else
+            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB clamped from %.1f MiB asked (%.1f MiB allocated so far)",
+                          (double) staging_budget / 1048576.0, (double) staging_wanted / 1048576.0,
+                          (double) staging_active / 1048576.0);
+        std::fprintf(stderr, "strata generate: KV on SSD: %s, %s, %lld GiB capacity, %lld cells of each QSA layer "
+                             "resident in VRAM, staging %s\n", o.kv_ssd.c_str(),
+                     kv_ssd_transport_name(kv_ssd->store.transport(), kv_ssd->store.is_direct_io()),
+                     (long long) o.kv_ssd_gib,
+                     (long long) o.kv_resident, stage_note);
+    }
+#endif
     // ---- STRATA_EXPERT_NIBBLE=1 keeps the gate/up experts of IQ2_S / IQ3_XXS / IQ3_S layers as 4-bit codes in their VRAM
     // slots (strata/core/expert_nibble.hpp).  Unset or 0: nothing here runs, no table is set, and every slot size below is
     // the GGUF blob's, as before.  On: if anything would read a converted slot as GGUF blocks or write GGUF bytes into
@@ -6658,6 +6888,15 @@ int main(int argc, char** argv) {
     }
 
     strata::core::SessionState ss;
+#ifdef STRATA_ENABLE_MFLASHKV
+    // Releases `ss`'s QSA states (their --kv-ssd extents, the RoPE table) on the way out, before `kv_ssd` closes.
+    // Declared after `ss` so `ss` is still alive here, and after `kv_ssd` so the store still is.  See the guards
+    // beside KvSsdStore.
+    SessionReleaseGuard ss_release{&ss};
+    // The store every session opened below offloads to: null unless --kv-ssd was asked for.  The type itself does
+    // not exist without the macro, hence STRATA_KV_SSD_ARG at each `session_init`.
+    strata::core::MFlashKvStore* kv_store = kv_ssd ? &kv_ssd->store : nullptr;
+#endif
     void* sbuf = nullptr;   // allocated after the layer-split search, sized to CUDA0's own layer range (the carve)
     // **THE ENGINE RAN ON THE LEGACY DEFAULT STREAM, WHICH ON WDDM IS THE SLOW PATH.**  All four session
     // calls - `session_capture`, `session_replay`, `session_token` and `session_loop` - were handed `nullptr`,
@@ -7167,6 +7406,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: --pipeline-windows is off by default here: DFlash2 drafts from the finished window's taps on "
                                  "every stage (--draft mtp keeps the pipeline)\n");
         on = on && !o.mtp.empty() && o.spec >= 2 && !batch_blocks_pw && o.peer_device < 0 && !helpers_a && !o.adapt_async &&
+             o.kv_ssd.empty() &&   // --kv-ssd: its windows run eagerly, the pipelined path captures them (verify.hpp)
              !(o.draft == "dflash2" && !o.draft_auto && o.draft_fallback != "mtp");
         o.pipeline_windows = on ? 2 : 0;
         if (on)
@@ -7175,7 +7415,10 @@ int main(int argc, char** argv) {
     }
     if (o.pipeline_windows > 0) {
         const bool helpers = o.expert_cache_remote[0] > 0 || o.expert_cache_remote[1] > 0 || o.expert_cache_remote[2] > 0;
-        const char* off = !o.serve ? "it needs --serve"
+        const char* off = !o.kv_ssd.empty()
+                              ? "not with --kv-ssd (an SSD-offloaded K/V resolves on the host, so its windows run "
+                                "eagerly and cannot be captured or overlapped between stages)"
+                        : !o.serve ? "it needs --serve"
                         : split_same ? "it needs each stage of the layer split on its own GPU"
                         : !multi_gpu ? "it needs a layer split on two GPUs"
                         : split_devs.empty() ? "it needs a layer split into two or more stages"
@@ -7214,6 +7457,9 @@ int main(int argc, char** argv) {
     // ---- layer split across GPUs: each later stage's own copy of the dense weights, its session and (the last) the
     // head, made on its device before the host arena is mapped (as the drafter below, for the same WDDM reason)
     std::vector<std::unique_ptr<GpuStage>> stages;
+#ifdef STRATA_ENABLE_MFLASHKV
+    StageReleaseGuard stages_release{&stages};   // each stage's session, before the --kv-ssd store closes (above)
+#endif
     // One stage's dense weights on its device (the caller has made it current): `trim` = only layers [lb, le).
     auto load_stage_weights = [&](GpuStage& st, int64_t lb, int64_t le, bool trim) -> bool {
         std::set<std::string> skip_s = skip_base;
@@ -8414,15 +8660,23 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: session state allocation failed\n");
             return 1;
         }
-        if (strata::core::session_init(g, o.max_context, K, sbuf, ss, 0, hi0) == 0) {
+        if (strata::core::session_init(g, o.max_context, K, sbuf, ss, 0, hi0
+                                       STRATA_KV_SSD_ARG(kv_store)) == 0) {
             std::fprintf(stderr, "strata generate: session_init failed\n");
             return 1;
         }
-        if (g.n_qsa_layers() > 0 && ss.qsa_states[ss.qsa_primary()].kv_mode == 1)
-            std::fprintf(stderr, "strata generate: KV streaming: %lld of %lld cells per QSA layer in VRAM, the K/V in "
-                                 "%.2f GiB of pinned RAM\n",
-                         (long long) (ss.qsa_states[ss.qsa_primary()].n_slots * 4),
-                         (long long) o.max_context, (double) strata::core::qsa_kv_host_bytes() / 1073741824.0);
+        if (g.n_qsa_layers() > 0 && ss.qsa_states[ss.qsa_primary()].kv_mode == 1) {
+            if (!o.kv_ssd.empty())
+                std::fprintf(stderr, "strata generate: KV streaming: %lld of %lld cells per QSA layer in VRAM, "
+                                     "the K/V on SSD (%s)\n",
+                             (long long) (ss.qsa_states[ss.qsa_primary()].n_slots * 4),
+                             (long long) o.max_context, o.kv_ssd.c_str());
+            else
+                std::fprintf(stderr, "strata generate: KV streaming: %lld of %lld cells per QSA layer in VRAM, the K/V in "
+                                     "%.2f GiB of pinned RAM\n",
+                             (long long) (ss.qsa_states[ss.qsa_primary()].n_slots * 4),
+                             (long long) o.max_context, (double) strata::core::qsa_kv_host_bytes() / 1073741824.0);
+        }
         // the PLE block above built everything but the history, which session_init has just carved
         ss.ple.hist = ss.ple_hist;
         // (#167) generate mode starts from an empty sequence, and nothing else zeroes this state before the prompt
@@ -8447,7 +8701,8 @@ int main(int argc, char** argv) {
         const strata::core::OnDevice on(st.dev);
         void* sbuf_s = nullptr;
         if (cudaMalloc(&sbuf_s, strata::core::session_bytes(g, o.max_context, K, st.lb, st.le)) != cudaSuccess ||
-            strata::core::session_init(g, o.max_context, K, sbuf_s, st.ss, st.lb, st.le) == 0) {
+            strata::core::session_init(g, o.max_context, K, sbuf_s, st.ss, st.lb, st.le
+                                       STRATA_KV_SSD_ARG(kv_store)) == 0) {
             std::fprintf(stderr, "strata generate: layer split, CUDA%d: the session state failed\n", st.dev);
             return 1;
         }
@@ -8496,6 +8751,13 @@ int main(int argc, char** argv) {
                                                                               strata::qwen_defaults_026());
 #endif
         { const char* mp = std::getenv("STRATA_PIPED_MTP"); bin.mtp_piped = mp != nullptr && mp[0] != '\0' && mp[0] != '0'; }
+        // --kv-ssd runs ONE group, always.  The pipelined groups launch `batch_launch`/`batch_launch_rows`, which
+        // replay a CAPTURED graph, and an SSD state's device page table is re-published HOST-side between windows
+        // (core/layer.hpp) - a graph would replay the mappings of the window captured, not of this one.  Forced on
+        // the INPUT rather than on the result so `slots_in_windows` below never counts slots only the pipelined
+        // path could drive, and so `mtp_piped` (which needs groups > 1) goes false on its own.  An explicit
+        // --batch-groups above 1 is refused at startup, so pretending "given 1" cannot override anyone.
+        if (!o.kv_ssd.empty()) { bin.set = true; bin.auto_given = false; bin.given = 1; }
         return strata::program::batch_groups::resolve(bin);
     };
     // DFlash2 slot drafts (the default for --draft dflash2 with --batch; STRATA_BATCH_DF2=0 turns them off): every batch slot gets its own drafter (the pack,
@@ -8643,6 +8905,9 @@ int main(int argc, char** argv) {
         return n;
     };
     std::vector<std::vector<std::unique_ptr<strata::core::SessionState>>> bslot_ss;
+#ifdef STRATA_ENABLE_MFLASHKV
+    SlotsReleaseGuard bslot_ss_release{&bslot_ss};   // every slot session, before the --kv-ssd store closes
+#endif
     if (o.batch != 0) {
         const int cap = strata::kernels::kVerifyMaxT;
         const char* off = !o.serve ? "it needs --serve" : o.batch < 2 ? "it needs 2 or more slots"
@@ -8683,6 +8948,16 @@ int main(int argc, char** argv) {
                          r.groups == 1 ? "" : "s", o.batch / r.groups, o.batch / r.groups == 1 ? "" : "s");
     };
     if (o.batch > 0) resolve_groups_auto();
+    // --kv-ssd: `batch_groups_for` forces one group on the INPUT, so `resolve_groups_auto` has nothing to assign
+    // and `o.batch_groups` still holds what was asked for.  Settle it here - BEFORE the slots are sized and before
+    // the scheduler reads it to choose between the pipelined groups and the serial windows (`piped`, below).
+    if (!o.kv_ssd.empty() && o.batch_groups > 1) {
+        std::fprintf(stderr, "strata generate: --kv-ssd: --batch-groups %d -> one group of %d slot%s: the SSD "
+                             "windows run serially (the pipelined groups launch captured graphs, which cannot "
+                             "carry a page table re-published between windows)\n",
+                     o.batch_groups, o.batch, o.batch == 1 ? "" : "s");
+        o.batch_groups = 1;
+    }
     if (o.batch > 0 && o.batch_groups > 1 && (stages.empty() || o.batch % o.batch_groups != 0)) {
         std::fprintf(stderr, "strata generate: WARNING: --batch-groups %d needs a layer split and to divide --batch %d; "
                              "one group\n", o.batch_groups, o.batch);
@@ -8773,7 +9048,13 @@ int main(int argc, char** argv) {
             for (int b = 0; b < fit; ++b) {
                 auto u = std::make_unique<strata::core::SessionState>();
                 void* buf = nullptr;
-                if (cudaMalloc(&buf, bytes) != cudaSuccess || strata::core::session_init(g, o.max_context, K, buf, *u, lo, hi) == 0) {
+                if (cudaMalloc(&buf, bytes) != cudaSuccess ||
+                    strata::core::session_init(g, o.max_context, K, buf, *u, lo, hi
+                                               STRATA_KV_SSD_ARG(kv_store)) == 0) {
+                    // A slot that got as far as initializing SOME of its states holds --kv-ssd extents in them.
+                    // `session_init` releases them on its own failure path; this also covers a slot that never
+                    // reached it.  Dropping the unique_ptr alone leaks both the state array and its extents.
+                    ssd_session_release(*u);
                     cudaGetLastError();
                     if (buf != nullptr) cudaFree(buf);
                     size_t fb = 0, tb = 0;
@@ -8793,10 +9074,17 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "strata generate: --batch: %d slot sessions on CUDA%d (%.2f GiB each); %.2f GiB free\n",
                          (int) bslot_ss[k].size(), dev, (double) bytes / 1073741824.0, (double) fb / 1073741824.0);
         }
-        for (auto& v : bslot_ss) if ((int) v.size() > fit) v.resize((size_t) fit);   // the same count on every stage
+        // Every dropped slot releases its states FIRST: a --kv-ssd slot's extents only come back through
+        // `session_release`, and the state array is not part of the SessionState the unique_ptr destroys.
+        for (auto& v : bslot_ss)
+            if ((int) v.size() > fit) {
+                release_slot_sessions_from(v, (size_t) fit);
+                v.resize((size_t) fit);   // the same count on every stage
+            }
         if (fit < 2) {
             std::fprintf(stderr, "strata generate: WARNING: --batch is off: not two slot sessions fit (a smaller "
                                  "--max-context or KV streaming, --kv-resident, makes them smaller)\n");
+            for (auto& v : bslot_ss) release_slot_sessions_from(v, 0);
             bslot_ss.clear();
             o.batch = 0;
         } else {
@@ -8804,7 +9092,10 @@ int main(int argc, char** argv) {
             if (n < fit) {
                 std::fprintf(stderr, "strata generate: WARNING: --batch: %d slot sessions fit, and a batch window holds "
                                      "at most %d rows, so %d slots\n", fit, (int) strata::kernels::kVerifyMaxT, n);
-                for (auto& v : bslot_ss) v.resize((size_t) n);
+                for (auto& v : bslot_ss) {
+                    release_slot_sessions_from(v, (size_t) n);
+                    v.resize((size_t) n);
+                }
                 fit = n;
             }
             o.batch = fit;
@@ -8829,6 +9120,9 @@ int main(int argc, char** argv) {
             why = buf;
         } else if (sc != nullptr && sc[0] != '\0' && sc[0] != '0') {
             why = "it does not combine with STRATA_BATCH_SELF_COMMIT (the window would keep its rows itself)";
+        } else if (!o.kv_ssd.empty()) {
+            why = "it does not combine with --kv-ssd (the deferred-commit batch launch is graph-only; the SSD windows "
+                  "run through run_slot_rows)";
         } else if ((o.batch / o.batch_groups) * (1 + pm_drafts) > (int) strata::kernels::kVerifyNarrowT) {
             std::snprintf(buf, sizeof buf, "a group's window would hold %d rows (%d slots x %d), more than %d",
                           (o.batch / o.batch_groups) * (1 + pm_drafts), o.batch / o.batch_groups, 1 + pm_drafts,
@@ -14455,15 +14749,18 @@ int main(int argc, char** argv) {
 #endif
             // --pipeline-windows (#859) runs its own overlapped loop with its own hand-offs: the two do not mix
 #ifdef STRATA_WITH_LOOP
-            const bool overlap = overlap_asked && !split_same && o.pipeline_windows == 0 && !cyc_split;
+            const bool overlap = overlap_asked && !split_same && o.pipeline_windows == 0 && !cyc_split && o.kv_ssd.empty();
             if (overlap_asked && cyc_split)
                 std::fprintf(stderr, "strata serve: STRATA_SPLIT_OVERLAP is off on a cyclic layer split (--loop-adapter)\n");
 #else
-            const bool overlap = overlap_asked && !split_same && o.pipeline_windows == 0;
+            const bool overlap = overlap_asked && !split_same && o.pipeline_windows == 0 && o.kv_ssd.empty();
 #endif
             if (overlap_asked && o.pipeline_windows > 0)
                 std::fprintf(stderr, "strata serve: STRATA_SPLIT_OVERLAP is off beside --pipeline-windows %d "
                                      "(that loop overlaps the stages itself)\n", o.pipeline_windows);
+            if (overlap_asked && !o.kv_ssd.empty())
+                std::fprintf(stderr, "strata serve: STRATA_SPLIT_OVERLAP is off beside --kv-ssd "
+                                     "(eager SSD windows run stages sequentially)\n");
             std::vector<uint32_t*> hflag_h((size_t) n_stages - 1, nullptr), hflag_d((size_t) n_stages - 1, nullptr);
             if (overlap)
                 for (size_t i = 0; i < hflag_h.size(); ++i) {

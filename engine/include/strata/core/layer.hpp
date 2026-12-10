@@ -49,7 +49,17 @@
 #include <cstdint>
 #include <string>
 
+#ifdef STRATA_ENABLE_MFLASHKV
+#include "strata/core/mflashkv_store.hpp"
+#include <memory>
+#endif
+
 namespace strata::core {
+
+#ifdef STRATA_ENABLE_MFLASHKV
+class MFlashKvStore;         // core/mflashkv_store.hpp
+struct SsdResidencyState;    // the host-side residency mirror of an SSD-backed QSA state (defined in layer.cpp)
+#endif
 
 /// Select pinned CUDA BF16/F32 projections for SSM gates, routing and the sparse indexer.
 /// Configure before session capture; captured graphs retain the selected implementation.
@@ -279,6 +289,20 @@ struct QsaState {
     /// copy and give back the overlap the doorbell protocol exists for.
     int32_t* host_step = nullptr;    ///< (kStepCount + 1,) pinned; final element is attention status
     int32_t* host_pos = nullptr;     ///< (n_head,) pinned
+
+#ifdef STRATA_ENABLE_MFLASHKV
+    /// SSD KV OFFLOAD (--kv-ssd, core/mflashkv_store.hpp): a mode-1 streamed state whose authoritative copy is the
+    /// 4 KiB extent in `ssd_extent` instead of a pinned host copy.  `ssd` holds the host-side residency mirror
+    /// (page table, slot state, dirty bits, the initialized-blocks frontier that keeps a previous conversation's
+    /// stale LBA contents from ever being read) and releases the extent when the last owner drops it.  States are
+    /// copied by value (into sessions and snapshots), so the extent is owned by the shared state, never by a copy.
+    /// Null on every state of a build without --kv-ssd: the RAM paths are untouched by this block.
+    MFlashKvStore* ssd_store = nullptr;
+    MFlashExtent ssd_extent{};
+    MFlashKvLayout ssd_layout{};
+    int ssd_device = 0;              ///< the ordinal owning the pools the store's DMA moves
+    std::shared_ptr<SsdResidencyState> ssd;
+#endif
 };
 
 /// Plan v0.3 P7: the RoPE cos/sin table (max_cells x n_rot/2 x 2 floats, 64 MiB at 262K) is identical in every
@@ -331,8 +355,15 @@ inline int qsa_kv_format(const QsaState& st) {
     if (st.kv_hybrid) return strata::kernels::kKvHybrid;   // K8V4: its own three runs (kv_stream.cu)
     return st.kv_q4 ? strata::kernels::kKvQ4 : st.kv_int8 ? strata::kernels::kKvInt8 : strata::kernels::kKvF16;
 }
+/// `kv_ssd` (`--kv-ssd`, core/mflashkv_store.hpp): a mode-1 streamed MAIN state offloads its authoritative K/V to
+/// that store instead of a pinned host RAM copy.  Null (the default) keeps the RAM streaming exactly as it was.
+/// Passed down by `session_init`, so the store's lifetime is the caller's, never a process global's.
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
-                        const QsaState* share_rope = nullptr, int64_t ring_cells = 0);
+                        const QsaState* share_rope = nullptr, int64_t ring_cells = 0
+#ifdef STRATA_ENABLE_MFLASHKV
+                        , MFlashKvStore* kv_ssd = nullptr
+#endif
+                        );
 /// KV streaming: the pools a reader sees (the VRAM slots) and, when streamed, make the selection's blocks resident.
 strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st);
 void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps, int64_t n_q,
@@ -340,6 +371,65 @@ void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* i
 /// Zeroes the pools AND the indexer, so a fresh sequence matches the reference's own `zeros()`.  The KV pool
 /// matters even for cells that are never attended, because `kv_gather` reads whatever the selection names.
 void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream);
+
+#ifdef STRATA_ENABLE_MFLASHKV
+// ================================ THE SSD RESIDENCY TRANSACTION ================================
+//
+// A state with `ssd_store` set keeps no host copy: the authoritative K/V is the 4 KiB extent in `ssd_extent`, and
+// the VRAM slots are a clock-managed cache whose host-side mirror lives in `st.ssd`.  The transaction order at
+// every entry point is ENSURE RESIDENCY -> MARK DIRTY -> APPEND -> FLUSH BEFORE REUSE: a slot is only re-pointed
+// after its dirty block's bytes are verifiably back on media, and the device page table is only re-published
+// after every read that fills a new slot has succeeded, so a failed I/O leaves the mapping exactly as it was.
+// Every function here runs on the HOST outside a captured graph (the eager verify window, the prompt path, the
+// snapshot code); a false return leaves the device mapping and the host mirror untouched, with the reason in `err`.
+
+/// Make the blocks covering the cell range [cell0, cell1) resident in VRAM slots and mark them dirty, uploading
+/// the re-pointed device page table on `stream` behind the reads/writes that moved the bytes.  Called BEFORE the
+/// `kv_append_*` launches that write those cells.
+bool qsa_kv_ensure_cells(const QsaState& st, const ModelGeometry& g, int64_t cell0, int64_t cell1, void* stream,
+                         std::string& err);
+/// The transactional twin of `kv_stream_resolve` for a state with `ssd_store`: read the window's selections from
+/// the device on `stream` (this synchronizes it), make every named block resident (flushing dirty victims to the
+/// store FIRST, zero-filling slots for blocks never written), and publish the re-pointed page table.  `ids` is
+/// [n_q][cap] and the widths come from `steps[q * kStepCount + kStepWidth]`, as in `kv_stream_resolve`.
+bool qsa_kv_resolve_ssd(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps,
+                        int64_t n_q, int64_t cap, void* stream, std::string& err);
+/// Write every dirty slot back to the store and clear its dirty bit (before a snapshot, a rewind across slots,
+/// or an explicit checkpoint).  Synchronizes `stream` first so the slots hold everything queued into them.
+bool qsa_kv_flush_dirty(const QsaState& st, const ModelGeometry& g, void* stream, std::string& err);
+/// The same, restricted to the dirty slots whose block is in [b0, b1) - the prompt path's per-layer staging of
+/// the immutable prefix [0, ceil(p0 / page_size)).
+bool qsa_kv_flush_range(const QsaState& st, const ModelGeometry& g, int64_t b0, int64_t b1, void* stream,
+                        std::string& err);
+/// Rewind the sequence frontier to `upto_cells` (a rejected speculation, a checkpoint restore): drops the
+/// initialized flags past the new end, zeroes the boundary slot's unused tail cells so stale bytes past the
+/// frontier can never be read or written back, and lowers `valid_cells`.
+bool qsa_kv_truncate_frontier(const QsaState& st, const ModelGeometry& g, int64_t upto_cells, void* stream,
+                              std::string& err);
+/// Prompt path: read the store's blocks [0, n_blocks) into the staging pool's identity slots, and - past the
+/// chunk frontier - clear the stage blocks the chunk's append will fill, so the write-through never persists
+/// uninitialized VRAM.  The prompt-path twin of `kv_stage_from_host`.
+bool qsa_kv_stage_from_ssd(const QsaState& st, const ModelGeometry& g, const strata::kernels::QsaAttnPools& stage,
+                           int64_t n_blocks, int64_t clear_from, void* stream, std::string& err);
+/// Prompt path: write the staging pool's blocks [b0, b1) through to the store (all parts of the format, K8V4
+/// included), invalidate any decode slot of a block in the range (its tail past the chunk is not the store's),
+/// and advance the frontier: those blocks become initialized and `valid_cells` reaches `frontier_cells`.
+bool qsa_kv_unstage_to_ssd(const QsaState& st, const ModelGeometry& g, const strata::kernels::QsaAttnPools& stage,
+                           int64_t b0, int64_t b1, int64_t frontier_cells, void* stream, std::string& err);
+/// After the prompt path advanced the frontier WITHOUT these functions (a fully-resident hybrid's tail blocks):
+/// mark blocks [0, ceil(cells / page_size)) initialized and raise `valid_cells` to `cells`.
+void qsa_kv_note_cells_written(const QsaState& st, int64_t cells);
+/// Forget the residency WITHOUT touching media (the extent is re-authored or reset): device page table all -1,
+/// host mirror fresh, `valid_cells` / `initialized_blocks` follow `cells_written` (0 for a new sequence; the
+/// restored frontier for a conversation restore).  Synchronizes `stream`.
+bool qsa_kv_reset_residency(const QsaState& st, void* stream, int64_t cells_written, std::string& err);
+/// Release the state's SSD extent NOW.  `session_release` calls it for every state a session owns, so extents
+/// return while the store is still open rather than at process exit.  Idempotent - it also happens when the last
+/// copy of the state's shared residency dies.
+void qsa_state_release(QsaState& st);
+/// The cells an SSD-backed state has written (its authoritative frontier; 0 for a non-SSD state).
+int64_t qsa_kv_ssd_valid_cells(const QsaState& st);
+#endif  // STRATA_ENABLE_MFLASHKV
 
 // ================================ PER-STAGE TIMING, DEBUG ONLY ================================
 //

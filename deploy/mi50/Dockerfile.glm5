@@ -4,10 +4,16 @@
 # (strata for Qwen, strata-dsv41 for GLM), so an image holds one source; docs/GLM5.md has the pack, the config and the numbers.
 #
 # Build from the repository root:
-#   docker build -t strata-gfx906:0.2.12-mi50-glm5 -f deploy/mi50/Dockerfile.glm5 .
+#   docker build -t strata-gfx906:0.2.29-mi50-dsv41 -f deploy/mi50/Dockerfile.glm5 .
 
-ARG BASE=strata-gfx906:0.2.12-mi50-vision
+ARG BASE=strata-gfx906:0.2.29-mi50-vision
 FROM ${BASE}
+
+# STRATA_ENABLE_MFLASHKV=ON compiles the opt-in NVMe/O_DIRECT KV store (strata-dsv41 --kv-ssd, docs Phase 3) and
+# additionally builds the store's test binaries (mflashkv_store_test and ds4_slot_ssd_test, registered in
+# strata_mflashkv() of engine/cmake/strata_gpu_engine.cmake) into /opt/strata/engine/; default OFF: nothing extra.
+ARG STRATA_ENABLE_MFLASHKV=OFF
+ARG BUILD_JOBS
 
 COPY . /tmp/src
 # 0.2.19: the build root is engine/ (the split engine); serve/tools/ data live under terminal/.
@@ -15,20 +21,32 @@ COPY . /tmp/src
 RUN cmake -S /tmp/src/engine -B /tmp/q -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSTRATA_HIP_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
         -DSTRATA_PORTABLE=ON -DSTRATA_BUILD_TESTS=OFF \
+        -DSTRATA_ENABLE_MFLASHKV=${STRATA_ENABLE_MFLASHKV} \
         -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ \
         -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_PREFIX_PATH=/opt/rocm \
-    && cmake --build /tmp/q -j "$(nproc)" --target strata \
+    && cmake --build /tmp/q -j "${BUILD_JOBS:-$(nproc)}" --target strata \
     && cp /tmp/q/strata /opt/strata/engine/strata \
     && mkdir -p /opt/strata/terminal/engine \
     && cp /tmp/q/strata /opt/strata/terminal/engine/strata \
     && rm -rf /tmp/q
-RUN cmake -S /tmp/src/engine -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release \
+RUN set -eu; \
+    TESTS="-DSTRATA_BUILD_TESTS=OFF"; SSD_TARGETS=""; \
+    if [ "$STRATA_ENABLE_MFLASHKV" = "ON" ]; then \
+        TESTS="-DSTRATA_BUILD_TESTS=ON"; \
+        SSD_TARGETS="mflashkv_store_test ds4_slot_test ds4_slot_ssd_test ds4_iq_test ds4_dq_test"; \
+    fi; \
+    cmake -S /tmp/src/engine -B /tmp/b -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF -DSTRATA_EXPERIMENTAL_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
-        -DSTRATA_BUILD_TESTS=OFF -DSTRATA_BUILD_DSV41=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON \
+        $TESTS -DSTRATA_BUILD_DSV41=ON -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON \
+        -DSTRATA_ENABLE_MFLASHKV=${STRATA_ENABLE_MFLASHKV} \
         -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ \
         -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_PREFIX_PATH=/opt/rocm \
-    && cmake --build /tmp/b -j "$(nproc)" --target strata-dsv41 \
+    && cmake --build /tmp/b -j "${BUILD_JOBS:-$(nproc)}" --target strata-dsv41 $SSD_TARGETS \
     && cp /tmp/b/strata-dsv41 /opt/strata/engine/strata-dsv41 \
+    && for t in $SSD_TARGETS; do \
+           if [ -x "/tmp/b/$t" ]; then cp "/tmp/b/$t" /opt/strata/engine/; \
+           else echo "STRATA_ENABLE_MFLASHKV=ON: no $t in the build" >&2; exit 1; fi; \
+       done \
     && cp -r /tmp/src/terminal/serve/. /opt/strata/terminal/serve/ \
     && cp /tmp/src/terminal/tools/strata_tokenizer.py /opt/strata/terminal/tools/ \
     && mkdir -p /opt/strata/terminal/tools/dsv41 \

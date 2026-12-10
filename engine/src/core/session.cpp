@@ -80,8 +80,34 @@ uint64_t session_bytes(const ModelGeometry& g, int64_t max_cells, int64_t k, int
     return align_up(n, SESSION_STATE_ALIGN) + 4096;
 }
 
+/// Drop everything the session's QSA states hold OUTSIDE the arena `session_init` carved: each owned state's SSD
+/// extent (handed back to the --kv-ssd store, which must still be open - core/layer.hpp) and the rope table the
+/// PRIMARY registered with the rope kernels (#280: a later session must never rotate by freed memory).  Then the
+/// state array itself, which `session_init` news.  The states live at `qsa_ord0 + j`, not `j` - a layer-split
+/// session's first allocated ordinal is not 0.
+static void release_qsa_states(SessionState& s) {
+    if (s.qsa_states == nullptr) return;
+    for (int64_t j = 0; j < s.qsa_alloc; ++j) {
+        QsaState& st = s.qsa_states[s.qsa_ord0 + j];
+#ifdef STRATA_ENABLE_MFLASHKV
+        qsa_state_release(st);   // idempotent; also drops the shared residency, which owns the extent
+#endif
+        if (st.owns_rope) {
+            strata::kernels::rope_table_release(st.cos_tab);
+            st.owns_rope = false;
+        }
+    }
+    delete[] s.qsa_states;
+    s.qsa_states = nullptr;
+    s.qsa_alloc = 0;
+}
+
 uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void* base, SessionState& s,
-                      int64_t layer_lo, int64_t layer_hi) {
+                      int64_t layer_lo, int64_t layer_hi
+#ifdef STRATA_ENABLE_MFLASHKV
+                      , MFlashKvStore* kv_ssd
+#endif
+                      ) {
     if (layer_hi < 0 || layer_hi > g.n_layers) layer_hi = g.n_layers;
     if (layer_lo < 0) layer_lo = 0;
     uint8_t* p = (uint8_t*) base;
@@ -136,10 +162,21 @@ uint64_t session_init(const ModelGeometry& g, int64_t max_cells, int64_t k, void
     uint8_t* qp = (uint8_t*) s.qsa_state_arena;
     // a layer whose pinned RAM could not be had (KV streaming's host copy) is half-built: going on would have the
     // attention read null host pointers at the first request ("illegal memory access"), so the session fails here
-    for (int64_t j = 0; j < s.qsa_alloc; ++j)
-        if (qsa_state_init(g, max_cells, qp + (j == 0 ? 0 : first + (uint64_t) (j - 1) * rest),
-                           s.qsa_states[s.qsa_ord0 + j], j == 0 ? nullptr : &s.qsa_states[s.qsa_ord0]) == 0)
-            return 0;
+    for (int64_t j = 0; j < s.qsa_alloc; ++j) {
+        const uint64_t state_bytes = qsa_state_init(
+            g, max_cells, qp + (j == 0 ? 0 : first + (uint64_t) (j - 1) * rest),
+            s.qsa_states[s.qsa_ord0 + j], j == 0 ? nullptr : &s.qsa_states[s.qsa_ord0]
+#ifdef STRATA_ENABLE_MFLASHKV
+            , 0, kv_ssd
+#endif
+            );
+        if (state_bytes != 0) continue;
+        // A layer whose SSD extent or pinned host copy was refused leaves the session half-built, and the caller
+        // bails without `session_release`.  Each state initialized SO FAR holds an extent in the store: release
+        // them and drop the array, or those extents never come back to it.
+        release_qsa_states(s);
+        return 0;
+    }
     qsa_buffers_init(g, max_cells, s.qsa_buf_arena, s.qsa_bufs);
 
     s.moe_arena = take(moe_buffers_bytes(g, k));
@@ -232,11 +269,7 @@ void session_release(SessionState& s) {
     s.gdn_defer_device = -1;
     s.gdn_defer_layers = 0;
     s.gdn_defer_state_stride = 0;
-    for (int64_t j = 0; s.qsa_states != nullptr && j < s.qsa_alloc; ++j)
-        if (s.qsa_states[j].owns_rope) {
-            strata::kernels::rope_table_release(s.qsa_states[j].cos_tab);
-            s.qsa_states[j].owns_rope = false;
-        }
+    release_qsa_states(s);   // each state's SSD extent, the primary's rope table (#280), then the state array
 }
 
 #if defined(STRATA_GPU_METAL)

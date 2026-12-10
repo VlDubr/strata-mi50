@@ -2025,10 +2025,15 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
         const float* hin = hand_in_ + (size_t) hrow0 * HB;   // the group's rows: [R][bo][inj] contiguous
 #endif
         // the overlapped split: this graph was launched before the previous stage finished - wait for its hand-off
-#ifdef STRATA_WITH_LOOP
-        if (hflag_in_d_ != nullptr && !batch_rec_ && !cyc) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
+#ifdef STRATA_ENABLE_MFLASHKV
+        const bool allow_handoff = !eager_ssd_;
 #else
-        if (hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
+        const bool allow_handoff = true;
+#endif
+#ifdef STRATA_WITH_LOOP
+        if (allow_handoff && hflag_in_d_ != nullptr && !batch_rec_ && !cyc) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
+#else
+        if (allow_handoff && hflag_in_d_ != nullptr && !batch_rec_) wait_handoff(hflag_in_d_, 1u, herr_d_, g_split_wait_ns, cs);
 #endif
         copy_from_mapped(R_, hin, (int64_t) T * HC * N, cs);
         copy_from_mapped(bo_, hin + (size_t) T * HC * N, (int64_t) T * N, cs);
@@ -2820,6 +2825,9 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 // Precompute batch QSA slot groups & mode flags so selection, resolve, and attention can be batched
                 // across distinct slots (even with kv_mode==1 streamed KV).
                 bool stream_opt_ok = batch_rec_ && batch_qsa_stream_opt_on() && te > tb;
+#ifdef STRATA_ENABLE_MFLASHKV
+                if (eager_ssd_) stream_opt_ok = false;   // a --kv-ssd resolve is a host transaction, not a device group
+#endif
                 strata::kernels::QsaScoreGroups sg{};
                 strata::kernels::KvResolveGroups rg{};
                 if (stream_opt_ok) {
@@ -3053,6 +3061,30 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 }
                 stamp(l, 8, grp);
                 if (!sidem) idx_snap(cs);
+#ifdef STRATA_ENABLE_MFLASHKV
+                // --kv-ssd, eager: RESIDENCY FIRST.  Every block a row of this group appends into must be resident
+                // and marked dirty before the append kernels are queued (a K8V4 block's two halves travel together,
+                // so one ensure covers both).  The doorbells below this layer are drained first: the transaction
+                // synchronizes `cs` to move blocks, and the queued spin kernels would hold that sync hostage
+                // (see Verifier::ssd_drain_to).  With `st.host` empty the appends write the VRAM slot only.
+                if (eager_ssd_) {
+                    for (int t = tb; t < te;) {
+                        const int first = t;
+                        // a slot's run groups rows only in a batch window; a solo window must not read `brow_`,
+                        // which only capture_batch/run_slot_rows fill (stale slot ids would split it per token)
+                        t = run_end(first, te, batch_rec_);
+                        const QsaState& sx = slot_ss(first).qsa_states[qi];
+                        if (sx.ssd_store == nullptr) continue;
+                        if (!ssd_drain_to((l - lb_) * G + grp, err)) return false;
+                        int64_t lo = eager_row_pos_[(size_t) first], hi = lo;
+                        for (int u = first + 1; u < t; ++u) {
+                            lo = std::min(lo, eager_row_pos_[(size_t) u]);
+                            hi = std::max(hi, eager_row_pos_[(size_t) u]);
+                        }
+                        if (!qsa_kv_ensure_cells(sx, g, lo, hi + 1, cs, err)) return false;
+                    }
+                }
+#endif
                 // Batch slot runs with distinct Q8 pools share one append launch; unsupported layouts keep the old path.
                 bool appended_q8_groups = false;
 #if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_HIP) && !defined(STRATA_HIP_GFX906)
@@ -3305,6 +3337,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                             qsa_block_topk(scores_ + (size_t) first * max_blocks_, step_ + first * kStepCount, m, max_blocks_,
                                            cap_, s, sel_ + (size_t) first * cap_, cs);
                         }
+#ifdef STRATA_ENABLE_MFLASHKV
+                        if (eager_ssd_ && sx.ssd_store != nullptr) {   // host transaction (see the append hook)
+                            if (!ssd_drain_to((l - lb_) * G + grp, err)) return false;
+                            if (!qsa_kv_resolve_ssd(sx, g, sel_ + (size_t) first * cap_, step_ + first * kStepCount,
+                                                    m, cap_, cs, err)) return false;
+                        } else
+#endif
                         qsa_kv_resolve(sx, *g_, sel_ + (size_t) first * cap_, step_ + first * kStepCount, m, cap_, cs);
                         const QsaAttnPools px = qsa_attn_pools(sx);
                         static const bool split_attn_b = [] { const char* ev = std::getenv("STRATA_QSA_SPLIT_ATTN"); return ev != nullptr && std::atoi(ev) != 0; }();
@@ -3332,6 +3371,13 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
                 stamp(l, 11, grp);
                 const int32_t* const attn_step = tree_rec_ ? (step_tree_attn_ + tb * kStepCount) : (step_ + tb * kStepCount);
                 // KV streaming: the n selections' blocks resident (device-side, inside the graph)
+#ifdef STRATA_ENABLE_MFLASHKV
+                if (eager_ssd_ && st.ssd_store != nullptr) {   // host transaction (see the append hook)
+                    if (!ssd_drain_to((l - lb_) * G + grp, err)) return false;
+                    if (!qsa_kv_resolve_ssd(st, g, sel_ + (size_t) tb * cap_, attn_step, n, cap_, cs, err))
+                        return false;
+                } else
+#endif
                 qsa_kv_resolve(st, *g_, sel_ + (size_t) tb * cap_, attn_step, n, cap_, cs);
                 stamp(l, 12, grp);
                 if (qbr) join(0);   // the query, for attention
@@ -4080,7 +4126,12 @@ bool Verifier::record_window(int T, cudaStream_t cs, std::string& err) {
     if (le_ < g.n_layers) {   // a layer split's earlier stage: hand the residual on, no head
 #endif
         float* hout = hand_out_ + (size_t) hrow0 * HB;
-        if (hflag_out_d_ != nullptr && !batch_rec_) {   // the overlapped split: payload + the next stage's flag
+#ifdef STRATA_ENABLE_MFLASHKV
+        const bool allow_ho_pub = !eager_ssd_;
+#else
+        const bool allow_ho_pub = true;
+#endif
+        if (allow_ho_pub && hflag_out_d_ != nullptr && !batch_rec_) {   // the overlapped split: payload + the next stage's flag
             handoff_publish(hout, R_, (int64_t) T * HC * N, bo_, (int64_t) T * N, inj2_, (int64_t) T * HC, hcount_d_,
                             hflag_out_d_, cs, g_test_drop > 0 ? hdrop_d_ : nullptr);   // the test word only with the hook on
             return true;
@@ -4336,6 +4387,101 @@ std::string Verifier::profile_report() {
 // #871: is the zero-doorbell graph right for the next window?  Only while every expert of [lb_, le_) is in VRAM now
 // (the host table is the one the device copy was uploaded from; a loan, a VRAM shrink or a swap in flight has
 // marked some -1).  Not: the doorbell graph, which asks the pool for what the device does not hold.
+bool Verifier::has_ssd_kv() const {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (ss_ != nullptr)
+        for (int64_t j = 0; j < ss_->qsa_alloc; ++j)
+            if (ss_->qsa_states[ss_->qsa_ord0 + j].ssd_store != nullptr) return true;
+    for (const SessionState* x : slots_)
+        if (x != nullptr)
+            for (int64_t j = 0; j < x->qsa_alloc; ++j)
+                if (x->qsa_states[x->qsa_ord0 + j].ssd_store != nullptr) return true;
+#endif
+    return false;
+}
+
+#ifdef STRATA_ENABLE_MFLASHKV
+// The doorbell drain of an eager --kv-ssd window (see the members in verify.hpp).  The SSD transaction is about
+// to synchronize `cs_` mid-recording; every spin kernel already queued below the current layer waits on a flag
+// only this host thread raises, so serve those steps first - exactly the body of run()'s serve loop, without
+// the measurement / peer / balance / adaptive extras (all refused up front for a --kv-ssd window).
+bool Verifier::ssd_drain_to(int64_t k_limit, std::string& err) {
+    if (!eager_ssd_ || k_limit <= eager_served_k_) return true;
+    if (ar_on()) {   // the zero-doorbell window waits on nothing the host must ring (its PLE/ready flag was
+        eager_served_k_ = k_limit;   // raised before the recording began)
+        return true;
+    }
+    const ModelGeometry& g = *g_;
+    SessionState& ss = *ss_;
+    volatile uint32_t* const seq = h_seq_;
+    volatile uint32_t* const flag = h_flag_;
+    const int G = eager_G_;
+    const int T = eager_rows_;
+    const int gtb[2] = {0, (T + 1) / 2}, gte[2] = {G == 2 ? (T + 1) / 2 : T, T};
+    for (int64_t k = eager_served_k_; k < k_limit; ++k) {
+        const int64_t l = lb_ + k / G;
+        const int grp = (int) (k % G);
+        const uint32_t want = (uint32_t) (k + 1);
+        const Clock::time_point a = Clock::now();
+        auto last_flush = a;
+        uint32_t spins = 0;
+        progress_at("verify window (--kv-ssd): waiting for the GPU to reach layer", l);
+        while (*seq < want) {
+            strata_cpu_pause();
+            if ((++spins & 1023u) != 0) continue;
+            const auto now = Clock::now();
+            if (now - last_flush > std::chrono::microseconds(2000)) {
+                last_flush = now;
+                const cudaError_t q = cudaStreamQuery(cs_);
+                if (q != cudaErrorNotReady && *seq < want) {
+                    err = "verify: --kv-ssd layer " + std::to_string(l) + " never rang (" +
+                          (q == cudaSuccess ? std::string("window finished") : std::string(cudaGetErrorString(q))) + ")";
+                    return false;
+                }
+            }
+            if (now - a > std::chrono::seconds(20)) {
+                err = "verify: --kv-ssd timed out at layer " + std::to_string(l) +
+                      released_note(release_gpu_waits(5000));
+                return false;
+            }
+        }
+        strata_load_fence();   // the layer rang: the GPU's activations are read after it
+        cur_layer_ = want - 1;
+        set_plan_slot(grp);
+        sink_.want_flag = (k == 0 && eager_do_ple_) ? 0u : want;
+        sink_.peer_signals_flag = false;
+        const int tb = gtb[grp], n = gte[grp] - gtb[grp];
+        progress_at("verify window (--kv-ssd): the CPU experts of layer", l);
+        if (eager_pool_ != nullptr)
+            eager_pool_(eager_pool_user_, h_x_ + (size_t) tb * g.n_embd, h_ids_ + (size_t) tb * ss.k, n, ss.k,
+                        h_ymiss_ + (size_t) tb * ss.k * g.n_embd, l);
+        progress_tick();
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        strata_store_fence();
+        if (!sink_.device_hits_only && *(volatile uint32_t*) h_flagA_ != want) {   // no plan published: an empty one
+            sink_.counts[0] = 0;
+            sink_.counts[1] = 0;
+            sink_.counts[2] = 0;
+            sink_.start[0] = 0;
+            sink_.start2[0] = 0;
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            *(volatile uint32_t*) h_flagA_ = want;
+            raise_flag_b_ordered(want);
+        }
+        if (k == 0 && eager_do_ple_) {   // the PLE rows, as run()'s k==0 serve step gathers them
+            const Clock::time_point tp = Clock::now();
+            if (!ss.ple.table->gather_batch(eager_ple_rows_.data(), (size_t) T, h_ple_, err)) return false;
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            strata_store_fence();
+            ms_host += ms_since(tp);
+        }
+        *flag = want;
+        eager_served_k_ = k + 1;
+    }
+    return true;
+}
+#endif  // STRATA_ENABLE_MFLASHKV
+
 void Verifier::refresh_ar() {
     if (!all_resident_ || h_res_ == nullptr || g_ == nullptr) return;
     const int64_t ne = g_->n_expert;
@@ -4359,6 +4505,9 @@ bool Verifier::capture(int T, std::string& err) {
         ? (ar_off_ ? exec_tree_nr_[sel_long_][T] : exec_tree_[sel_long_][T])
         : (ar_off_ ? exec_nr_[sel_long_][T] : exec_[sel_long_][T]);
     if (exec_t != nullptr) return true;
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) return true;   // eager --kv-ssd windows record on every run (see has_ssd_kv)
+#endif
     {   // said before the capture: a process that exits inside it (#1275: Windows, 313 MiB free) leaves this line as the trace
         size_t free_b = 0, total_b = 0;
         if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess)
@@ -4894,6 +5043,10 @@ bool Verifier::handoff_failed(std::string& err) const {
 }
 
 bool Verifier::chain_overlap() const {
+#ifdef STRATA_ENABLE_MFLASHKV
+    for (const Verifier* v = this; v != nullptr; v = v->next_)
+        if (v->has_ssd_kv()) return false;
+#endif
 #ifdef STRATA_WITH_LOOP
     return next_ != nullptr && !cyclic() && hflag_out_h_ != nullptr && hflag_out_d_ != nullptr && hcount_d_ != nullptr &&
 #else
@@ -5041,11 +5194,55 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     // or this thread would serve the window as the other variant
     const bool pre = prelaunched_ == T;
     prelaunched_ = 0;
+    // An SSD-offloaded window (--kv-ssd, core/layer.hpp) runs EAGERLY: the residency transaction is host work
+    // between the selection and the attention of every QSA layer and cannot be captured.  Everything graph-only
+    // is refused here, with the reason, rather than misbehaving later.
+    const bool ssd_eager = has_ssd_kv();
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (ssd_eager) {
+        if (active_tree_ != nullptr) {
+            err = "verify: --kv-ssd cannot verify a draft tree (tree windows are graph-only)";
+            return false;
+        }
+        if (chain_overlap()) {
+            err = "verify: --kv-ssd does not support overlapped stage hand-off";
+            return false;
+        }
+        if ((split_ && T >= 2) || T > strata::kernels::kVerifyMaxT) {
+            err = "verify: --kv-ssd windows run one token group (no --spec-split, no windows past 8 tokens)";
+            return false;
+        }
+        if (remote_opt_ != nullptr || peer_ != nullptr || adapt_gate_ != nullptr || bal_ != nullptr) {
+            err = "verify: --kv-ssd does not support peer experts, the remote expert optimizer, the adaptive "
+                  "overlap gate or PCIe balancing";
+            return false;
+        }
+        if (device_plan_ || device_hits_ || always_publish_) {
+            err = "verify: --kv-ssd needs the host-planned doorbell windows (device-planned layers and pipelined "
+                  "publishing are graph-only)";
+            return false;
+        }
+        if (batch_gdn_deferred_on()) {
+            err = "verify: --kv-ssd does not support STRATA_GDN_DEFERRED windows";
+            return false;
+        }
+#ifdef STRATA_WITH_LOOP
+        // Any Looped pass, not only the cyclic split: record_window rings `sidx * G + grp + 1` across the repeated
+        // core visits, while the eager SSD drain numbers its steps by layer ((l - lb_) * G + grp) - the second pass
+        // would leave the first pass's doorbells unserved and the transaction's stream sync would wait forever.
+        if (strata::kernels::loop_adapter().loaded() && !bypass_loaded_) {
+            err = "verify: --kv-ssd does not support the Looped adapter (its repeated core passes renumber the "
+                  "doorbells the eager SSD window drains)";
+            return false;
+        }
+#endif
+    }
+#endif
     if (!pre && pre_launch_ && !pre_launch_(cs_, err)) return false;   // (a prelaunched window's was served with the first stage's)
     if (!pre) refresh_ar();
     // STRATA_SELECT_LONG: the select kernels this window's context pays off with (the same on every stage)
     sel_long_ = select_long_on() && pos0 + T >= select_long_at() ? 1 : 0;
-    if (!capture(T, err)) return false;
+    if (!ssd_eager && !capture(T, err)) return false;   // eager --kv-ssd windows record straight onto cs_ (below)
     if (active_tree_ != nullptr) {
         if (!capture_commit_tree(err)) return false;
     } else {
@@ -5124,6 +5321,69 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     const int probe_idx = probe_on && !pre ? probe_count.fetch_add(1) : -1;
     const bool probe_this = probe_idx >= 0 && probe_idx < 12;
     Clock::time_point probe_t0 = Clock::now();
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (ssd_eager) {
+        // ---- Eager --kv-ssd window (see has_ssd_kv). The window is recorded straight onto cs_ instead of being
+        // captured and launched: the SSD residency transaction runs on the host between the selection and the
+        // attention of every QSA layer, and drains the doorbells below its layer before it synchronizes the
+        // stream (Verifier::ssd_drain_to), so the queued spin kernels and the I/O sync cannot deadlock. The serve
+        // loop below resumes from eager_served_k_. An all-resident window has no doorbells at all, but the GPU
+        // starts moving the moment work is queued: its PLE/ready flag must already be raised.
+        if (ar_on() && !test_stall) {
+            if (do_ple) {
+                const Clock::time_point tp = Clock::now();
+                if (!ss.ple.table->gather_batch(ple_rows, (size_t) T, h_ple_, err)) return false;
+                ms_host += ms_since(tp);
+            }
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            strata_store_fence();
+            *(volatile uint32_t*) h_flag_ = 1;
+            flag_raised = true;
+        }
+        strata::dispatch::Stats::get().graph_launch(T, ar_on() ? 0 : 1);
+        if (trace_h_ != nullptr) std::memset(trace_h_, 0, trace_n_ * 8);
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        trace_ev("WINDOW", -1, -1, pos0 * 16 + T);
+        if (ar_on() && h_plan_err_ != nullptr) *(volatile uint32_t*) h_plan_err_ = 0;
+        struct EagerSsdGuard {
+            Verifier* self;
+            bool completed = false;
+            ~EagerSsdGuard() {
+                self->eager_ssd_ = false;
+                self->eager_pool_ = nullptr;
+                self->eager_pool_user_ = nullptr;
+                if (!completed) (void) self->release_gpu_waits(5000);
+            }
+        } ssd_guard{this};
+        eager_ssd_ = true;
+        eager_pool_ = pool;
+        eager_pool_user_ = user;
+        eager_served_k_ = 0;
+        eager_G_ = 1;   // the refuses above keep a --kv-ssd window at one group
+        eager_rows_ = T;
+        eager_do_ple_ = do_ple;
+        // `ple_rows` is a stack array only the `do_ple` branches above fill: copying it regardless read
+        // uninitialised stack for every window without a PLE.
+        if (do_ple) eager_ple_rows_.assign(ple_rows, ple_rows + (size_t) T * PLE_N_HEADS);
+        else eager_ple_rows_.clear();
+        eager_row_pos_.resize((size_t) T);
+        for (int t = 0; t < T; ++t) eager_row_pos_[(size_t) t] = pos0 + t;
+        const bool ok_rec = record_window(T, cs_, err);
+        ssd_guard.completed = true;
+        eager_ssd_ = false;
+        eager_pool_ = nullptr;
+        eager_pool_user_ = nullptr;
+        trace_ev("LAUNCHED", -1, -1, ok_rec ? 0 : (int64_t) cudaErrorUnknown);
+        if (!ok_rec) {   // no spin kernel may outlive a failed recording (#267's rule, eager form)
+            (void) release_gpu_waits(5000);
+            if (err.empty()) err = "verify: the eager --kv-ssd window failed";
+            return false;
+        }
+        graph_launched = true;
+        ms_host += ms_since(t0);
+        VDBG("recorded eagerly\n");
+    } else
+#endif
     if (!pre) {
         if (trace_h_ != nullptr) std::memset(trace_h_, 0, trace_n_ * 8);   // #649: this window's breadcrumbs only
         std::atomic_thread_fence(std::memory_order_seq_cst);
@@ -5262,7 +5522,11 @@ bool Verifier::run(int T, const int32_t* tokens, int64_t pos0, PoolMultiFn pool,
     } else if (peer_autonomous_) {
         // PLE rows already gathered before graph and peer launch
     } else
+#ifdef STRATA_ENABLE_MFLASHKV
+    for (int64_t k = (ssd_eager ? eager_served_k_ : 0); k < steps; ++k) {   // eager: resume past the drained steps
+#else
     for (int64_t k = 0; k < steps; ++k) {
+#endif
 #ifdef STRATA_WITH_LOOP
         const int64_t l = run_plan[(size_t) (k / G)].layer;
 #else
@@ -5849,6 +6113,12 @@ void Verifier::set_commit_async(bool on) { g_commit_async = on && std::getenv("S
 
 bool Verifier::run_tree(int T, const strata::spec::TreePlan& tree, int64_t pos0, PoolMultiFn pool, void* user,
                         int32_t* out, std::string& err) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) {   // tree append/ancestor kernels are captured-window machinery, not eager transactions
+        err = "verify: --kv-ssd cannot verify a draft tree (tree windows are graph-only)";
+        return false;
+    }
+#endif
 #if defined(STRATA_GPU_METAL)
     (void) T; (void) tree; (void) pos0; (void) pool; (void) user; (void) out;
     err = "verify: run_tree is not supported on Metal";
@@ -6099,6 +6369,21 @@ bool Verifier::commit(int n_keep, std::string& err) {
             last_tokens_, n_keep, la.think_start_id, la.think_end_id, loop_cd_in_thinking_);
     }
 #endif
+    // A rejected speculation must take the SSD frontier back with it: `initialized` would otherwise claim media
+    // holds cells the sequence never accepted, the boundary slot's tail (the rejected rows) would be written back
+    // to media, and `qsa_kv_resolve_ssd` would protect the wrong frontier block.  Queued on cs_ behind the commit
+    // graph above, so it sees the state the accepted prefix left (core/layer.hpp: qsa_kv_truncate_frontier).
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (n_keep < last_t_ && ss_ != nullptr)
+        for (int64_t j = 0; j < ss_->qsa_alloc; ++j) {
+            const QsaState& sx = ss_->qsa_states[ss_->qsa_ord0 + j];
+            if (sx.ssd_store == nullptr) continue;
+            if (!qsa_kv_truncate_frontier(sx, *g_, last_pos0_ + n_keep, cs_, err)) {
+                err = "verify: " + err;
+                return false;
+            }
+        }
+#endif
     ms_commit += ms_since(t0);
     return next_ == nullptr || next_->commit(n_keep, err);
 }
@@ -6219,6 +6504,9 @@ bool Verifier::init_slots(const std::vector<SessionState*>& slots, std::string& 
 bool Verifier::capture_batch(const int* rows, int S, int hbase, std::string& err) {
     cudaGraphExec_t& ex = exec_bm_[bkey(rows, S, hbase)];
     if (ex != nullptr) return true;
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) return true;   // eager --kv-ssd batch windows record on every run (see has_ssd_kv)
+#endif
     if (cudaStreamBeginCapture(cs_, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
         err = "verify: begin batch capture failed";
         return false;
@@ -6543,6 +6831,12 @@ bool Verifier::capture_deferred(const int* rows, int S, int hbase, std::string& 
 bool Verifier::batch_launch_rows(const int* rows, int S, int hbase, const int32_t* tokens, const int64_t* pos,
                                  std::string& err) {
     const OnDevice on_device(device_);
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) {   // the deferred-commit pipeline is graph-only; eager --kv-ssd uses run_slot_rows
+        err = "verify: --kv-ssd does not support the pipelined batch launch (batch_launch_rows)";
+        return false;
+    }
+#endif
     if (dc_rows_ < 1) { err = "verify: batch_launch_rows without init_deferred_commit"; return false; }
     if (b_running_) { err = "verify: batch_launch_rows while this stage is busy"; return false; }
     if (S < 1 || hbase < 0 || hbase + S > dc_rows_) { err = "verify: a pipelined window outside the saved rows"; return false; }
@@ -6990,14 +7284,116 @@ bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, cons
     const OnDevice on_device(device_);
     split_logits_materialized_ = false;
     const ModelGeometry& g = *g_;
+#ifdef STRATA_ENABLE_MFLASHKV
+    // An SSD-offloaded batch window (--kv-ssd, core/layer.hpp) runs EAGERLY, exactly as a solo one does (see
+    // has_ssd_kv): the residency transaction is host work between the selection and the attention of every QSA
+    // layer, so nothing is captured and the doorbells are served DURING the recording.  Everything graph-only is
+    // refused here, with the reason, rather than misbehaving against a graph that was never captured.
+    const bool ssd_eager = has_ssd_kv();
+    if (ssd_eager) {
+        if (chain_overlap()) {
+            err = "verify batch: --kv-ssd does not support overlapped stage hand-off";
+            return false;
+        }
+        if (remote_opt_ != nullptr || peer_ != nullptr || adapt_gate_ != nullptr || bal_ != nullptr) {
+            err = "verify batch: --kv-ssd does not support peer experts, the remote expert optimizer, the adaptive "
+                  "overlap gate or PCIe balancing";
+            return false;
+        }
+        if (device_plan_ || device_hits_ || always_publish_) {
+            err = "verify batch: --kv-ssd needs the host-planned doorbell windows (device-planned layers and "
+                  "pipelined publishing are graph-only)";
+            return false;
+        }
+        if (batch_gdn_deferred_on()) {
+            err = "verify batch: --kv-ssd does not support STRATA_GDN_DEFERRED windows";
+            return false;
+        }
+#ifdef STRATA_WITH_LOOP
+        if (strata::kernels::loop_adapter().loaded() && !bypass_loaded_) {   // (see run(): the passes renumber the
+            err = "verify batch: --kv-ssd does not support the Looped adapter (its repeated core passes renumber "
+                  "the doorbells the eager SSD window drains)";
+            return false;
+        }
+#endif
+    }
+#endif
     if (pre_launch_ && !pre_launch_(cs_, err)) return false;
     if (!stage_batch(rows, S, 0, tokens, pos, err, true)) return false;
-    const cudaError_t le = cudaGraphLaunch(exec_bm_[bkey(rows, S, 0)], cs_);
-    if (le != cudaSuccess) { err = std::string("verify: batch launch: ") + cudaGetErrorString(le); return false; }
-    (void) cudaStreamQuery(cs_);
     volatile uint32_t* const seq = h_seq_;
     volatile uint32_t* const flag = h_flag_;
     const int64_t steps = le_ - lb_;
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (ssd_eager) {
+        // The all-resident window rings no doorbells but starts moving the moment work is queued: its PLE/ready
+        // flag must be raised BEFORE the first kernel is recorded, or a transaction syncing cs_ mid-recording
+        // deadlocks against it (the same rule as run()'s eager path).
+        if (ar_on()) {
+            if (batch_ple_pending_) {
+                const Clock::time_point tp = Clock::now();
+                bool ok = false;
+                try {
+                    ok = ss_->ple.table->gather_batch(batch_ple_rows_.data(), (size_t) S, h_ple_, err);
+                } catch (const std::exception& e) {
+                    err = std::string("verify batch: PLE gather: ") + e.what();
+                } catch (...) {
+                    err = "verify batch: PLE gather failed";
+                }
+                ms_host += ms_since(tp);
+                batch_ple_pending_ = false;
+                if (!ok) return false;   // nothing is queued on cs_ yet (the window is recorded below), so there is
+                                         // no spin kernel to release - releasing here would poison the verifier
+            }
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            strata_store_fence();
+            *flag = 1;
+        }
+        // What the SSD hooks inside record_window need (see the members in verify.hpp): one group per layer, as the
+        // serve loop numbers its steps; row t's position, which blocks the append must open; no PLE step -
+        // stage_batch already gathered the rows' PLE while staging.  row_base_ stays at stage_batch's hbase.
+        struct EagerBatchSsdGuard {
+            Verifier* self;
+            bool completed = false;
+            ~EagerBatchSsdGuard() {
+                self->batch_rec_ = false;
+                self->eager_ssd_ = false;
+                self->eager_pool_ = nullptr;
+                self->eager_pool_user_ = nullptr;
+                if (!completed) (void) self->release_gpu_waits(5000);
+            }
+        } ssd_guard{this};
+        eager_ssd_ = true;
+        eager_pool_ = pool;
+        eager_pool_user_ = user;
+        eager_served_k_ = 0;
+        eager_G_ = 1;
+        eager_rows_ = S;
+        eager_do_ple_ = false;
+        eager_ple_rows_.clear();
+        eager_row_pos_.assign(pos, pos + S);
+        if (ar_on() && h_plan_err_ != nullptr) *(volatile uint32_t*) h_plan_err_ = 0;   // this window's error, as run()
+        batch_rec_ = true;
+        for (int t = 0; t < S; ++t) brow_[t] = rows[t];
+        sel_long_ = 0;   // batch rows: the one-CTA select (as capture_batch does)
+        const bool ok_rec = record_window(S, cs_, err);
+        ssd_guard.completed = true;
+        batch_rec_ = false;
+        eager_ssd_ = false;
+        eager_pool_ = nullptr;
+        eager_pool_user_ = nullptr;
+        if (!ok_rec) {   // no spin kernel may outlive a failed recording (#267's rule, eager form)
+            (void) release_gpu_waits(5000);
+            if (err.empty()) err = "verify batch: the eager --kv-ssd window failed";
+            return false;
+        }
+        (void) cudaStreamQuery(cs_);
+    } else
+#endif
+    {
+        const cudaError_t le = cudaGraphLaunch(exec_bm_[bkey(rows, S, 0)], cs_);
+        if (le != cudaSuccess) { err = std::string("verify: batch launch: ") + cudaGetErrorString(le); return false; }
+        (void) cudaStreamQuery(cs_);
+    }
     // #646: a stage whose every expert is resident plans on the device and raises no host doorbells, so the
     // per-layer spin below has nothing to wait for: without the PLE flag the graph finishes with the ring silent
     // ("verify batch: layer K never rang (graph finished)" - K is that stage's first layer), and with it the graph
@@ -7044,7 +7440,11 @@ bool Verifier::run_slot_rows(const int* rows, int S, const int32_t* tokens, cons
         progress_beat();
         return true;
     }
+#ifdef STRATA_ENABLE_MFLASHKV
+    for (int64_t k = (ssd_eager ? eager_served_k_ : 0); k < steps; ++k) {   // eager: resume past the drained steps
+#else
     for (int64_t k = 0; k < steps; ++k) {
+#endif
         const int64_t l = lb_ + k;
         const uint32_t want = (uint32_t) (k + 1);
         const Clock::time_point a = Clock::now();
@@ -7150,6 +7550,25 @@ bool Verifier::commit_slot_prefixes_async(const int* keep, std::string& err) {
         if (le != cudaSuccess) { err = std::string("verify: batch commit launch: ") + cudaGetErrorString(le); return false; }
         (void) cudaStreamQuery(cs_);   // kick the command buffer so commit overlaps immediately with drafting
     }
+#ifdef STRATA_ENABLE_MFLASHKV
+    // A slot's rejected rows leave its SSD frontier too (see Verifier::commit): queued on cs_ behind the commit
+    // graph just launched, so it truncates the state the accepted prefix left, not the window's speculative end.
+    for (int t = 0; t < S;) {
+        const int first = t;
+        while (t < S && last_rows_[t] == last_rows_[first]) ++t;
+        const int n = keep[last_rows_[first]];
+        if (n >= t - first) continue;   // the whole group was accepted: nothing past it to drop
+        SessionState& sx = *slots_[(size_t) last_rows_[first]];
+        for (int64_t j = 0; j < sx.qsa_alloc; ++j) {
+            const QsaState& qs = sx.qsa_states[sx.qsa_ord0 + j];
+            if (qs.ssd_store == nullptr) continue;
+            if (!qsa_kv_truncate_frontier(qs, *g_, last_pos_b_[first + n - 1] + 1, cs_, err)) {
+                err = "verify: " + err;
+                return false;
+            }
+        }
+    }
+#endif
     if (ple_stage())
         for (int t = 0; t < S;) {
             const int first = t;
@@ -7340,6 +7759,12 @@ bool Verifier::sample_rows(int S, std::string& err) {
 }
 
 bool Verifier::batch_launch(int base, const int* rows, int S, const int32_t* tokens, const int64_t* pos, std::string& err) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) {   // the overlapped batch pipeline serves doorbells off-window; eager --kv-ssd cannot
+        err = "verify: --kv-ssd does not support the pipelined batch launch (use run_slot_rows)";
+        return false;
+    }
+#endif
     const OnDevice on_device(device_);
     split_logits_materialized_ = false;
     if (b_running_) { err = "verify: batch_launch while this stage is busy"; return false; }
@@ -7591,6 +8016,12 @@ bool Verifier::capture_all(std::string& err) {
     const OnDevice on_device(device_);
     if (g_ == nullptr) { err = "verify: capture_all before init"; return false; }
     if (remote_opt_ != nullptr) { err = "verify: pipelined windows do not serve --remote-expert-opt"; return false; }
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) {   // a captured window cannot hold the host transaction: it would resolve nothing (see has_ssd_kv)
+        err = "verify: --kv-ssd does not support pipelined windows (capture_all)";
+        return false;
+    }
+#endif
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }
     struct NoEvict {   // every size is wanted at once here: a capture must not free another size's graph
         bool& f;
@@ -7642,6 +8073,9 @@ void Verifier::pl_stage(int T, const int32_t* tokens, int64_t pos0, const int32_
 }
 
 bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_t ple_prev[2], std::string& err) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) { err = "verify: --kv-ssd does not support pipelined windows (prestage)"; return false; }
+#endif
     if (fl_active_) { err = "verify: a window is in flight on this verifier"; return false; }
     if (T < 1 || T > max_t_) { err = "verify: window size out of range"; return false; }
     if (pl_ple_rows_.empty()) { err = "verify: pipelined window not prepared (capture_all)"; return false; }
@@ -7653,6 +8087,12 @@ bool Verifier::prestage(int T, const int32_t* tokens, int64_t pos0, const int32_
 }
 
 bool Verifier::pl_launch(int T, const int32_t* tokens, int64_t pos0, std::string& err) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (has_ssd_kv()) {   // eager --kv-ssd windows need the host in the loop: the pipelined paths are graph-only
+        err = "verify: --kv-ssd does not support pipelined windows (pl_launch)";
+        return false;
+    }
+#endif
     const OnDevice on_device(device_);
     if (fl_active_) { err = "verify: a window is already in flight on this verifier"; return false; }
     if (released_.load()) { err = "verify: an earlier window never finished on the GPU (#267); restart the engine"; return false; }

@@ -1494,3 +1494,64 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
   endif()
 endif()
 endmacro()
+
+# ---- strata_mflashkv: the opt-in MFlashKV SSD KV-cache offload library + standalone test ---------------------
+# Runs in the caller's scope (CMakeLists.txt calls it right after strata_gpu_engine()). OFF builds nothing.
+macro(strata_mflashkv)
+  if(STRATA_ENABLE_MFLASHKV AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP))
+    # The store is POSIX O_DIRECT / flock / statvfs / ioctl Linux code; it cannot build on Windows.
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      message(FATAL_ERROR "STRATA_ENABLE_MFLASHKV requires Linux (POSIX O_DIRECT / NVMe ioctl); got ${CMAKE_SYSTEM_NAME}")
+    endif()
+    set(_strata_mflashkv_sources
+      src/core/mflashkv_store.cpp
+      src/core/mflashkv_store_gpu.cu
+      third_party/mflashkv/src/cuda/batch_kernels.cu
+      third_party/mflashkv/src/cuda/local_host.cc)
+    # src/core/mflashkv_store_gpu.cu is picked up by the backend's src/*.cu LANGUAGE glob (gfx906 / HIP). The
+    # vendored batch_kernels.cu lives under third_party/, outside that glob, so its language is set here.
+    if(STRATA_HIP_GFX906 OR STRATA_ENABLE_HIP)
+      set_source_files_properties(third_party/mflashkv/src/cuda/batch_kernels.cu PROPERTIES LANGUAGE HIP)
+    else()
+      set_source_files_properties(third_party/mflashkv/src/cuda/batch_kernels.cu PROPERTIES LANGUAGE CUDA)
+    endif()
+    add_library(strata_mflashkv STATIC ${_strata_mflashkv_sources})
+    target_include_directories(strata_mflashkv PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/third_party/mflashkv/include
+      ${_strata_gpu_include_directories})
+    target_compile_definitions(strata_mflashkv PUBLIC STRATA_ENABLE_MFLASHKV=1)
+    target_compile_definitions(strata_mflashkv PRIVATE MFLASHKV_CUDA_LOCAL_ONLY)
+    # The runtime target carries the HIP shim force-include / include dirs (STRATA_ENABLE_HIP) or the CUDA
+    # toolkit (CUDA). mflashkv needs no strata_kernels symbols (kv_q4_bytes_per_head etc. are header inline).
+    target_link_libraries(strata_mflashkv PUBLIC ${_strata_gpu_runtime_target} strata_warnings)
+    # local_host.cc's HBM staging path uses the CUDA driver API (cuIpcOpenMemHandle / cuIpcCloseMemHandle).
+    # On a plain CUDA build (not the gfx906 HIP alias) link libcuda through CUDA::cuda_driver.
+    if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906 AND TARGET CUDA::cuda_driver)
+      target_link_libraries(strata_mflashkv PUBLIC CUDA::cuda_driver)
+    endif()
+    # Link into the engine: strata_core PUBLIC pulls it into strata_kernels / strata_engine / strata transitively.
+    target_link_libraries(strata_core PUBLIC strata_mflashkv)
+    message(STATUS "Strata: MFlashKV SSD KV-cache offload enabled (strata_mflashkv)")
+
+    add_executable(mflashkv_store_test src/core/mflashkv_store_test.cpp)
+    target_include_directories(mflashkv_store_test PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
+    target_link_libraries(mflashkv_store_test PRIVATE strata_mflashkv strata_kernels ${_strata_gpu_runtime_target})
+    if(STRATA_BUILD_TESTS)
+      enable_testing()
+      add_test(NAME mflashkv_store_test COMMAND mflashkv_store_test)
+      set_tests_properties(mflashkv_store_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+    endif()
+
+    add_executable(ds4_slot_ssd_test src/dsv41/ds4_slot_test.cpp)
+    target_include_directories(ds4_slot_ssd_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/dsv41)
+    target_link_libraries(ds4_slot_ssd_test PRIVATE strata_mflashkv)
+    target_compile_features(ds4_slot_ssd_test PRIVATE cxx_std_17)
+    if(STRATA_BUILD_TESTS)
+      enable_testing()
+      add_test(NAME ds4_slot_ssd_test COMMAND ds4_slot_ssd_test)
+      set_tests_properties(ds4_slot_ssd_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endif()
+  endif()
+endmacro()

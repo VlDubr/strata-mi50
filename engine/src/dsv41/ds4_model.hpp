@@ -232,6 +232,8 @@ public:
     int verify_max() const;   // the rows a window or a multi step takes at most
 
     void reset();
+    /// True when an unrecoverable GPU drain or reset failure left device state unconfirmed; `err` explains why.
+    bool gpu_dirty(std::string& err) const;
     /// The post-prompt cache settle run on a thread of its own while the server waits for its next request (WP-8's option 1):
     /// the swap rounds of cache_settle without the store preload, stopped early when `cancel` goes true.  `done` is set when
     /// the thread has nothing left to do.  Only one such run at a time; the caller joins the thread after setting cancel.
@@ -264,7 +266,7 @@ public:
     uint64_t slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at = -1);
     /// `data` (a slot's bytes) back into the model: the state at the slot's position n_pos, as slot_save took it -
     /// what a prompt that continues the slot's tokens reads on from (the caller checked the tokens are a prefix).
-    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err);
+    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr);
     /// What a saved conversation must match: this engine's version, this model's geometry and files and the drafter's
     /// blocks - a slot naming anything else is not this model's state (a file's .meta says so; slot_load refuses).
     std::string slot_identity() const;

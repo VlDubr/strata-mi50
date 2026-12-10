@@ -108,6 +108,14 @@ bool valid(const QsaState& st, const Layout& l, int64_t upto, std::string& error
         st.kv_mode < 0 || st.kv_mode > 2 || st.n_slots <= 0 ||
         (st.kv_mode == 0 && st.n_slots < st.n_pages) ||
         l.pooled_rows > st.idx_pooled_rows || (st.kv_mode != 0 && !st.host.present())) {
+#ifdef STRATA_ENABLE_MFLASHKV
+        if (st.ssd_store != nullptr) {   // --kv-ssd: the authoritative copy is the store's extent, and everything
+                                         // below reads and writes LINEAR host pools - refuse, do not read nulls
+            error = "conversation snapshot: --kv-ssd keeps the authoritative K/V on the store, which snapshots, "
+                    "parks, swaps and conversation switching cannot read yet - drop --kv-ssd to use them";
+            return false;
+        }
+#endif
         error = "conversation snapshot: invalid K/V extent or missing authoritative host pool";
         return false;
     }
@@ -568,6 +576,20 @@ namespace {
 // conversation, so resolve must refill them before any attention reads (shared by restore and direct copy).
 bool refresh_residency(const QsaState& st, const ModelGeometry& g, int64_t upto, std::string& error) {
     if (st.kv_mode == 1) strata::kernels::kv_stream_reset(st.map, nullptr);
+#ifdef STRATA_ENABLE_MFLASHKV
+    // An SSD-backed state's mirror must forget the outgoing conversation together with its VRAM slots: the device
+    // page table goes back to -1 and the initialized-blocks frontier to the restored length, so a window of the
+    // restored conversation never reads a stale slot or the previous conversation's bytes at the same LBA.  (The
+    // snapshot paths above refuse an SSD state today - `valid` above; this keeps the invariant for the day one of
+    // them authors media through the store instead of a host pool.)
+    if (st.ssd_store != nullptr) {
+        std::string serr;
+        if (!qsa_kv_reset_residency(st, nullptr, upto, serr)) {
+            error = "conversation snapshot residency restore: " + serr;
+            return false;
+        }
+    }
+#endif
     if (st.kv_mode == 2 && upto > 0) {
         auto shapes = strata::kernels::qsa_real_shapes();
         shapes.n_head_kv = g.n_head_kv; shapes.head_dim = g.head_dim;

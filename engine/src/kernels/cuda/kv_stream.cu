@@ -265,6 +265,11 @@ void kv_stream_reset(const KvStreamMap& m, void* stream) {
     check("reset");
 }
 
+bool kv_stream_reset_nothrow(const KvStreamMap& m, void* stream) {
+    reset_kernel<<<128, 256, 0, (cudaStream_t) stream>>>(m);
+    return cudaGetLastError() == cudaSuccess;
+}
+
 void kv_stream_resolve(const KvStreamMap& m, const QsaAttnPools& slots, const KvHostPools& host, int fmt,
                        const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap, const QsaShapes& s,
                        void* stream) {
@@ -366,6 +371,48 @@ void kv_unstage_to_host(const QsaAttnPools& stage, const KvHostPools& host, int 
         if (cudaMemcpyAsync((void*) (r.src[a] + b0 * r.len[a]), r.dst[a] + b0 * r.len[a], (size_t) ((b1 - b0) * r.len[a]),
                             cudaMemcpyDefault, (cudaStream_t) stream) != cudaSuccess)
             check("unstage");
+}
+
+void kv_zero_slots(const QsaAttnPools& slots, int fmt, int64_t slot0, int64_t slot1, const QsaShapes& s,
+                   void* stream) {
+    if (slot1 <= slot0) return;
+    const Runs r = runs_of(slots, KvHostPools{}, fmt, s);   // only the destination runs matter
+    for (int64_t sl = slot0; sl < slot1; ++sl)
+        for (int a = 0; a < r.n; ++a)
+            if (r.dst[a] != nullptr &&
+                cudaMemsetAsync(r.dst[a] + sl * r.len[a], 0, (size_t) r.len[a], (cudaStream_t) stream) != cudaSuccess)
+                check("zero slots");
+}
+
+void kv_zero_slot_tail(const QsaAttnPools& slots, int fmt, int64_t slot, int64_t cell0, const QsaShapes& s,
+                       void* stream) {
+    const Runs r = runs_of(slots, KvHostPools{}, fmt, s);
+    const int64_t pg = s.page_size > 0 ? s.page_size : 1;
+    const int64_t nh = s.n_head_kv > 0 ? s.n_head_kv : 1;
+    if (cell0 <= 0) { kv_zero_slots(slots, fmt, slot, slot + 1, s, stream); return; }
+    if (cell0 >= pg) return;
+    // A slot is laid out [n_head_kv][page_size][bytes per cell]: the readers index it as
+    // `row = (page * kv_heads + h) * page_size + cell` (kv_q8.cu), so EVERY head owns its own contiguous
+    // `page_size`-cell run inside the slot.  Zeroing one byte-suffix of the whole slot wiped every head past
+    // the first along with the accepted cells of the first head.
+    for (int a = 0; a < r.n; ++a) {
+        if (r.dst[a] == nullptr) continue;
+        const int64_t run = r.len[a];
+        if (run <= 0 || run % (nh * pg) != 0) {   // runs_of builds nh * pg rows per array: cannot happen
+            std::fprintf(stderr, "kv_stream: zero slot tail: pool array %d's %lld B run is not a whole number of "
+                                 "[head, cell] rows (%lld heads x %lld cells)\n", a, (long long) run,
+                         (long long) nh, (long long) pg);
+            std::exit(1);
+        }
+        const int64_t per_head = run / nh;
+        const int64_t per_cell = per_head / pg;
+        const int64_t tail = (pg - cell0) * per_cell;
+        // nh is 2-8, so per-head memsets are cheap and portable: cudaMemset2DAsync is not in the HIP shim.
+        for (int64_t h = 0; h < nh; ++h)
+            if (cudaMemsetAsync(r.dst[a] + slot * run + h * per_head + cell0 * per_cell, 0, (size_t) tail,
+                                (cudaStream_t) stream) != cudaSuccess)
+                check("zero slot tail");
+    }
 }
 
 KvStreamCounters kv_stream_counters(const KvStreamMap& m) {

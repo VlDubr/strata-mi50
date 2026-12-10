@@ -5,9 +5,11 @@
 # Over the Qwen image, so one source tree holds the engine and the readers.
 #
 # Build from the repository root:
-#   docker build --build-arg BASE=strata-gfx906:0.2.24-mi50 -t strata-gfx906:0.2.24-mi50-vision -f deploy/mi50/Dockerfile.vision .
-
-ARG BASE=strata-gfx906:0.2.24-mi50
+#   docker build --build-arg BASE=strata-gfx906:0.2.29-mi50 -t strata-gfx906:0.2.29-mi50-vision -f deploy/mi50/Dockerfile.vision .
+#
+# The readers need no STRATA_ENABLE_MFLASHKV of their own: this layer only adds them, and the engines (the ones
+# built with --kv-ssd or not) come from the image named by BASE.
+ARG BASE=strata-gfx906:0.2.29-mi50
 FROM ${BASE}
 
 COPY . /tmp/src

@@ -289,6 +289,14 @@ public:
     void set_loop_cd_in_thinking(bool in_thinking);
 #endif
 
+    /// Does any active session (this stage's `ss` or a batch slot) hold a QSA layer whose K/V is SSD-offloaded
+    /// (`--kv-ssd`, core/layer.hpp)?  Such a window runs EAGERLY: `record_window` queues straight onto the stream
+    /// and the host stays in the loop between the selection and the attention, where the SSD residency transaction
+    /// reads back the selection, moves blocks and re-points the page table.  Nothing is captured, instantiated or
+    /// graph-launched for these windows; graph-only modes (draft trees, the overlapped split, the pipelined and
+    /// batch-launch paths, device-planned layers) are refused with an explicit diagnostic instead.
+    bool has_ssd_kv() const;
+
     /// Keep the first `n_keep` (1..T) tokens of the last window; advances `ss.ple_prev` by them.
     bool commit(int n_keep, std::string& err);
     /// Spec S2 (STRATA_UBTREE): commit the accepted tree path `path[0..n_keep-1]` (GDN + QSA KV/indexer + taps).
@@ -957,6 +965,29 @@ private:
     float *sh_gate_ = nullptr, *sh_up_ = nullptr, *sh_g_ = nullptr;
     float* hist_snap_ = nullptr;                              // T * NG_HIST * NG_HC_DIM
     int64_t cap_ = 0, max_blocks_ = 0, attn_scratch_floats_ = 0;
+
+#ifdef STRATA_ENABLE_MFLASHKV
+    // ---- Eager window execution for --kv-ssd (see has_ssd_kv()) ----
+    // The SSD residency transaction (core/layer.hpp) runs on the HOST between the selection and the attention of
+    // every QSA layer: it reads the selection back, flushes dirty victims to media, fills slots and re-points the
+    // device page table.  None of that is capturable, so the window is recorded straight onto `cs_` and the host
+    // keeps serving doorbells DURING the recording: an SSD sync inside `record_window` must first drain every
+    // doorbell below its layer (the queued spin kernels wait on the flags only this host thread can raise), or it
+    // deadlocks against `cs_`.  These members carry what the hooks inside record_window need; the serve loop in
+    // run()/run_slot_rows() resumes from `eager_served_k_` so no step is served twice.
+    bool eager_ssd_ = false;               ///< record_window is EAGERLY recording a --kv-ssd window
+    PoolMultiFn eager_pool_ = nullptr;     ///< the window's expert pool, used by the doorbell drain
+    void* eager_pool_user_ = nullptr;
+    int64_t eager_served_k_ = 0;           ///< steps whose doorbells the host has already served
+    int eager_G_ = 1;                      ///< this window's group count (its step numbering)
+    int eager_rows_ = 0;                   ///< this window's rows (T; a batch window: S)
+    bool eager_do_ple_ = false;            ///< step 0 also gathers the PLE rows (as run()'s serve loop does)
+    std::vector<uint32_t> eager_ple_rows_; ///< those rows, PLE_N_HEADS per row
+    std::vector<int64_t> eager_row_pos_;   ///< row t's window position: the blocks ensure_cells must open
+    /// Serve doorbell steps [eager_served_k_, k_limit) so a `cudaStreamSynchronize` inside the recording can
+    /// complete.  A no-op for a zero-doorbell (all-resident) window, whose only wait the flag pre-raise clears.
+    bool ssd_drain_to(int64_t k_limit, std::string& err);
+#endif
 };
 
 }  // namespace strata::core

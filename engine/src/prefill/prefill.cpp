@@ -4964,6 +4964,25 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     err = "prefill: releasing KV staging pool";
                     return false;
                 }
+#ifdef STRATA_ENABLE_MFLASHKV
+                if (state.ssd_store != nullptr) {   // --kv-ssd: the prefix comes from media, not from a RAM copy
+                    // The prefix's blocks can still be DIRTY in their decode slots (an append marks them dirty and
+                    // only an eviction writes them back), so media alone would hand the staging pool the bytes as of
+                    // each block's last eviction.  Flush the prefix range first, and on the MAIN stream: that is
+                    // where the appends that made them dirty are queued.  The store's own transfers complete before
+                    // they return, so the staging read on m.kv_copy cannot overtake these writes.
+                    const int64_t pre_blocks = (p0 + s.page_size - 1) / s.page_size;
+                    if (pre_blocks > 0 && !core::qsa_kv_flush_range(state, g, 0, pre_blocks, cs, err)) {
+                        err = "prefill: " + err;
+                        return false;
+                    }
+                    if (!core::qsa_kv_stage_from_ssd(state, g, pools_of(m.stage, m.ident_table), pre_blocks,
+                                                     (p0 + T + s.page_size - 1) / s.page_size, m.kv_copy, err)) {
+                        err = "prefill: " + err;
+                        return false;
+                    }
+                } else
+#endif
                 strata::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), state.host,
                     core::qsa_kv_format(state), (p0 + s.page_size - 1) / s.page_size, s, m.kv_copy);
                 if (cudaPeekAtLastError() != cudaSuccess ||
@@ -5823,6 +5842,15 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                     // KV streaming: this layer's cells [0, p0) come in from the host copy to the staging pool, and the
                     // chunk's cells go to the host copy, the staging pool, and the VRAM slots of resident blocks
                     const bool staged = st.kv_mode == 1;
+#ifdef STRATA_ENABLE_MFLASHKV
+                    // --kv-ssd (core/mflashkv_store.hpp): the authoritative copy is the store's extent and `st.host`
+                    // is empty by construction, so this layer stages the prefix FROM media and writes the chunk back
+                    // TO it instead of to RAM.  With no store set (`--kv-ssd` off) nothing below changes.
+                    const bool ssd_kv = staged && st.ssd_store != nullptr;
+#else
+                    const bool ssd_kv = false;   // the SSD branches compile out
+                    (void) ssd_kv;
+#endif
                     if (staged) {
                         pt.mark(kPfKvStage, cs);
                         if (kv_pending == qsa_index) {
@@ -5831,9 +5859,29 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                 return false;
                             }
                             kv_pending = -1;
-                        } else strata::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
-                                                            core::qsa_kv_format(st),
-                                                            (p0 + s.page_size - 1) / s.page_size, s, m.cs);
+                        } else {
+#ifdef STRATA_ENABLE_MFLASHKV
+                            if (ssd_kv) {
+                                // dirty-first: the prefix's blocks can still be dirty in their decode slots, and
+                                // media would then give the staging pool bytes older than the sequence (and the
+                                // write-through below would persist that and drop the only current copy)
+                                const int64_t pre_blocks = (p0 + s.page_size - 1) / s.page_size;
+                                if (pre_blocks > 0 && !core::qsa_kv_flush_range(st, g, 0, pre_blocks, m.cs, err)) {
+                                    err = "prefill: " + err;
+                                    return false;
+                                }
+                                if (!core::qsa_kv_stage_from_ssd(st, g, pools_of(m.stage, m.ident_table),
+                                                                 pre_blocks,
+                                                                 (p0 + T + s.page_size - 1) / s.page_size, m.cs, err)) {
+                                    err = "prefill: " + err;
+                                    return false;
+                                }
+                            } else
+#endif
+                            strata::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
+                                                                core::qsa_kv_format(st),
+                                                                (p0 + s.page_size - 1) / s.page_size, s, m.cs);
+                        }
                         pt.mark(kPfQsa, cs);
                         pf_step("reading the prompt (batched, step sync): the K/V staged from RAM at layer", l);
                     }
@@ -5848,8 +5896,10 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
 #else
                     static const bool kv_host_dma = core::kv_host_dma_on(std::getenv("STRATA_KV_HOST_DMA"), true);
 #endif
-                    const bool host_by_dma = core::kv_host_dma_use(kv_host_dma, staged, m.stage.present());
-                    const strata::kernels::KvHostPools* host_w = host_by_dma ? nullptr : &st.host;
+                    const bool host_by_dma =
+                        !ssd_kv && core::kv_host_dma_use(kv_host_dma, staged, m.stage.present());
+                    const strata::kernels::KvHostPools* host_w =
+                        (host_by_dma || ssd_kv) ? nullptr : &st.host;
                     if (st.kv_hybrid) {   // K8V4: K INT8 unrotated, V rotated Q4_0 (only V and the output rotate)
                         // streamed: each half writes its part of the host copy and of the staging pool
                         strata::kernels::fwht256_inplace_cuda(m.Vc, T * 2, m.cs);
@@ -5880,6 +5930,18 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
                                                                 core::qsa_kv_format(st), p0 / s.page_size,
                                                                 (p0 + T + s.page_size - 1) / s.page_size, s, m.cs);
                     }
+#ifdef STRATA_ENABLE_MFLASHKV
+                    // --kv-ssd: the chunk's blocks become the authoritative ones the decode path reads back, so they
+                    // go through to media here (and any decode slot of the range is invalidated - its tail past this
+                    // chunk is not the store's).  Covers K8V4 too, whose host mirror was never written above.
+                    if (ssd_kv) {
+                        if (!core::qsa_kv_unstage_to_ssd(st, g, pools_of(m.stage, m.ident_table), p0 / s.page_size,
+                                                         (p0 + T + s.page_size - 1) / s.page_size, p0 + T, m.cs, err)) {
+                            err = "prefill: " + err;
+                            return false;
+                        }
+                    }
+#endif
                     if (staged) pf_step("reading the prompt (batched, step sync): the K/V append at layer", l);
                     if (qsa_fuse_nr()) {
                         rms_rope_rows(m.Qf, kNHead * 2 * kHeadDim, 2 * kHeadDim, m.q, kQW, (const float*) wqn->data, T, kNHead, kHeadDim, EPS, p0, strata::kernels::rope_scaling(), m.cs);
@@ -10470,8 +10532,31 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                             rope(m.Kc, T, 2, 256, 512, p0, strata::kernels::rope_scaling(), cs);
                         }
                         const bool staged = st.kv_mode == 1;
+#ifdef STRATA_ENABLE_MFLASHKV
+                        const bool ssd_kv = staged && st.ssd_store != nullptr;   // (see the token-major walk above)
+#else
+                        const bool ssd_kv = false;
+                        (void) ssd_kv;
+#endif
                         if (staged) {
                             pt.mark(kPfKvStage, cs);
+#ifdef STRATA_ENABLE_MFLASHKV
+                            if (ssd_kv) {
+                                // dirty-first (see the token-major walk): flush the prefix's dirty slots before
+                                // reading that range back from media, or the staging pool gets stale bytes
+                                const int64_t pre_blocks = (p0 + s.page_size - 1) / s.page_size;
+                                if (pre_blocks > 0 && !core::qsa_kv_flush_range(st, g, 0, pre_blocks, cs, err)) {
+                                    err = "prefill: " + err;
+                                    return false;
+                                }
+                                if (!core::qsa_kv_stage_from_ssd(st, g, pools_of(m.stage, m.ident_table),
+                                                                 pre_blocks,
+                                                                 (p0 + T + s.page_size - 1) / s.page_size, cs, err)) {
+                                    err = "prefill: " + err;
+                                    return false;
+                                }
+                            } else
+#endif
                             strata::kernels::kv_stage_from_host(pools_of(m.stage, m.ident_table), st.host,
                                                                 core::qsa_kv_format(st),
                                                                 (p0 + s.page_size - 1) / s.page_size, s, cs);
@@ -10482,8 +10567,10 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
 #else
                         static const bool kv_host_dma = core::kv_host_dma_on(std::getenv("STRATA_KV_HOST_DMA"), true);
 #endif
-                        const bool host_by_dma = core::kv_host_dma_use(kv_host_dma, staged, m.stage.present());
-                        const strata::kernels::KvHostPools* host_w = host_by_dma ? nullptr : &st.host;
+                        const bool host_by_dma =
+                            !ssd_kv && core::kv_host_dma_use(kv_host_dma, staged, m.stage.present());
+                        const strata::kernels::KvHostPools* host_w =
+                            (host_by_dma || ssd_kv) ? nullptr : &st.host;
                         if (st.kv_hybrid) {
                             // streamed: each half writes its part of the host copy and of the staging pool
                             strata::kernels::fwht256_inplace_cuda(m.Vc, T * 2, cs);
@@ -10514,6 +10601,16 @@ bool Prefill::lm_run(const std::vector<Seg>& segs, int depth, const std::vector<
                                                                     core::qsa_kv_format(st), p0 / s.page_size,
                                                                     (p0 + T + s.page_size - 1) / s.page_size, s, cs);
                         }
+#ifdef STRATA_ENABLE_MFLASHKV
+                        if (ssd_kv) {   // the chunk's blocks go through to media (see the token-major walk)
+                            if (!core::qsa_kv_unstage_to_ssd(st, g, pools_of(m.stage, m.ident_table),
+                                                             p0 / s.page_size,
+                                                             (p0 + T + s.page_size - 1) / s.page_size, p0 + T, cs, err)) {
+                                err = "prefill: " + err;
+                                return false;
+                            }
+                        }
+#endif
                         if (qsa_fuse_nr()) {
                             rms_rope_rows(m.Qf, kQFull, 2 * kHeadDim, m.q, kQW, (const float*) wqn->data, T, kNHead, kHeadDim, EPS, p0, strata::kernels::rope_scaling(), cs);
                         } else {

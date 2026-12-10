@@ -81,6 +81,8 @@ inline uint64_t kv_stream_map_bytes(int64_t n_slots) { return (uint64_t) n_slots
 
 /// Every block evicted: page table all -1, slots free, counters zero.
 void kv_stream_reset(const KvStreamMap& m, void* stream);
+/// Non-fatal variant for error/poison cleanup paths: returns false instead of aborting on launch error.
+bool kv_stream_reset_nothrow(const KvStreamMap& m, void* stream);
 
 /// Make every block named by the selections of `n_q` queries resident (ids [n_q][cap], width from
 /// steps[q * kStepCount + kStepWidth]). Capturable. `n_slots` must hold the distinct blocks of one call
@@ -124,6 +126,16 @@ void kv_stage_from_host(const QsaAttnPools& stage, const KvHostPools& host, int 
 /// Not capturable.
 void kv_unstage_to_host(const QsaAttnPools& stage, const KvHostPools& host, int fmt, int64_t b0, int64_t b1,
                         const QsaShapes& s, void* stream);
+
+/// Zero the pool arrays of the VRAM slots [slot0, slot1) (the host-side residency manager of the SSD-backed K/V in
+/// core/layer.hpp: a slot claimed for a block never written to disk starts from zeroes, and the prompt path's staging
+/// pool clears its freshly touched blocks before the chunk's append).  Stream-ordered; capturable memsets.
+void kv_zero_slots(const QsaAttnPools& slots, int fmt, int64_t slot0, int64_t slot1, const QsaShapes& s, void* stream);
+
+/// Zero the cells [cell0, page_size) of the pool arrays of one VRAM slot - the rewind that drops a conversation's
+/// tail mid-block (core/layer.hpp's SSD truncate).  `cell0` < page_size.
+void kv_zero_slot_tail(const QsaAttnPools& slots, int fmt, int64_t slot, int64_t cell0, const QsaShapes& s,
+                       void* stream);
 
 struct KvStreamCounters {
     uint64_t misses = 0, lookups = 0, calls = 0;

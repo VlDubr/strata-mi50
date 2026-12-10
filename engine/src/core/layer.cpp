@@ -828,6 +828,206 @@ int64_t qsa_kv_resident_min() {
 }
 uint64_t qsa_kv_host_bytes() { return g_kv_host_bytes; }
 
+// ================================ SSD KV OFFLOAD (--kv-ssd, core/mflashkv_store.hpp) ================================
+//
+// A mode-1 streamed state with the store set has NO pinned host copy: the authoritative K/V is its 4 KiB extent on
+// media, and the VRAM slots are a clock-managed cache with the host-side mirror below.  The device-side resolve
+// kernels (`kv_stream_resolve`) never run for such a state - every mapping change happens host-side, in the
+// transaction order of layer.hpp: residency first, dirty second, append third, and a slot is re-pointed only once
+// its old block's bytes are verifiably back on media.  With the macro off none of this exists, so every streamed
+// path is exactly the RAM path it was.  The store reaches a state through `qsa_state_init`'s `kv_ssd` parameter,
+// which `session_init` passes down: there is deliberately NO process-wide "current store" whose lifetime a session
+// could outlive or a second engine instance could silently share.
+#ifdef STRATA_ENABLE_MFLASHKV
+#include <mutex>
+struct SsdResidencyState {
+    MFlashKvStore* store = nullptr;   ///< program-owned (generate / dsv41 main); outlives every session
+    MFlashExtent extent{};
+    std::vector<int32_t> page_table;  ///< host mirror: block -> slot, or -1
+    std::vector<int32_t> slot_block;  ///< slot -> block, or -1
+    std::vector<int32_t> slot_stamp;  ///< the transaction epoch that last used the slot
+    std::vector<int32_t> slot_ref;    ///< clock reference bit
+    std::vector<uint8_t> slot_dirty;  ///< the slot is newer than its block's media copy
+    std::vector<uint8_t> initialized; ///< block written at least once since the last reset: a block never written
+                                      ///< holds a PREVIOUS conversation's LBA bytes and must never be read back
+    int32_t clock_hand = 0;
+    int32_t epoch = 0;
+    int64_t valid_cells = 0;
+    /// An I/O failed after victim slots may already have been overwritten, so the slots hold a mix that no
+    /// mapping describes.  The page table is reset and every entry point refuses to run until a reset re-authors
+    /// the residency: reading a corrupted slot through a stale mapping would answer wrong tokens silently.
+    bool poisoned = false;
+    std::mutex io;
+    /// The last owner dropping also drops the extent back to the store's free space.
+    ~SsdResidencyState() {
+        if (store != nullptr && extent.valid()) store->release(extent);
+    }
+    void reset_host(int64_t cells_written, int64_t page_size) {
+        std::fill(page_table.begin(), page_table.end(), -1);
+        std::fill(slot_block.begin(), slot_block.end(), -1);
+        std::fill(slot_stamp.begin(), slot_stamp.end(), -1);
+        std::fill(slot_ref.begin(), slot_ref.end(), 0);
+        std::fill(slot_dirty.begin(), slot_dirty.end(), 0);
+        std::fill(initialized.begin(), initialized.end(), 0);
+        clock_hand = 0;
+        epoch = 0;
+        poisoned = false;   // only ever reached beside a device-page-table reset: nothing stale is mapped any more
+        valid_cells = cells_written > 0 ? cells_written : 0;
+        const int64_t pg = page_size > 0 ? page_size : 4;
+        const int64_t n = valid_cells > 0 ? (int64_t)(( (uint64_t) valid_cells + pg - 1) / pg) : 0;
+        for (int64_t b = 0; b < n && b < (int64_t) initialized.size(); ++b) initialized[(size_t) b] = 1;
+    }
+};
+
+namespace {
+
+/// One clock sweep (the `kv_stream.cu` resolve algorithm, host side): collect `need` victims for the misses of a
+/// transaction, never taking a slot this call stamped with `epoch` (a hit or an earlier pick) and giving a
+/// referenced slot its second chance as the hand passes.  False: no victim for every miss (overflow) - nothing is
+/// committed yet, the stamp/reference bits it touched are clock hints only.
+bool ssd_pick_slots(SsdResidencyState& rs, int need, std::vector<int64_t>& out) {
+    out.clear();
+    if (need <= 0) return true;
+    const int64_t n = (int64_t) rs.slot_block.size();
+    for (int64_t i = 0; i < n && (int) out.size() < need; ++i) {   // free slots first
+        const int64_t j = ((int64_t) rs.clock_hand + i) % n;
+        if (rs.slot_block[(size_t) j] < 0 && rs.slot_stamp[(size_t) j] != rs.epoch) {
+            rs.slot_stamp[(size_t) j] = rs.epoch;
+            rs.slot_ref[(size_t) j] = 1;
+            out.push_back(j);
+        }
+    }
+    for (int64_t scanned = 0; (int) out.size() < need && scanned < 3 * n; ++scanned) {
+        const int64_t j = ((int64_t) rs.clock_hand + scanned) % n;
+        if (rs.slot_stamp[(size_t) j] == rs.epoch) continue;                       // used by this call
+        if (rs.slot_block[(size_t) j] < 0) {                                       // free: take it
+            rs.slot_stamp[(size_t) j] = rs.epoch;
+            rs.slot_ref[(size_t) j] = 1;
+            out.push_back(j);
+            continue;
+        }
+        if (rs.slot_ref[(size_t) j] != 0) { rs.slot_ref[(size_t) j] = 0; continue; }   // second chance
+        rs.slot_stamp[(size_t) j] = rs.epoch;
+        rs.slot_ref[(size_t) j] = 1;
+        out.push_back(j);
+    }
+    rs.clock_hand = (int32_t) (((int64_t) rs.clock_hand + (out.empty() ? 0 : 1)) % (n > 0 ? n : 1));
+    return (int) out.size() >= need;
+}
+
+/// Queue and sync the changed page-table entries onto `stream` (4 B per entry, behind the I/O that filled
+/// the slots). Syncing before returning guarantees `&ch.second` inside `changes` outlives the async copies -
+/// on a FAILED enqueue too, because the copies queued BEFORE it are still holding those host addresses and the
+/// caller destroys `changes` the moment it returns false.
+bool ssd_publish_page_table(const QsaState& st, const std::vector<std::pair<int64_t, int32_t>>& changes,
+                            cudaStream_t cs, std::string& err) {
+    if (changes.empty()) return true;
+    bool failed = false;
+    for (const auto& ch : changes) {
+        if (cudaMemcpyAsync(st.page_table + ch.first, &ch.second, sizeof(int32_t), cudaMemcpyHostToDevice, cs) != cudaSuccess) {
+            err = "SSD KV: the page-table upload failed: " + std::string(cudaGetErrorString(cudaGetLastError()));
+            (void) cudaGetLastError();
+            failed = true;
+            break;
+        }
+    }
+    const cudaError_t se = cudaStreamSynchronize(cs);
+    if (failed) return false;   // the enqueue's own reason stands; a sync error here would only mask it
+    if (se != cudaSuccess) {
+        err = "SSD KV: syncing the page-table upload failed: " + std::string(cudaGetErrorString(se));
+        (void) cudaGetLastError();
+        return false;
+    }
+    return true;
+}
+
+/// Flush the dirty victim blocks listed by `items` (built from the mirror) to media.  A failure leaves the mirror
+/// DIRTY (the data is on media, the flag only avoids re-writing it) and the transaction not yet committed.
+bool ssd_flush_items(const QsaState& st, SsdResidencyState& rs, const std::vector<MFlashBlockTransfer>& items,
+                     cudaStream_t cs, std::string& err) {
+    if (items.empty()) return true;
+    if (!st.ssd_store->write_kv_blocks(st.ssd_device, (void*) cs, rs.extent, st.ssd_layout, qsa_attn_pools(st),
+                                       items.data(), items.size(), err)) {
+        err = "SSD KV: writing an evicted block back failed: " + err;
+        return false;
+    }
+    return true;
+}
+
+/// The committed tail of a transaction: publish the device page table first, and only mutate the host mirror
+/// once the upload/sync succeeds so a failed I/O leaves the mirror and device mapping identical.
+bool ssd_commit(const QsaState& st, SsdResidencyState& rs, const std::vector<int64_t>& blocks,
+                const std::vector<int64_t>& slots, bool dirty, cudaStream_t cs, std::string& err) {
+    std::vector<std::pair<int64_t, int32_t>> changes;
+    changes.reserve(blocks.size() * 2);
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const int64_t b = blocks[i], sl = slots[i];
+        const int32_t old = rs.slot_block[(size_t) sl];
+        if (old >= 0 && old != b) changes.push_back({old, -1});
+        changes.push_back({b, (int32_t) sl});
+    }
+    if (!ssd_publish_page_table(st, changes, cs, err)) return false;
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const int64_t b = blocks[i], sl = slots[i];
+        const int32_t old = rs.slot_block[(size_t) sl];
+        if (old >= 0 && old != b) rs.page_table[(size_t) old] = -1;
+        rs.slot_block[(size_t) sl] = (int32_t) b;
+        rs.slot_ref[(size_t) sl] = 1;
+        rs.slot_stamp[(size_t) sl] = rs.epoch;
+        rs.slot_dirty[(size_t) sl] = dirty ? 1 : 0;
+        rs.page_table[(size_t) b] = (int32_t) sl;
+    }
+    return true;
+}
+
+/// Read the initialized misses into their slots (one call) and zero the rest (unwritten blocks hold another
+/// conversation's LBA bytes).  The device mapping is not touched by this step.
+bool ssd_fill(const QsaState& st, SsdResidencyState& rs, const std::vector<int64_t>& blocks,
+              const std::vector<int64_t>& slots, const strata::kernels::QsaShapes& s, cudaStream_t cs,
+              std::string& err) {
+    std::vector<MFlashBlockTransfer> reads;
+    for (size_t i = 0; i < blocks.size(); ++i)
+        if (rs.initialized[(size_t) blocks[i]])
+            reads.push_back(MFlashBlockTransfer{blocks[i], slots[i]});
+    if (!reads.empty() &&
+        !st.ssd_store->read_kv_blocks(st.ssd_device, (void*) cs, rs.extent, st.ssd_layout, qsa_attn_pools(st),
+                                      reads.data(), reads.size(), err)) {
+        err = "SSD KV: reading a block failed: " + err;
+        return false;
+    }
+    const int fmt = qsa_kv_format(st);
+    for (size_t i = 0; i < blocks.size(); ++i)
+        if (!rs.initialized[(size_t) blocks[i]])
+            strata::kernels::kv_zero_slots(qsa_attn_pools(st), fmt, slots[i], slots[i] + 1, s, cs);
+    return true;
+}
+
+/// Every residency entry point's first act once a state is poisoned: its slots hold a mix no mapping describes,
+/// so moving or evicting anything further would answer with bytes no block owns.  Fail closed until a reset
+/// re-authors the residency (`qsa_state_zero`, `qsa_kv_reset_residency`).
+bool ssd_live(const SsdResidencyState& rs, std::string& err) {
+    if (!rs.poisoned) return true;
+    err = "SSD KV: residency state was invalidated by an earlier I/O error";
+    return false;
+}
+
+/// Called where an I/O failed AFTER victim slots may already have been overwritten (a partial read, a refused
+/// page-table publish).  Which slots a read half-filled cannot be known, and the mirror still maps them, so the
+/// only safe move is to drop every mapping: the device page table goes back to all -1 and the mirror forgets
+/// which slot held which block, so a corrupted or replaced victim can never be read through a stale mapping.
+/// Best-effort by design - the state is dead either way; this only bounds the damage.
+void ssd_poison(const QsaState& st, SsdResidencyState& rs, cudaStream_t cs) {
+    rs.poisoned = true;
+    std::fill(rs.page_table.begin(), rs.page_table.end(), -1);
+    std::fill(rs.slot_block.begin(), rs.slot_block.end(), -1);
+    std::fill(rs.slot_dirty.begin(), rs.slot_dirty.end(), 0);
+    (void) strata::kernels::kv_stream_reset_nothrow(st.map, (void*) cs);
+    (void) cudaStreamSynchronize(cs);
+    (void) cudaGetLastError();   // a poisoned state is reported by `ssd_live`, not by a stale device error
+}
+}  // namespace
+#endif  // STRATA_ENABLE_MFLASHKV
+
 uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_rope, int64_t ring_cells) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
@@ -848,7 +1048,11 @@ uint64_t qsa_state_bytes(const ModelGeometry& g, int64_t max_cells, bool with_ro
 }
 
 uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, QsaState& st,
-                        const QsaState* share_rope, int64_t ring_cells) {
+                        const QsaState* share_rope, int64_t ring_cells
+#ifdef STRATA_ENABLE_MFLASHKV
+                        , MFlashKvStore* kv_ssd
+#endif
+                        ) {
     const QsaShapes s = qsa_shapes(g);
     const KvPlan p = kv_plan(s, max_cells, ring_cells);
     const int64_t pages = p.pages;
@@ -865,6 +1069,39 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.kv_rot = st.kv_q4 || (st.kv_int8 && g_kv_int8_rot);   // K8V4 rotates only V (below)
     st.kv_mode = p.mode;
     st.n_slots = p.slots;
+#ifdef STRATA_ENABLE_MFLASHKV
+    // SSD offload (--kv-ssd): a streamed MAIN layer (the drafter's ring, kv_mode 2, stays on host RAM) whose
+    // authoritative copy is a 4 KiB extent on media instead of pinned RAM.  A failure is fatal to the state on
+    // purpose: silently falling back to the host copy after the store was opened (and its RAM budget counted)
+    // would let a session run with half its layers offloaded and the planner's VRAM/RAM math off.
+    bool ssd_on = false;
+    MFlashExtent ssd_extent{};
+    MFlashKvLayout ssd_layout{};
+    if (p.mode == 1 && kv_ssd != nullptr) {
+        std::string serr;
+        if (!MFlashKvLayout::compute(s, qsa_kv_format(st), ssd_layout, serr)) {
+            std::fprintf(stderr, "strata: --kv-ssd: no SSD layout for this KV format: %s\n", serr.c_str());
+            return 0;
+        }
+        const uint64_t need = (uint64_t) pages * ssd_layout.pages_per_block;
+        if (!kv_ssd->allocate(need, ssd_extent, serr)) {
+            std::fprintf(stderr, "strata: --kv-ssd: the store refused %llu 4 KiB pages for one streamed layer: %s\n",
+                         (unsigned long long) need, serr.c_str());
+            return 0;
+        }
+        // Establish RAII ownership immediately after allocation so any later fallible init step returns the extent.
+        auto rs = std::make_shared<SsdResidencyState>();
+        rs->store = kv_ssd;
+        rs->extent = ssd_extent;
+        st.ssd = std::move(rs);
+        ssd_on = true;
+    }
+    st.ssd_store = ssd_on ? kv_ssd : nullptr;
+    st.ssd_extent = ssd_extent;
+    st.ssd_layout = ssd_layout;
+    st.ssd_device = 0;
+    if (ssd_on) (void) cudaGetDevice(&st.ssd_device);
+#endif
     const uint64_t rows = (uint64_t) p.slots * s.n_head_kv * s.page_size;   // VRAM rows: the slots
     const uint64_t q4_row = strata::kernels::kv_q4_bytes_per_head((int) s.head_dim);
     st.kv_elastic = -1;
@@ -957,6 +1194,9 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
                       cudaHostAllocMapped | cudaHostAllocPortable) != cudaSuccess ||
         strata::core::host_alloc_guarded((void**) &st.host_pos, (size_t) s.n_head * 4, cudaHostAllocMapped | cudaHostAllocPortable) !=
             cudaSuccess) {
+#ifdef STRATA_ENABLE_MFLASHKV
+        qsa_state_release(st);
+#endif
         return 0;   // the caller sees a zero byte count; a half-built state is worse than none
     }
     st.host_step[strata::kernels::kStepCount] = 0;
@@ -965,7 +1205,11 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
     st.host_cpu_base = nullptr;
     st.host_device_base = nullptr;
     st.host_allocation_bytes = 0;
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (p.mode != 0 && !ssd_on) {
+#else
     if (p.mode != 0) {
+#endif
         const uint64_t hrows = (uint64_t) pages * s.n_head_kv * s.page_size;
         const uint64_t bytes = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
         uint8_t* h = nullptr;
@@ -1001,6 +1245,21 @@ uint64_t qsa_state_init(const ModelGeometry& g, int64_t max_cells, void* base, Q
             st.host.v_pool = hc.take<uint16_t>(hrows * s.head_dim);
         }
     }
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (ssd_on) {
+        // the pinned RAM this streamed layer would have held is the RAM --kv-ssd saves: record it for the store's
+        // telemetry, and initialize the host-side residency mirror tables whose RAII owner was attached above.
+        const uint64_t legacy = (uint64_t) pages * strata::kernels::kv_block_bytes(s, qsa_kv_format(st)) + 4 * 256;
+        kv_ssd->note_ram_saved(legacy);
+        auto& rs = st.ssd;
+        rs->page_table.assign((size_t) pages, -1);
+        rs->slot_block.assign((size_t) p.slots, -1);
+        rs->slot_stamp.assign((size_t) p.slots, -1);
+        rs->slot_ref.assign((size_t) p.slots, 0);
+        rs->slot_dirty.assign((size_t) p.slots, 0);
+        rs->initialized.assign((size_t) pages, 0);   // nothing written yet: stale LBA bytes are never read back
+    }
+#endif
     // THE ROPE TABLE IS BUILT ON THE HOST IN FLOAT64 and uploaded once, because the reference computes its
     // frequencies in float64 and reproducing that on device means double-precision `pow`/`cos` that need not
     // agree with the host's libm.  A table shorter than the sequence would have the rotation read past it.
@@ -1055,6 +1314,16 @@ void qsa_state_zero(const QsaState& st, const ModelGeometry& g, void* stream) {
     // A streamed state starts over with nothing resident. Its host copy is not cleared (GBs over PCIe per new
     // conversation): no reader names a cell before this sequence has written it, and a block copied in whole
     // carries the unwritten cells past the end, which nothing reads.
+#ifdef STRATA_ENABLE_MFLASHKV
+    // An SSD-backed state additionally forgets WHICH blocks media holds: with `initialized` cleared, a block's
+    // stale bytes (the previous conversation's, or this one's past its frontier) can never be read back; nothing
+    // is written to media either - the fresh sequence re-authors every block it names before it reads it.
+    if (st.ssd) {
+        (void) cudaStreamSynchronize(cs);   // a queued append completes before the mirror forgets the slot
+        std::lock_guard<std::mutex> lk(st.ssd->io);
+        st.ssd->reset_host(0, s.page_size);
+    }
+#endif
     if (st.kv_mode == 1) strata::kernels::kv_stream_reset(st.map, stream);
     cudaMemsetAsync(st.idx_tail, 0, (size_t) (s.idx_block - 1) * s.idx_dim * 4, cs);
     cudaMemsetAsync(st.idx_dead, 0, (size_t) s.idx_dim * 4, cs);
@@ -1073,10 +1342,339 @@ strata::kernels::QsaAttnPools qsa_attn_pools(const QsaState& st) {
 
 void qsa_kv_resolve(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps, int64_t n_q,
                     int64_t cap, void* stream) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (st.ssd_store != nullptr) {   // the host-side transaction owns the mapping (see qsa_kv_resolve_ssd)
+        std::string serr;
+        if (!qsa_kv_resolve_ssd(st, g, ids, steps, n_q, cap, stream, serr))
+            std::fprintf(stderr, "strata: %s\n", serr.c_str());   // call sites with an `err` call it directly
+        return;
+    }
+#endif
     if (st.kv_mode != 1) return;
     strata::kernels::kv_stream_resolve(st.map, qsa_attn_pools(st), st.host, qsa_kv_format(st), ids, steps, n_q, cap,
                                        qsa_shapes(g), stream);
 }
+
+#ifdef STRATA_ENABLE_MFLASHKV
+// ================================ THE SSD RESIDENCY TRANSACTION (implementation) ================================
+namespace {
+
+/// The distinct blocks the `n_q` selections name, exactly as the device resolve kernel collects them (ascending
+/// ids, one lookup per adjacent block run), sorted and deduplicated.
+bool ssd_collect_blocks(const QsaState& st, const int32_t* ids, const int32_t* steps, int64_t n_q, int64_t cap,
+                        int64_t page_size, std::vector<int64_t>& blocks, std::string& err) {
+    std::vector<int32_t> steps_h((size_t) n_q * strata::kernels::kStepCount);
+    std::vector<int32_t> ids_h((size_t) n_q * cap);
+    if (cudaMemcpy(steps_h.data(), steps, steps_h.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(ids_h.data(), ids, ids_h.size() * 4, cudaMemcpyDeviceToHost) != cudaSuccess) {
+        err = "SSD KV: reading the window's selections from the device failed";
+        return false;
+    }
+    std::vector<int64_t> seen;
+    for (int64_t q = 0; q < n_q; ++q) {
+        const int width = steps_h[(size_t) q * strata::kernels::kStepCount + strata::kernels::kStepWidth];
+        const int32_t* qi = ids_h.data() + (size_t) q * cap;
+        int64_t last = -1;
+        for (int i = 0; i < width; ++i) {
+            const int64_t b = (int64_t) qi[i] / page_size;
+            if (i > 0 && b == last) continue;   // ids ascend: one lookup per block
+            last = b;
+            if (b < 0 || b >= st.n_pages) { err = "SSD KV: a selection names a block outside the context"; return false; }
+            seen.push_back(b);
+        }
+    }
+    std::sort(seen.begin(), seen.end());
+    seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+    blocks.swap(seen);
+    return true;
+}
+
+/// The victims' dirty blocks back onto media, then clear their dirty flags (mirror state - the media already has
+/// the bytes, a cleared flag only avoids re-writing them).
+bool ssd_evict_dirty(const QsaState& st, SsdResidencyState& rs, const std::vector<int64_t>& victims,
+                     cudaStream_t cs, std::string& err) {
+    std::vector<MFlashBlockTransfer> flush;
+    for (const int64_t sl : victims) {
+        const int32_t old = rs.slot_block[(size_t) sl];
+        if (old >= 0 && rs.slot_dirty[(size_t) sl]) flush.push_back(MFlashBlockTransfer{old, sl});
+    }
+    if (!ssd_flush_items(st, rs, flush, cs, err)) return false;
+    for (const auto& it : flush) rs.slot_dirty[(size_t) it.physical_slot] = 0;
+    return true;
+}
+}  // namespace
+
+bool qsa_kv_ensure_cells(const QsaState& st, const ModelGeometry& g, int64_t cell0, int64_t cell1, void* stream,
+                         std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) { err = "qsa_kv_ensure_cells on a state without --kv-ssd"; return false; }
+    const strata::kernels::QsaShapes s = qsa_shapes(g);
+    const int64_t pg = s.page_size > 0 ? s.page_size : 4;
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;
+    if (cell0 < 0 || cell1 <= cell0 || (cell1 + pg - 1) / pg > st.n_pages) {
+        err = "SSD KV: an append range is outside the state's context";
+        return false;
+    }
+    const int64_t b0 = cell0 / pg, b1 = (cell1 + pg - 1) / pg;
+    std::vector<int64_t> targets, misses;
+    for (int64_t b = b0; b < b1; ++b) {
+        targets.push_back(b);
+        if (rs.page_table[(size_t) b] < 0) misses.push_back(b);
+    }
+    // all resident: no device I/O, no stream sync - mark the blocks the queued append is about to write
+    if (misses.empty()) {
+        for (const int64_t b : targets) {
+            const int32_t sl = rs.page_table[(size_t) b];
+            rs.slot_dirty[(size_t) sl] = 1;
+            rs.slot_ref[(size_t) sl] = 1;
+            rs.initialized[(size_t) b] = 1;
+        }
+        if (cell1 > rs.valid_cells) rs.valid_cells = cell1;
+        return true;
+    }
+    if (cudaStreamSynchronize(cs) != cudaSuccess) { err = "SSD KV: the sync before an eviction failed"; return false; }
+    ++rs.epoch;
+    for (const int64_t b : targets)   // a resident target's slot is never another target's victim
+        if (rs.page_table[(size_t) b] >= 0) {
+            const int32_t sl = rs.page_table[(size_t) b];
+            rs.slot_stamp[(size_t) sl] = rs.epoch;
+            rs.slot_ref[(size_t) sl] = 1;
+        }
+    std::vector<int64_t> victims;
+    if (!ssd_pick_slots(rs, (int) misses.size(), victims)) {
+        err = "SSD KV: the resident window cannot hold the blocks an append names";
+        return false;
+    }
+    if (!ssd_evict_dirty(st, rs, victims, cs, err)) return false;      // flush BEFORE the slot is reused
+    if (!ssd_fill(st, rs, misses, victims, s, cs, err)) {              // reads / zero-fill, then...
+        ssd_poison(st, rs, cs);   // a partial read left victims holding bytes no block owns
+        return false;
+    }
+    if (!ssd_commit(st, rs, misses, victims, true, cs, err)) {   // ...ONLY NOW the mapping publishes
+        ssd_poison(st, rs, cs);   // slots were filled but the mapping never published over them
+        return false;
+    }
+    for (const int64_t b : misses) rs.initialized[(size_t) b] = 1;
+    for (const int64_t b : targets) {
+        const int32_t sl = rs.page_table[(size_t) b];
+        rs.slot_dirty[(size_t) sl] = 1;   // the append about to run makes every target newer than media
+        rs.initialized[(size_t) b] = 1;
+    }
+    if (cell1 > rs.valid_cells) rs.valid_cells = cell1;
+    return true;
+}
+
+bool qsa_kv_resolve_ssd(const QsaState& st, const ModelGeometry& g, const int32_t* ids, const int32_t* steps,
+                        int64_t n_q, int64_t cap, void* stream, std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) return true;   // not an SSD state: nothing this path owns
+    const strata::kernels::QsaShapes s = qsa_shapes(g);
+    const int64_t pg = s.page_size > 0 ? s.page_size : 4;
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;
+    if (n_q <= 0 || cap <= 0) return true;
+    // the host planner owns the mapping: the queued work (the selections' own kernels) is read after it lands
+    if (cudaStreamSynchronize(cs) != cudaSuccess) { err = "SSD KV: the sync before a resolve failed"; return false; }
+    std::vector<int64_t> want;
+    if (!ssd_collect_blocks(st, ids, steps, n_q, cap, pg, want, err)) return false;
+    if (want.empty()) return true;
+    ++rs.epoch;
+    std::vector<int64_t> misses;
+    for (const int64_t b : want) {   // hits take the epoch and their reference bit; misses need a slot
+        const int32_t sl = rs.page_table[(size_t) b];
+        if (sl >= 0) { rs.slot_stamp[(size_t) sl] = rs.epoch; rs.slot_ref[(size_t) sl] = 1; }
+        else misses.push_back(b);
+    }
+    if (rs.valid_cells > 0) {   // the frontier block (the window's own append) is protected from the sweep
+        const int32_t sl = rs.page_table[(size_t) ((rs.valid_cells - 1) / pg)];
+        if (sl >= 0) { rs.slot_stamp[(size_t) sl] = rs.epoch; rs.slot_ref[(size_t) sl] = 1; }
+    }
+    if (misses.empty()) return true;
+    std::vector<int64_t> victims;
+    if (!ssd_pick_slots(rs, (int) misses.size(), victims)) {   // overflow fails BEFORE any mutation
+        err = "SSD KV: the resident window cannot hold the blocks one attention selection names";
+        return false;
+    }
+    if (!ssd_evict_dirty(st, rs, victims, cs, err)) return false;
+    if (!ssd_fill(st, rs, misses, victims, s, cs, err)) {
+        ssd_poison(st, rs, cs);   // a partial read left victims holding bytes no block owns
+        return false;
+    }
+    if (!ssd_commit(st, rs, misses, victims, false, cs, err)) {   // read-in slots are clean: media == slot
+        ssd_poison(st, rs, cs);   // slots were filled but the mapping never published over them
+        return false;
+    }
+    return true;
+}
+
+namespace {
+bool ssd_flush_impl(const QsaState& st, int64_t b0, int64_t b1, void* stream, std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) return true;
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;   // qsa_kv_flush_dirty / qsa_kv_flush_range both come through here
+    if (cudaStreamSynchronize(cs) != cudaSuccess) { err = "SSD KV: the sync before a flush failed"; return false; }
+    std::vector<MFlashBlockTransfer> items;
+    for (int64_t b = std::max<int64_t>(b0, 0); b < std::min<int64_t>(b1, st.n_pages); ++b) {
+        const int32_t sl = rs.page_table[(size_t) b];
+        if (sl >= 0 && rs.slot_dirty[(size_t) sl]) items.push_back(MFlashBlockTransfer{b, sl});
+    }
+    if (items.empty()) return true;
+    if (!ssd_flush_items(st, rs, items, cs, err)) return false;
+    for (const auto& it : items) rs.slot_dirty[(size_t) it.physical_slot] = 0;
+    return true;
+}
+}  // namespace
+
+bool qsa_kv_flush_dirty(const QsaState& st, const ModelGeometry& g, void* stream, std::string& err) {
+    (void) g;
+    return ssd_flush_impl(st, 0, st.n_pages, stream, err);
+}
+
+bool qsa_kv_flush_range(const QsaState& st, const ModelGeometry& g, int64_t b0, int64_t b1, void* stream,
+                        std::string& err) {
+    (void) g;
+    return ssd_flush_impl(st, b0, b1, stream, err);
+}
+
+bool qsa_kv_truncate_frontier(const QsaState& st, const ModelGeometry& g, int64_t upto_cells, void* stream,
+                              std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) return true;
+    const strata::kernels::QsaShapes s = qsa_shapes(g);
+    const int64_t pg = s.page_size > 0 ? s.page_size : 4;
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;
+    if (cudaStreamSynchronize(cs) != cudaSuccess) { err = "SSD KV: the sync before a rewind failed"; return false; }
+    if (upto_cells < 0) upto_cells = 0;
+    if (upto_cells >= rs.valid_cells) return true;   // nothing beyond the frontier to drop
+    const int64_t b_end = (upto_cells + pg - 1) / pg;
+    for (int64_t b = b_end; b < st.n_pages; ++b) rs.initialized[(size_t) b] = 0;
+    const int64_t partial = upto_cells % pg;
+    if (partial != 0 && b_end > 0) {   // the boundary block keeps cells [0, partial): zero the slot's unused tail
+        const int32_t sl = rs.page_table[(size_t) (b_end - 1)];
+        if (sl >= 0) {
+            strata::kernels::kv_zero_slot_tail(qsa_attn_pools(st), qsa_kv_format(st), sl, partial, s, cs);
+            rs.slot_dirty[(size_t) sl] = 1;   // the zeroed tail is now newer than media (and media re-reads zero)
+        }
+    }
+    rs.valid_cells = upto_cells;
+    return true;
+}
+
+bool qsa_kv_stage_from_ssd(const QsaState& st, const ModelGeometry& g, const strata::kernels::QsaAttnPools& stage,
+                           int64_t n_blocks, int64_t clear_to, void* stream, std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) { err = "qsa_kv_stage_from_ssd on a state without --kv-ssd"; return false; }
+    const strata::kernels::QsaShapes s = qsa_shapes(g);
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;
+    if (n_blocks < 0) n_blocks = 0;
+    if (n_blocks > st.n_pages) { err = "SSD KV: the staging range is outside the context"; return false; }
+    std::vector<MFlashBlockTransfer> items;
+    for (int64_t b = 0; b < n_blocks; ++b)
+        if (rs.initialized[(size_t) b]) items.push_back(MFlashBlockTransfer{b, b});
+    if (!items.empty() &&
+        !st.ssd_store->read_kv_blocks(st.ssd_device, (void*) cs, rs.extent, st.ssd_layout, stage, items.data(),
+                                      items.size(), err)) {
+        err = "SSD KV: staging the prompt prefix from media failed: " + err;
+        return false;
+    }
+    // never-written blocks (a rewind's tail, a fresh context) stage as zeroes, and the chunk's not-yet-staged
+    // blocks clear up to `clear_to` so the write-through below never persists an uninitialized slot
+    for (int64_t b = 0; b < n_blocks; ++b)
+        if (!rs.initialized[(size_t) b])
+            strata::kernels::kv_zero_slots(stage, qsa_kv_format(st), b, b + 1, s, cs);
+    if (clear_to > n_blocks)
+        strata::kernels::kv_zero_slots(stage, qsa_kv_format(st), n_blocks,
+                                       std::min<int64_t>(clear_to, st.n_pages), s, cs);
+    return true;
+}
+
+bool qsa_kv_unstage_to_ssd(const QsaState& st, const ModelGeometry& g, const strata::kernels::QsaAttnPools& stage,
+                           int64_t b0, int64_t b1, int64_t frontier_cells, void* stream, std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) { err = "qsa_kv_unstage_to_ssd on a state without --kv-ssd"; return false; }
+    cudaStream_t cs = (cudaStream_t) stream;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (!ssd_live(rs, err)) return false;
+    if (b1 <= b0) return true;
+    if (b1 > st.n_pages) { err = "SSD KV: the write-through range is outside the context"; return false; }
+    std::vector<MFlashBlockTransfer> items;
+    for (int64_t b = b0; b < b1; ++b) items.push_back(MFlashBlockTransfer{b, b});
+    if (!st.ssd_store->write_kv_blocks(st.ssd_device, (void*) cs, rs.extent, st.ssd_layout, stage, items.data(),
+                                       items.size(), err)) {
+        err = "SSD KV: writing the prompt chunk through to media failed: " + err;
+        return false;
+    }
+    std::vector<std::pair<int64_t, int32_t>> changes;
+    for (int64_t b = b0; b < b1; ++b)
+        if (rs.page_table[(size_t) b] >= 0) changes.push_back({b, -1});
+    if (!ssd_publish_page_table(st, changes, cs, err)) {
+        ssd_poison(st, rs, cs);   // the media holds the chunk but device and mirror now disagree on these blocks
+        return false;
+    }
+    for (int64_t b = b0; b < b1; ++b) {
+        rs.initialized[(size_t) b] = 1;
+        const int32_t sl = rs.page_table[(size_t) b];
+        if (sl >= 0) {   // the decode slot holds a tail past the chunk the media does not: invalidate, do NOT flush
+            rs.page_table[(size_t) b] = -1;
+            rs.slot_block[(size_t) sl] = -1;
+            rs.slot_ref[(size_t) sl] = 0;
+            rs.slot_dirty[(size_t) sl] = 0;
+        }
+    }
+    if (frontier_cells > rs.valid_cells) rs.valid_cells = frontier_cells;
+    return true;
+}
+
+void qsa_kv_note_cells_written(const QsaState& st, int64_t cells) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) return;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    SsdResidencyState& rs = *st.ssd;
+    if (cells <= 0) return;
+    const int64_t pg = 4;   // QsaShapes::page_size for every artifact (kv_stream.hpp); the frontier rounding below
+    const int64_t n = (cells + pg - 1) / pg;
+    for (int64_t b = 0; b < n && b < st.n_pages; ++b) rs.initialized[(size_t) b] = 1;
+    if (cells > rs.valid_cells) rs.valid_cells = cells;
+}
+
+bool qsa_kv_reset_residency(const QsaState& st, void* stream, int64_t cells_written, std::string& err) {
+    if (st.ssd_store == nullptr || st.ssd == nullptr) return true;
+    std::lock_guard<std::mutex> lk(st.ssd->io);
+    if (cudaStreamSynchronize((cudaStream_t) stream) != cudaSuccess) {
+        err = "SSD KV: the sync before a residency reset failed";
+        return false;
+    }
+    st.ssd->reset_host(cells_written, 4);
+    strata::kernels::kv_stream_reset(st.map, stream);   // device page table all -1, slots free, counters cleared
+    return true;
+}
+
+void qsa_state_release(QsaState& st) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    st.ssd.reset();   // the last owner hands the extent back to the store (SsdResidencyState's destructor)
+    st.ssd_store = nullptr;
+    st.ssd_extent = MFlashExtent{};
+#endif
+}
+
+int64_t qsa_kv_ssd_valid_cells(const QsaState& st) {
+#ifdef STRATA_ENABLE_MFLASHKV
+    return st.ssd != nullptr ? st.ssd->valid_cells : 0;
+#else
+    (void) st;
+    return 0;
+#endif
+}
+#endif  // STRATA_ENABLE_MFLASHKV
+
 
 uint64_t qsa_buffers_bytes(const ModelGeometry& g, int64_t max_cells) {    const QsaShapes s = qsa_shapes(g);    const int64_t cap = strata::kernels::qsa_selection_width(strata::kernels::kTopkMaxCells, s);    uint64_t n = 0;    n += (uint64_t) q8k_bytes(g.n_embd);    n += (uint64_t) (g.n_embd / 32) * 34;
 // block_q8_0
@@ -1270,6 +1868,12 @@ if (!gemv_quantized(*w_attnk, p_k, f_k, b.x_q8_0, b.x_q8k, b.kcur, g.n_embd, g.n
 // EVERY ENTRY POINT FROM HERE ON IS THE CAPTURABLE ONE: the per-token counts come from `st.step` and every
 // launch is sized from a capacity in `st`/`b`, so this sequence can be captured and replayed.  The
 // host-scalar wrappers would be correct here today and silently wrong in a graph.
+#ifdef STRATA_ENABLE_MFLASHKV
+    // SSD-backed: the block the token lands in is resident (and marked dirty) BEFORE the append kernel is queued,
+    // exactly as the transaction requires.  `st.host` is empty for such a state, so the appends write the VRAM
+    // slot only - the media copy is updated when the slot is next evicted or flushed.
+    if (st.ssd_store != nullptr && !qsa_kv_ensure_cells(st, g, pos, pos + 1, stream, err)) return false;
+#endif
 if (st.kv_hybrid) {
     // K8V4: only V is rotated (kv_q4.hpp's H); the scores pair unrotated q with unrotated INT8 K, and the
     // output - a mix of rotated values - is rotated back after attention. Each append/gather call folds the
@@ -1325,6 +1929,11 @@ int64_t max_blocks = (st.max_cells / s.idx_block) + 2;
     qsa_index_step(st.idx_pooled, b.q_idx, nullptr, s, st.step, max_blocks, b.cell_scores, stream);    topk_512_step(b.cell_scores, s, cap, st.step, b.ids, stream);
     }
     // KV streaming: every block the selection names is made resident before anything reads it
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (st.ssd_store != nullptr) {   // the host-side transaction reads the selection back (eager path only)
+        if (!qsa_kv_resolve_ssd(st, g, b.ids, st.step, 1, cap, stream, err)) return false;
+    } else
+#endif
     qsa_kv_resolve(st, g, b.ids, st.step, 1, cap, stream);
     if (st.kv_rot) strata::kernels::fwht256_inplace_cuda(b.qcur, g.n_head, stream);   // <Hq, Hk> = <q, k>
     if (g_fast_attn && !native_flash_attn_short && dump == nullptr) {

@@ -36,6 +36,9 @@
 #include "strata/platform/io_priority.hpp"
 #include "ds4_packinfo.hpp"
 #include "ds4_slotmeta.hpp"
+#ifdef STRATA_ENABLE_MFLASHKV
+#include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +121,7 @@ void usage() {
                  "           [--vram-experts F] [--cpu-threads N] [--expert-profile FILE|none] [--profile-readonly] [--ssd-cache GB] [--ssd-policy lru|lfu|lfulru] [--no-expert-cache] [--verbose]\n"
                  "           [--tp N] [--threads on|off] [--prefill-chunk N] [--dspark on|off|none|auto] [--dspark-block N] [--dspark-conf F] [--experts N|auto]\n"
                  "           [--vision on|off] [--vision-resident (--serve: keep the picture tower on the card; default: in RAM between pictures)] [--mmap-experts on|off|auto] [--parallel N (--serve: N conversations at once)]\n"
+                 "           [--kv-ssd SPEC (--serve + STRATA_DS4_SLOT_KEEP=1 - required, refused otherwise; an engine built with STRATA_ENABLE_MFLASHKV: SPEC is file:FILE or mflashkv:DEV[:IDX[:QID]]) [--kv-ssd-gib N (32)] [--kv-ssd-staging-mib N (128: the store's host staging budget; O_DIRECT, or its buffered fallback logged at open)]\n"
                  "           (--ids I,J,... [--images FILE] [--n N] [--dump-logits FILE] | --serve\n"
                  "           | --encode-image FILE.rgb --size WxH --dump-image OUT\n"
                  "           | --pack-info)\n");
@@ -510,8 +514,130 @@ bool parse_gen(const std::string& line, Req& r, bool geni) {
     return !r.ids.empty() && (!geni || !r.file.empty());
 }
 
-int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float conf_min, const std::string& pack) {
+#ifdef STRATA_ENABLE_MFLASHKV
+// The startup scan's proof of a DS4META3 record's payload, given before the run reserves the pages it names or frees
+// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks (a scan of many kept slots
+// must never allocate a whole-slot RAM buffer), feeds the bytes to an incremental FNV-1a-64 - the same function
+// MFlashKvStore::fnv1a64 computes: offset basis 14695981039346656037ull, prime 1099511628211ull - and trims the
+// last page to the record's byte count.  false: the store cannot read the extent or its bytes are not what the
+// record says (`why` tells which).
+enum class SsdVerify { Ok, Corrupt, IoError };
+
+static SsdVerify ssd_slot_checksum(strata::core::MFlashKvStore& store, const strata::core::MFlashExtent& ext,
+                                   uint64_t blob_bytes, uint64_t expect, std::string& why) {
+    constexpr uint64_t kPage = strata::core::kMFlashPageBytes;
+    constexpr uint64_t kChunkPages = ((uint64_t) 4 << 20) / kPage;   // (4 MiB of pages per read: bounded, whatever the slot's size)
+    std::vector<uint8_t> raw((size_t) (kChunkPages + 1) * (size_t) kPage);
+    void* buf = (void*) (((uintptr_t) raw.data() + (kPage - 1)) & ~(uintptr_t) (kPage - 1));   // (read_pages takes a page-aligned buffer)
+    uint64_t h = 14695981039346656037ull;
+    for (uint64_t done = 0; done < blob_bytes;) {
+        const uint64_t pages = std::min(kChunkPages, (blob_bytes - done + kPage - 1) / kPage);
+        std::string e;
+        if (!store.read_pages(ext, done / kPage, pages, buf, e)) { why = e; return SsdVerify::IoError; }
+        const uint64_t take = std::min(pages * kPage, blob_bytes - done);   // (the last page trims to the blob)
+        const uint8_t* p = (const uint8_t*) buf;
+        for (uint64_t k = 0; k < take; ++k) { h ^= p[k]; h *= 1099511628211ull; }
+        done += take;
+    }
+    if (h != expect) { why = "its bytes do not match the checksum the record keeps"; return SsdVerify::Corrupt; }
+    return SsdVerify::Ok;
+}
+#endif
+
+int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float conf_min, const std::string& pack,
+          const std::string& kv_ssd_spec, uint64_t kv_ssd_gib, uint64_t kv_ssd_staging_mib, int kv_ssd_device) {
+#ifndef STRATA_ENABLE_MFLASHKV
+    (void) kv_ssd_spec; (void) kv_ssd_gib; (void) kv_ssd_staging_mib; (void) kv_ssd_device;   // (main refuses --kv-ssd without the store)
+#endif
     std::vector<int> eos = parse_ids(eos_list);
+#ifdef STRATA_ENABLE_MFLASHKV
+    std::unique_ptr<strata::core::MFlashKvStore> kv_store;   // (--kv-ssd: the conversations' bytes on the SSD store; null: .bin files)
+    std::string kv_store_uuid;                               // its UUID as text, the form the .meta records keep
+#endif
+    bool ssd_store_open = false;   // (a DS4META3 record's store must answer for it in this run: no store - no judgment and no deletion)
+    bool ssd_alloc_blocked = false;   // true if startup hits an unreadable .meta whose extent is unknown or unpinnable
+    const auto env_num = [](const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; };
+    const bool slot_keep =
+        std::getenv("STRATA_DS4_SLOT_KEEP") != nullptr && std::atoi(std::getenv("STRATA_DS4_SLOT_KEEP")) != 0;
+    const bool reuse = std::getenv("STRATA_DS4_REUSE") == nullptr || std::atoi(std::getenv("STRATA_DS4_REUSE")) != 0;
+    int slot_max = slot_keep ? std::max(0, (int) env_num("STRATA_DS4_SLOT_CAP", 4)) : 0;
+    const size_t slot_min = (size_t) std::max(1.0, env_num("STRATA_DS4_SLOT_MIN", 1024));
+    const double slot_days = env_num("STRATA_DS4_SLOT_DAYS", 7);
+    const uint64_t slot_budget = (uint64_t) (env_num("STRATA_DS4_SLOT_GB", 16) * 1073741824.0);
+    namespace fs = std::filesystem;
+    std::filesystem::path slot_dir =
+        std::getenv("STRATA_DS4_SLOT_DIR") ? std::filesystem::path(std::getenv("STRATA_DS4_SLOT_DIR"))
+                                           : std::filesystem::path(pack) / "slots";
+#ifdef STRATA_ENABLE_MFLASHKV
+    // (validated and opened before READY: a store or slot directory that cannot hold slots fails the engine before
+    //  the server is told it is up, and nothing of the serve loop - its stdin reader included - exists yet to unwind)
+    if (!kv_ssd_spec.empty()) {
+        if (!slot_keep || slot_max <= 0) {
+            // (fail closed - never load a store, print READY, and then drop slot_max to 0 silently)
+            std::fprintf(stderr, "ds4: --kv-ssd needs STRATA_DS4_SLOT_KEEP=1 and STRATA_DS4_SLOT_CAP >= 1: "
+                                 "with no kept slots there is nothing for the SSD store to hold\n");
+            return 2;
+        }
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(slot_dir, ec);
+            bool writable = !ec && std::filesystem::is_directory(slot_dir, ec);
+            if (writable) {
+                const auto seq = std::chrono::steady_clock::now().time_since_epoch().count();
+                const std::string probe = (slot_dir / (".ssd-write-probe-" + std::to_string(seq))).string();
+                std::FILE* pf = std::fopen(probe.c_str(), "wb");
+                writable = pf != nullptr && std::fwrite("1", 1, 1, pf) == 1 && std::fflush(pf) == 0;
+                if (pf != nullptr && std::fclose(pf) != 0) writable = false;
+                if (!strata::ds4::slotmeta::remove_durable(probe)) writable = false;
+            }
+            if (!writable) {
+                std::fprintf(stderr, "ds4 slots: --kv-ssd: slot directory %s is not writable\n",
+                             slot_dir.string().c_str());
+                return 1;
+            }
+        }
+        strata::core::MFlashSpec mspec;
+        std::string se;
+        if (!strata::core::MFlashSpec::parse(kv_ssd_spec, mspec, se)) {
+            std::fprintf(stderr, "ds4 slots: --kv-ssd: %s\n", se.c_str());
+            return 1;
+        }
+        strata::core::MFlashOpenOptions mopt;
+        mopt.role = strata::core::MFlashStoreRole::Ds4Persistent;
+        mopt.capacity_bytes = kv_ssd_gib * ((uint64_t) 1 << 30);
+        mopt.device = kv_ssd_device;   // (raw DMA and staging registration ride the engine's first GPU)
+        mopt.staging_bytes = (uint64_t) kv_ssd_staging_mib << 20;   // (--kv-ssd-staging-mib: the store's bounded staging budget)
+        if (mspec.transport == strata::core::MFlashTransport::RawLocal)
+            mopt.raw_block_count = mopt.capacity_bytes / strata::core::kMFlashPageBytes;   // (a raw endpoint honors a block count, not a capacity)
+        auto store = std::make_unique<strata::core::MFlashKvStore>();
+        if (!store->open(mspec, mopt, se)) {
+            std::fprintf(stderr, "ds4 slots: --kv-ssd: opening the store failed (%s)\n", se.c_str());
+            return 1;
+        }
+        kv_store_uuid = strata::ds4::slotmeta::uuid_text(store->uuid().data());
+        const char* mode_label =
+            store->transport() == strata::core::MFlashTransport::RawLocal
+                ? "mflashkv GPU-native NVMe"
+                : (store->is_direct_io() ? "O_DIRECT" : "buffered fallback");
+        const uint64_t staging_wanted = (uint64_t) kv_ssd_staging_mib << 20;
+        const uint64_t staging_budget =
+            std::min<uint64_t>(std::max<uint64_t>(staging_wanted, strata::core::kMFlashPageBytes), (uint64_t) 512 << 20);
+        char stage_note[160];
+        if (staging_budget == staging_wanted)
+            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB (%.1f MiB allocated so far)",
+                          (double) staging_budget / 1048576.0, (double) store->stats().staging_bytes / 1048576.0);
+        else
+            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB clamped from %.1f MiB asked (%.1f MiB allocated so far)",
+                          (double) staging_budget / 1048576.0, (double) staging_wanted / 1048576.0,
+                          (double) store->stats().staging_bytes / 1048576.0);
+        std::fprintf(stderr,
+                     "ds4 slots: SSD store %s open: transport %d (%s), uuid %s, %llu page(s), staging %s\n",
+                     kv_ssd_spec.c_str(), (int) store->transport(), mode_label, kv_store_uuid.c_str(),
+                     (unsigned long long) store->total_pages(), stage_note);
+        kv_store = std::move(store);
+        ssd_store_open = true;
+    }
+#endif
     for (const std::string& l : m.info_lines()) std::printf("%s\n", l.c_str());
     if (m.seq_count() > 1)   // (--parallel: n conversations at once, GEN rid=<id>)
         std::printf("READY %lld stop multi=%d\n", (long long) m.max_context(), m.seq_count());
@@ -549,7 +675,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // switch at ~930 tok/s).  STRATA_DS4_SLOT_KEEP=1 turns them on and keeps them across runs, in STRATA_DS4_SLOT_DIR
     // (default <pack>/slots): a slot is a .bin (the state) and a .meta (this model's identity, the conversation's
     // tokens and its size), both written under a temporary name first; a slot whose .meta is missing, foreign or does
-    // not match its file, or unused for STRATA_DS4_SLOT_DAYS (7) days, is removed at start.  STRATA_DS4_SLOT_CAP (4) is
+    // not match its file, or unused for STRATA_DS4_SLOT_DAYS (7) days, is removed at start.  --kv-ssd <spec> (an
+    // engine built with STRATA_ENABLE_MFLASHKV: file:<path> or mflashkv:<dev>[:<idx>[:<qid>]], --kv-ssd-gib 32 the
+    // store's size) keeps the states on that NVMe/O_DIRECT store instead of .bin files: the .meta records the extent,
+    // the store's UUID and an FNV-1a-64 checksum, and a slot whose extent, UUID or checksum does not check out is
+    // refused - read from token 0 again, never partly restored.  Without --kv-ssd nothing about this changes.  STRATA_DS4_SLOT_CAP (4) is
     // the conversations kept in RAM; past it the least recently used is written to the folder and read back from there
     // (RAM first, the folder past the cap), and the engine's end writes the ones in RAM to the folder, so the next run
     // reads on from them.  STRATA_DS4_SLOT_GB (16) caps the folder's .bin files: at start, and after every write, the
@@ -557,22 +687,14 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // conversation bigger than the cap stays).  STRATA_DS4_SLOT_MIN (1024) is the shortest conversation set aside (a
     // shorter one is read again in about the time its slot would take).  Text only: a conversation that holds pictures
     // is not set aside, and a prompt with pictures takes none back.
-    const auto env_num = [](const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; };
-    const bool slot_keep =
-        std::getenv("STRATA_DS4_SLOT_KEEP") != nullptr && std::atoi(std::getenv("STRATA_DS4_SLOT_KEEP")) != 0;
-    const bool reuse = std::getenv("STRATA_DS4_REUSE") == nullptr || std::atoi(std::getenv("STRATA_DS4_REUSE")) != 0;
-    int slot_max = slot_keep ? std::max(0, (int) env_num("STRATA_DS4_SLOT_CAP", 4)) : 0;
-    const size_t slot_min = (size_t) std::max(1.0, env_num("STRATA_DS4_SLOT_MIN", 1024));
-    const double slot_days = env_num("STRATA_DS4_SLOT_DAYS", 7);
-    const uint64_t slot_budget = (uint64_t) (env_num("STRATA_DS4_SLOT_GB", 16) * 1073741824.0);
-    namespace fs = std::filesystem;
-    std::filesystem::path slot_dir;
+    // (slot configuration resolved before READY so --kv-ssd fails early on unusable slot dir / cap == 0)
     struct Slot {
         std::vector<int32_t> tokens;
         std::string path;                            // empty: the state is in data (RAM)
         uint64_t bytes = 0, used = 0;
         std::shared_ptr<std::vector<uint8_t>> data;   // the RAM slot's bytes (null: a file slot)
         std::vector<int64_t> cks;                     // the positions short of its end it can be taken back at
+        strata::ds4::slotmeta::Ssd ssd;               // --kv-ssd: its extent on the store (used(): there is no .bin file)
     };
     std::vector<Slot> slots;
     uint64_t slot_clock = 0, slot_seq = 0;
@@ -582,6 +704,14 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::printf("NOTE sessions: %s\n", msg.c_str());
         std::fflush(stdout);
     };
+    const auto check_gpu_clean = [&]() {
+        std::string gerr;
+        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+    };
+    const auto reset_or_die = [&]() {
+        m.reset();
+        check_gpu_clean();
+    };
     const auto gb = [](uint64_t b) {
         char s[32];
         std::snprintf(s, sizeof s, "%.2f GB", (double) b / 1e9);
@@ -589,29 +719,50 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     };
     const auto meta_of = [](const std::string& bin) { return bin.substr(0, bin.size() - 4) + ".meta"; };
     const auto meta_write = [&](const std::string& path, const std::vector<int32_t>& toks, uint64_t bytes,
-                                const std::vector<int64_t>& cks) -> bool {
-        return strata::ds4::slotmeta::write(path, slot_identity, toks, bytes, cks);
+                                const std::vector<int64_t>& cks,
+                                const strata::ds4::slotmeta::Ssd* ssd = nullptr,
+                                bool* may_exist = nullptr) -> bool {
+        return strata::ds4::slotmeta::write(path, slot_identity, toks, bytes, cks, ssd, may_exist);
     };
-    // a .meta of this model -> its tokens and the slot's size (false: foreign, damaged or not this model's)
+    // a .meta of this model -> its tokens and the slot's size (false: foreign, damaged or not this model's); with
+    // `ssd`, a DS4META3 record's extent comes back too (a DS4META3 never restores to a caller that passes none)
     const auto meta_read = [&](const std::string& path, std::vector<int32_t>& toks, uint64_t& bytes,
-                               std::vector<int64_t>& cks) -> bool {
-        return strata::ds4::slotmeta::read(path, slot_identity, m.max_context(), toks, bytes, cks);
+                               std::vector<int64_t>& cks, strata::ds4::slotmeta::Ssd* ssd = nullptr,
+                               bool* io_err = nullptr) -> bool {
+        return strata::ds4::slotmeta::read(path, slot_identity, m.max_context(), toks, bytes, cks, ssd, io_err);
     };
-    const auto slot_age_days = [](const std::string& p) {
-        std::error_code ec;
-        const auto t = fs::last_write_time(p, ec);
-        if (ec) return 1e9;
+    const auto slot_age_days = [](fs::file_time_type t) {
         return std::chrono::duration<double>(fs::file_time_type::clock::now() - t).count() / 86400.0;
     };
-    const auto slot_drop = [&](size_t i) {
-        if (slots[i].data)   // a RAM slot: its buffer simply dies
+    // false: an SSD slot whose .meta could not be removed durably - its extent stays reserved and the slot stays in
+    // the list (the one thing that must never happen is a released extent living on under a DS4META3 that survived on
+    // disk: the store would hand those pages out under the conversation they still hold).  Callers that evict - the
+    // LRU passes - take the false as "back off", not as "dropped".
+    const auto slot_drop = [&](size_t i) -> bool {
+#ifdef STRATA_ENABLE_MFLASHKV
+        const bool ssd_slot = slots[i].ssd.used();
+        const strata::core::MFlashExtent ext{slots[i].ssd.first_page, slots[i].ssd.page_count};
+#endif
+        if (slots[i].data) {   // a RAM slot: its buffer simply dies
             slots[i].data.reset();
-        else {
+        } else {
             std::error_code ec;
+#ifdef STRATA_ENABLE_MFLASHKV
+            if (ssd_slot && !strata::ds4::slotmeta::remove_durable(meta_of(slots[i].path))) {
+                std::fprintf(stderr, "ds4 slots: %s could not be removed durably - its extent stays reserved and "
+                                     "the conversation is kept\n", meta_of(slots[i].path).c_str());
+                return false;   // (the record dies first and for good; until it does, its pages are not the store's to give)
+            }
+#endif
             std::filesystem::remove(slots[i].path, ec);
-            std::filesystem::remove(meta_of(slots[i].path), ec);
+            std::filesystem::remove(meta_of(slots[i].path), ec);   // (the record dies first: no released extent may live on under a .meta that survived)
         }
         slots.erase(slots.begin() + (long) i);
+#ifdef STRATA_ENABLE_MFLASHKV
+        if (kv_store && ssd_slot)
+            kv_store->release(ext);   // (its pages go back to the store only once nothing names them)
+#endif
+        return true;
     };
     const auto slot_count = [&](int& ram, int& disk) {
         ram = disk = 0;
@@ -638,7 +789,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         while (slot_folder_bytes() > slot_budget) {
             size_t lru = SIZE_MAX;
             for (size_t i = 0; i < slots.size(); ++i)
-                if (!slots[i].data && slots[i].path != keep && (lru == SIZE_MAX || slots[i].used < slots[lru].used))
+                if (!slots[i].data && !slots[i].ssd.used() && slots[i].path != keep &&
+                    (lru == SIZE_MAX || slots[i].used < slots[lru].used))
                     lru = i;
             if (lru == SIZE_MAX) break;
             slot_drop(lru);
@@ -652,39 +804,168 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             note(msg);
         }
     };
-    // a RAM slot into the folder (its bytes, then its .meta); false: not written (its bytes go, then)
-    const auto slot_write_file = [&](Slot& s) -> bool {
-        std::error_code ec;
-        const auto space = std::filesystem::space(slot_dir, ec);
-        if (!ec && space.available < ((uint64_t) 8 << 30)) {   // (8 GB free, the GLM engine's guard)
-            std::fprintf(stderr, "ds4 slots: under 8 GB free in %s - the conversation is not written\n",
-                         slot_dir.string().c_str());
+#ifdef STRATA_ENABLE_MFLASHKV
+    // A RAM slot onto the SSD store, the spill asked for by name: the victim's exact page count is computed and the
+    // store asked for the room first, so an existing SSD conversation is discarded only when dropping it can actually
+    // make this spill possible (the old pass evicted against the biggest slot held and could discard conversations
+    // for a spill that then failed anyway).  More than the whole store is refused before anything gives way;
+    // otherwise the store's own least recently used conversation is dropped - and retried - while one exists whose
+    // record can be removed durably (a failed durable removal aborts the spill: every pass drops one SSD slot, so
+    // it cannot spin).  Then the bytes are written and synced, and only then the .meta naming the extent (tmp +
+    // fsync + rename + dir sync): a conversation is never recorded against bytes the store does not hold, and a
+    // failed write releases the new extent and leaves whatever slot it had before intact.  The slot at `idx` is
+    // consumed either way - it leaves the list first, because the evictions below shift `slots` and would leave a
+    // reference or an index dangling (there is no .bin file for these: the .meta alone is the record)
+    const auto slot_write_ssd = [&](size_t idx) -> bool {
+        std::string e;
+        Slot s = std::move(slots[idx]);
+        slots.erase(slots.begin() + (long) idx);
+        if (ssd_alloc_blocked) {
+            std::fprintf(stderr, "ds4 slots: SSD allocations are disabled because an unreadable slot record was "
+                                 "preserved at startup - conversation is not written\n");
+            return false;
+        }
+        const uint64_t bytes = s.data ? s.data->size() : 0;
+        const uint64_t need_pages = (bytes + strata::core::kMFlashPageBytes - 1) / strata::core::kMFlashPageBytes;
+        if (need_pages == 0 || need_pages > kv_store->total_pages()) {   // (nothing to spill, or more than the whole
+            std::fprintf(stderr, "ds4 slots: %s of conversation does not fit the SSD store (%llu page(s) asked of "
+                                 "%llu) - it is not written\n", gb(bytes).c_str(),
+                         (unsigned long long) need_pages, (unsigned long long) kv_store->total_pages());
+            return false;   // store: refused before any existing conversation is dropped
+        }
+        strata::core::MFlashExtent ext;
+        auto is_superseded_by_s = [&](const Slot& old) {
+            return !old.data && old.tokens.size() <= s.tokens.size() &&
+                   std::equal(old.tokens.begin(), old.tokens.end(), s.tokens.begin());
+        };
+        std::vector<strata::core::MFlashExtent> evictable;
+        for (size_t i = 0; i < slots.size(); ++i)
+            if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]))
+                evictable.push_back({slots[i].ssd.first_page, slots[i].ssd.page_count});
+        if (!kv_store->can_allocate_with(need_pages, evictable)) {
+            std::fprintf(stderr, "ds4 slots: the SSD store cannot fit %s of conversation (%llu contiguous page(s) "
+                                 "needed) without disturbing protected slots - it is not written\n",
+                         gb(bytes).c_str(), (unsigned long long) need_pages);
+            return false;
+        }
+        bool room = false;
+        while (true) {
+            if (kv_store->allocate(need_pages, ext, e)) { room = true; break; }
+            size_t lru = SIZE_MAX;   // (no free run of this size - full or fragmented: the store's LRU gives way)
+            for (size_t i = 0; i < slots.size(); ++i)
+                if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]) &&
+                    (lru == SIZE_MAX || slots[i].used < slots[lru].used))
+                    lru = i;
+            if (lru == SIZE_MAX) break;   // (nothing evictable on the store: spill refused, keeping earlier durable copy)
+            if (!slot_drop(lru)) break;   //  conversations are kept, nothing was dropped for nothing)
+            std::fprintf(stderr, "ds4 slots: the SSD store has no room for this conversation - dropping the one kept "
+                                 "there the longest\n");
+        }
+        if (!room) {
+            std::fprintf(stderr, "ds4 slots: the SSD store cannot hold %s of conversation (%s) - it is not written\n",
+                         gb(bytes).c_str(), e.c_str());
+            return false;
+        }
+        if (!kv_store->write_blob(ext, s.data->data(), bytes, e) || !kv_store->sync(e)) {
+            kv_store->release(ext);
+            std::fprintf(stderr, "ds4 slots: writing the conversation to the SSD store failed (%s) - it is not written\n",
+                         e.c_str());
+            return false;
+        }
+        strata::ds4::slotmeta::Ssd sd;
+        sd.first_page = ext.first_page;
+        sd.page_count = ext.page_count;
+        sd.blob_bytes = bytes;
+        sd.checksum = strata::core::MFlashKvStore::fnv1a64(s.data->data(), bytes);
+        sd.transport = (uint8_t) kv_store->transport();
+        strata::ds4::slotmeta::set_uuid(sd, kv_store_uuid);
+        std::string why;
+        if (!strata::ds4::slotmeta::validate(sd, why)) {   // (cannot happen from a live store: fail closed all the same)
+            kv_store->release(ext);
+            std::fprintf(stderr, "ds4 slots: the SSD record is not sound (%s) - it is not written\n", why.c_str());
             return false;
         }
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
         const std::string path =
             (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
+        bool meta_may_exist = false;
+        if (!meta_write(meta_of(path), s.tokens, bytes, s.cks, &sd, &meta_may_exist)) {
+            if (!meta_may_exist)
+                kv_store->release(ext);
+            else
+                std::fprintf(stderr, "ds4 slots: keeping extent [%llu,+%llu) reserved because rollback of %s could "
+                                     "not be made durable\n",
+                             (unsigned long long) ext.first_page, (unsigned long long) ext.page_count,
+                             meta_of(path).c_str());
+            std::fprintf(stderr, "ds4 slots: writing %s failed\n", meta_of(path).c_str());
+            return false;
+        }
+        s.path = path;
+        s.bytes = bytes;
+        s.ssd = sd;
+        s.data.reset();
+        // Copy-on-write supersession: only drop older durable copies once the replacement payload and .meta are durable.
+        for (size_t i = slots.size(); i-- > 0;)
+            if (is_superseded_by_s(slots[i])) slot_drop(i);
+        slots.push_back(std::move(s));   // (recorded now: back into the list)
+        return true;
+    };
+#endif
+    // a RAM slot into the folder (its bytes, then its .meta) or onto the SSD store (--kv-ssd).  false: not written -
+    // and the slot is consumed either way (its bytes go with it), so the caller must not touch `idx` again once false
+    // comes back
+    const auto slot_write_file = [&](size_t idx) -> bool {
+#ifdef STRATA_ENABLE_MFLASHKV
+        if (kv_store) return slot_write_ssd(idx);   // (--kv-ssd: the bytes go on the store, not into a .bin file)
+#endif
+        Slot& s = slots[idx];
+        std::error_code ec;
+        const auto space = std::filesystem::space(slot_dir, ec);
+        if (!ec && space.available < ((uint64_t) 8 << 30)) {   // (8 GB free, the GLM engine's guard)
+            std::fprintf(stderr, "ds4 slots: under 8 GB free in %s - the conversation is not written\n",
+                         slot_dir.string().c_str());
+            slot_drop(idx);
+            return false;
+        }
+        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                               std::chrono::system_clock::now().time_since_epoch()).count();
+        const std::string path =
+            (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
+        bool bin_ok = false;
         {
-            std::ofstream f(path + ".tmp", std::ios::binary | std::ios::trunc);
-            f.write((const char*) s.data->data(), (std::streamsize) s.data->size());
-            f.flush();
-            if (!f) {
-                std::filesystem::remove(path + ".tmp", ec);
-                std::fprintf(stderr, "ds4 slots: writing %s.tmp failed (disk full?)\n", path.c_str());
-                return false;
+            std::FILE* f = std::fopen((path + ".tmp").c_str(), "wb");
+            if (f) {
+                const size_t n = s.data->size();
+                bin_ok = (n == 0 || std::fwrite(s.data->data(), 1, n, f) == n) &&
+                         std::fflush(f) == 0 && strata::ds4::slotmeta::sync_file(f);
+                if (std::fclose(f) != 0) bin_ok = false;
             }
         }
-        fs::rename(path + ".tmp", path, ec);
-        if (ec || !meta_write(meta_of(path), s.tokens, s.data->size(), s.cks)) {
+        if (!bin_ok) {
             std::filesystem::remove(path + ".tmp", ec);
-            std::filesystem::remove(path, ec);
+            std::fprintf(stderr, "ds4 slots: writing %s.tmp failed (disk full?)\n", path.c_str());
+            slot_drop(idx);
+            return false;
+        }
+        if (!strata::ds4::slotmeta::rename_durable(path + ".tmp", path) ||
+            !meta_write(meta_of(path), s.tokens, s.data->size(), s.cks)) {
+            std::filesystem::remove(path + ".tmp", ec);
+            (void) strata::ds4::slotmeta::remove_durable(path);
+            (void) strata::ds4::slotmeta::remove_durable(meta_of(path));
             std::fprintf(stderr, "ds4 slots: writing %s failed\n", path.c_str());
+            slot_drop(idx);
             return false;
         }
         s.path = path;
         s.bytes = s.data->size();
         s.data.reset();
+        const std::vector<int32_t> saved_toks = s.tokens;
+        for (size_t i = slots.size(); i-- > 0;)
+            if (!slots[i].data && !slots[i].ssd.used() && slots[i].path != path &&
+                slots[i].tokens.size() <= saved_toks.size() &&
+                std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), saved_toks.begin()))
+                slot_drop(i);
         slot_trim(path);   // (the folder over its cap: the least recently used conversation goes, not this one)
         return true;
     };
@@ -703,10 +984,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                      "when it comes back\n", e.c_str());
             return;
         }
-        for (size_t i = slots.size(); i-- > 0;)   // an earlier state of this conversation is superseded
-            if (slots[i].tokens.size() <= t.size() && std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), t.begin()))
+        for (size_t i = slots.size(); i-- > 0;)   // an earlier RAM copy of this conversation is superseded
+            if (slots[i].data && slots[i].tokens.size() <= t.size() &&
+                std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), t.begin()))
                 slot_drop(i);
-        slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions()});
+        slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions(), {}});
         slots.back().data = buf;
         while (true) {   // past the cap: the least recently used conversation in RAM to the folder, or gone
             int ram = 0, disk = 0;
@@ -716,8 +998,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             for (size_t i = 0; i < slots.size(); ++i)
                 if (slots[i].data && (lru == SIZE_MAX || slots[i].used < slots[lru].used)) lru = i;
             if (lru == SIZE_MAX) break;
-            if (!slot_write_file(slots[lru])) slot_drop(lru);
-        }
+            slot_write_file(lru);   // (a failed write consumes the slot, so every pass - written or dropped - is
+        }                           //  one RAM slot fewer: the loop is bounded and never spins)
         int ram = 0, disk = 0;
         slot_count(ram, disk);
         char msg[256];
@@ -735,17 +1017,47 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     const auto slot_take = [&](const std::vector<int>& prompt, size_t floor, bool& whole) -> size_t {
         whole = false;
         if (slot_max <= 0 || prompt.size() < 2) return 0;
+        std::vector<size_t> order;
+        order.reserve(slots.size());
+        for (size_t i = 0; i < slots.size(); ++i)
+            if (slots[i].data) order.push_back(i);
+        for (size_t i = 0; i < slots.size(); ++i)
+            if (!slots[i].data) order.push_back(i);
         std::vector<strata::ds4::slotmeta::Cand> cands;
-        for (const Slot& sl : slots) cands.push_back({&sl.tokens, &sl.cks});
+        cands.reserve(order.size());
+        for (size_t idx : order) cands.push_back({&slots[idx].tokens, &slots[idx].cks});
         size_t len = 0;
-        const size_t best = strata::ds4::slotmeta::pick(cands, prompt, floor, &len);
-        if (best == SIZE_MAX) return 0;
+        const size_t picked = strata::ds4::slotmeta::pick(cands, prompt, floor, &len);
+        if (picked == SIZE_MAX) return 0;
+        const size_t best = order[picked];
         const size_t whole_len = slots[best].tokens.size();
         const auto t0 = std::chrono::steady_clock::now();
         const bool ram = slots[best].data != nullptr;
         std::string e;
         bool back = false;
-        if (ram) back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e);
+        bool keep_slot = false;
+        bool dev_err = false;
+        if (ram) {
+            back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e, &dev_err);
+            if (!back && dev_err) keep_slot = true;
+        }
+#ifdef STRATA_ENABLE_MFLASHKV
+        else if (slots[best].ssd.used()) {   // the bytes are on the store: read them whole and check them before a byte is trusted
+            const strata::ds4::slotmeta::Ssd& sd = slots[best].ssd;
+            std::vector<uint8_t> blob;
+            strata::core::MFlashExtent ext{sd.first_page, sd.page_count};
+            if (!kv_store || !kv_store->read_blob(ext, sd.blob_bytes, blob, e)) {
+                if (e.empty()) e = "reading the SSD slot failed";
+                keep_slot = true;
+            } else if (blob.size() != (size_t) sd.blob_bytes ||
+                       strata::core::MFlashKvStore::fnv1a64(blob.data(), blob.size()) != sd.checksum) {
+                e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
+            } else {
+                back = m.slot_load(blob.data(), blob.size(), (int64_t) whole_len, e, &dev_err);
+                if (!back && dev_err) keep_slot = true;
+            }
+        }
+#endif
         else {
             std::ifstream f(slots[best].path, std::ios::binary);
             std::vector<uint8_t> file;
@@ -755,21 +1067,29 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 f.seekg(0, std::ios::beg);
                 if (n > 0) {
                     file.resize((size_t) n);
-                    if (f.read((char*) file.data(), n))
-                        back = m.slot_load(file.data(), file.size(), (int64_t) whole_len, e);
-                    else e = "reading " + slots[best].path + " failed";
+                    if (f.read((char*) file.data(), n)) {
+                        back = m.slot_load(file.data(), file.size(), (int64_t) whole_len, e, &dev_err);
+                        if (!back && dev_err) keep_slot = true;
+                    } else e = "reading " + slots[best].path + " failed";
                 } else e = slots[best].path + " is empty";
             } else e = "cannot read " + slots[best].path;
         }
         if (!back) {
+            check_gpu_clean();
+            if (keep_slot) {
+                note("taking a conversation back failed (" + (e.empty() ? std::string("slot load failed") : e) +
+                     ") - keeping the slot and reading its prompt again");
+                return 0;
+            }
             note("taking a conversation back failed (" + (e.empty() ? std::string("it did not load") : e) +
                  ") - reading its prompt again");
             slot_drop(best);
             return 0;
         }
         if (len < whole_len && !(m.restore((int64_t) len) && (size_t) m.pos() == len)) {
+            check_gpu_clean();
             note("going back to token " + std::to_string(len) + " of a kept conversation failed - reading its prompt again");
-            m.reset();
+            reset_or_die();
             return 0;
         }
         whole = len == whole_len;
@@ -782,7 +1102,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::string part;
         if (!whole) part = " at token " + std::to_string(len) + " of " + std::to_string(whole_len);
         std::snprintf(msg, sizeof msg, "took back a %zu-token conversation%s from %s (%.1f s); %zu new tokens to read",
-                      len, part.c_str(), ram ? "RAM" : "the folder",
+                      len, part.c_str(),
+                      ram ? "RAM" : (slots[best].ssd.used() ? "the SSD store" : "the folder"),
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
                       prompt.size() - len);
         note(msg);
@@ -862,9 +1183,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::string e;
         if (!m.slot_load(p.data.data(), p.data.size(), (int64_t) p.tokens.size(), e) ||
             (size_t) m.pos() != p.tokens.size()) {
+            check_gpu_clean();
             std::fprintf(stderr, "ds4: taking a shared start back failed (%s) - reading it again\n", e.c_str());
             prefixes.erase(prefixes.begin() + i);
-            m.reset();
+            reset_or_die();
             return false;
         }
         p.used = ++prefix_clock;
@@ -873,8 +1195,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         return true;
     };
     if (slot_max > 0) {
-        slot_dir = std::getenv("STRATA_DS4_SLOT_DIR") ? std::filesystem::path(std::getenv("STRATA_DS4_SLOT_DIR"))
-                                                      : std::filesystem::path(pack) / "slots";
         std::error_code ec;
         std::filesystem::create_directories(slot_dir, ec);
         if (!std::filesystem::is_directory(slot_dir, ec)) {
@@ -888,10 +1208,48 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 uint64_t bytes;
                 std::vector<int64_t> cks;
                 fs::file_time_type t;
+                strata::ds4::slotmeta::Ssd ssd;
             };
             std::vector<Found> found;
             size_t refused = 0;
-            for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a previous run's slots
+            size_t ssd_waiting = 0;   // (SSD slots this run has no store for: left untouched for a run that gives --kv-ssd)
+#ifdef STRATA_ENABLE_MFLASHKV
+            // Preserve an SSD record's pages against any later allocation or earlier slot's LRU eviction.
+            auto pin_preserved_extent = [&](uint64_t first_page, uint64_t page_count, const std::string& who) {
+                if (!ssd_store_open) return;
+                if (page_count == 0 || first_page > kv_store->total_pages() ||
+                    page_count > kv_store->total_pages() - first_page) {
+                    ssd_alloc_blocked = true;
+                    return;
+                }
+                const uint64_t p_end = first_page + page_count;
+                for (size_t i = found.size(); i-- > 0;) {
+                    if (!found[i].ssd.used()) continue;
+                    const uint64_t e0 = found[i].ssd.first_page;
+                    const uint64_t e1 = e0 + found[i].ssd.page_count;
+                    if (e0 < p_end && first_page < e1) {
+                        std::fprintf(stderr, "ds4 slots: preserved SSD slot %s overlaps previously scanned slot %s - "
+                                             "detaching the overlapping slot so its pages stay permanently reserved\n",
+                                     who.c_str(), meta_of(found[i].bin).c_str());
+                        // Leave found[i]'s .meta untouched and DO NOT release its extent: its pages remain out of free_list.
+                        found.erase(found.begin() + (long) i);
+                        ++ssd_waiting;
+                    }
+                }
+                std::string se;
+                if (!kv_store->pin_extent({first_page, page_count}, se)) {
+                    std::fprintf(stderr, "ds4 slots: pinning preserved extent [%llu,+%llu) for %s failed (%s) - "
+                                         "disabling SSD allocations\n",
+                                 (unsigned long long) first_page, (unsigned long long) page_count,
+                                 who.c_str(), se.c_str());
+                    ssd_alloc_blocked = true;
+                }
+            };
+#endif
+            std::error_code dir_ec;
+            for (auto it = std::filesystem::directory_iterator(slot_dir, dir_ec);
+                 !dir_ec && it != std::filesystem::directory_iterator(); it.increment(dir_ec)) {   // a previous run's slots
+                const auto& de = *it;
                 const std::string fn = de.path().filename().string(), p = de.path().string();
                 if (fn.rfind("slot-", 0) != 0) continue;
                 const bool is_bin = fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0;
@@ -901,32 +1259,167 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     continue;
                 }
                 if (!is_meta) continue;      // a .bin is judged by its .meta
+                bool meta_io_err = false;
+                const bool is_ssd_file = strata::ds4::slotmeta::is_ssd_meta_file(p, &meta_io_err);
+                if (meta_io_err) {
+                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
+                    if (ssd_store_open) ssd_alloc_blocked = true;
+                    ++ssd_waiting;
+                    continue;
+                }
+                // (a run with no store touches no DS4META3 at all - judged by the magic alone)
+                if (!ssd_store_open && is_ssd_file) { ++ssd_waiting; continue; }
+                strata::ds4::slotmeta::Ssd peek{};
+                const bool has_peek = ssd_store_open && strata::ds4::slotmeta::peek_ssd_meta(p, peek, &meta_io_err);
+                if (meta_io_err) {
+                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
+                    if (ssd_store_open) ssd_alloc_blocked = true;
+                    ++ssd_waiting;
+                    continue;
+                }
+#ifdef STRATA_ENABLE_MFLASHKV
+                // A structurally valid DS4META3 from another store or transport is NEVER deleted when sharing the
+                // slot directory: preserve it untouched for a subsequent run against that store.
+                if (has_peek && (peek.transport != (uint8_t) kv_store->transport() ||
+                                 std::string(peek.uuid) != kv_store_uuid)) {
+                    std::fprintf(stderr, "ds4 slots: the SSD slot %s belongs to another store/transport (%u) - "
+                                         "left untouched\n", fn.c_str(), (unsigned) peek.transport);
+                    ++ssd_waiting;
+                    continue;
+                }
+#endif
                 const std::string bin = p.substr(0, p.size() - 5) + ".bin";
-                Found fd{bin, {}, 0, {}, fs::last_write_time(de.path(), ec)};
-                const uint64_t have = fs::exists(bin, ec) ? (uint64_t) fs::file_size(bin, ec) : 0;
-                if (meta_read(p, fd.toks, fd.bytes, fd.cks) && have == fd.bytes && fd.bytes > 0 && slot_age_days(p) <= slot_days)
-                    found.push_back(std::move(fd));
-                else {
+                std::error_code mtime_ec;
+                Found fd{bin, {}, 0, {}, fs::last_write_time(de.path(), mtime_ec), {}};
+                bool ok = meta_read(p, fd.toks, fd.bytes, fd.cks, &fd.ssd, &meta_io_err);
+                if (meta_io_err) {
+                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
+#ifdef STRATA_ENABLE_MFLASHKV
+                    if (ssd_store_open) {
+                        if (has_peek) pin_preserved_extent(peek.first_page, peek.page_count, fn);
+                        else ssd_alloc_blocked = true;
+                    }
+#endif
+                    ++ssd_waiting;
+                    continue;
+                }
+                bool ssd_io_err = false;
+                if (ok && fd.ssd.used()) {   // an SSD slot belonging to this store/model
+                    if (!ssd_store_open) { ++ssd_waiting; continue; }
+#ifdef STRATA_ENABLE_MFLASHKV
+                    if (fd.ssd.first_page > kv_store->total_pages() ||
+                        fd.ssd.page_count > kv_store->total_pages() - fd.ssd.first_page) {
+                        std::fprintf(stderr, "ds4 slots: the SSD slot %s names pages past the store's end - it is dropped\n", fn.c_str());
+                        ok = false;
+                    } else {
+                        std::string why;
+                        const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
+                                                               fd.ssd.blob_bytes, fd.ssd.checksum, why);
+                        if (vr == SsdVerify::IoError) {
+                            // I/O failure is distinct from verified corruption: keep metadata and pin extent.
+                            pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
+                            std::fprintf(stderr, "ds4 slots: reading SSD slot %s failed (%s) - kept untouched\n",
+                                         fn.c_str(), why.c_str());
+                            ssd_io_err = true;
+                        } else if (vr == SsdVerify::Corrupt) {
+                            std::fprintf(stderr, "ds4 slots: the SSD slot %s is corrupt (%s) - it is dropped\n",
+                                         fn.c_str(), why.c_str());
+                            ok = false;
+                        }
+                    }
+#endif
+                } else if (!has_peek && !is_ssd_file) {
+                    std::error_code bin_ec;
+                    const bool bin_exists = fs::exists(bin, bin_ec);
+                    uint64_t have = 0;
+                    if (!bin_ec && bin_exists) have = (uint64_t) fs::file_size(bin, bin_ec);
+                    if (bin_ec && bin_ec != std::errc::no_such_file_or_directory) {
+                        std::fprintf(stderr, "ds4 slots: stat failed on %s - left untouched\n", bin.c_str());
+                        ++ssd_waiting;
+                        continue;
+                    }
+                    if (bin_ec || !bin_exists || have != fd.bytes) ok = false;   // a plain file slot must match its .bin
+                }
+                if (ssd_io_err) { ++ssd_waiting; continue; }
+                if (ok && mtime_ec) {
+                    std::fprintf(stderr, "ds4 slots: stat failed on %s - left untouched\n", fn.c_str());
+#ifdef STRATA_ENABLE_MFLASHKV
+                    if (ssd_store_open && fd.ssd.used())
+                        pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
+                    else if (ssd_store_open && is_ssd_file)
+                        ssd_alloc_blocked = true;
+#endif
+                    ++ssd_waiting;
+                    continue;
+                }
+                const bool fresh = fd.bytes > 0 && slot_age_days(fd.t) <= slot_days;
+                if (ok && fresh) {
+#ifdef STRATA_ENABLE_MFLASHKV
+                    if (fd.ssd.used()) {   // (reserved only once the record is proven above: a refused or aged-out
+                        std::string se;    //  record must not spend pages of a store this run keeps)
+                        if (!kv_store->reserve_exact({fd.ssd.first_page, fd.ssd.page_count}, se)) {
+                            // Overlap with a pinned preserved record or another scanned slot: keep BOTH records untouched
+                            // and permanently pin the union of their extents (symmetric regardless of directory scan order).
+                            std::fprintf(stderr, "ds4 slots: the SSD slot %s overlaps another kept extent (%s) - "
+                                                 "kept untouched and pages pinned\n", fn.c_str(), se.c_str());
+                            pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
+                            ++ssd_waiting;
+                            continue;
+                        }
+                    }
+#endif
+                    if (ok) found.push_back(std::move(fd));
+                }
+                if (!ok || !fresh) {
                     ++refused;
-                    std::filesystem::remove(p, ec);
-                    std::filesystem::remove(bin, ec);
+#ifdef STRATA_ENABLE_MFLASHKV
+                    if (fd.ssd.used() || has_peek || is_ssd_file) {
+                        if (!strata::ds4::slotmeta::remove_durable(p)) {
+                            std::fprintf(stderr, "ds4 slots: %s could not be removed - pinning extent if known\n",
+                                         fn.c_str());
+                            if (ssd_store_open) {
+                                const strata::ds4::slotmeta::Ssd& r = fd.ssd.used() ? fd.ssd : peek;
+                                if (r.used()) {
+                                    pin_preserved_extent(r.first_page, r.page_count, fn);
+                                } else {
+                                    ssd_alloc_blocked = true;
+                                }
+                            }
+                        }
+                    } else
+#endif
+                    {
+                        std::filesystem::remove(p, ec);
+                        std::filesystem::remove(bin, ec);
+                    }
                 }
             }
-            for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a .bin without its .meta
-                const std::string p = de.path().string(), fn = de.path().filename().string();
-                if (fn.rfind("slot-", 0) == 0 && fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0 &&
-                    !fs::exists(meta_of(p), ec))
-                    std::filesystem::remove(de.path(), ec);
+            if (dir_ec) {
+                std::fprintf(stderr, "ds4 slots: reading %s failed (%s)\n",
+                             slot_dir.string().c_str(), dir_ec.message().c_str());
+                if (ssd_store_open) ssd_alloc_blocked = true;
+            }
+            if (!dir_ec) {
+                for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a .bin without its .meta
+                    const std::string p = de.path().string(), fn = de.path().filename().string();
+                    std::error_code meta_ec;
+                    if (fn.rfind("slot-", 0) == 0 && fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0 &&
+                        !fs::exists(meta_of(p), meta_ec) && !meta_ec)
+                        std::filesystem::remove(de.path(), ec);
+                }
             }
             std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t < b.t; });
             uint64_t total = 0;
             for (auto& fd : found) {
                 total += fd.bytes;
-                slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks)});
+                slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks),
+                                 std::move(fd.ssd)});   // (an unused Ssd for a plain file slot: transport 0)
             }
             std::string msg = "folder " + slot_dir.string() + ": " + std::to_string(slots.size()) +
                               " conversation(s) kept from earlier runs (" + gb(total) + ")";
             if (refused) msg += ", " + std::to_string(refused) + " not this model's or incomplete - removed";
+            if (ssd_waiting) msg += ", " + std::to_string(ssd_waiting) + " SSD slot(s) left for a run with --kv-ssd";
+            if (ssd_alloc_blocked) msg += ", SSD allocations disabled after unreadable slot metadata";
             note(msg);
             slot_trim("");   // (the folder over STRATA_DS4_SLOT_GB: the least recently used conversation goes first)
         }
@@ -1021,6 +1514,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // conversation reads it in one piece, --parallel with STRATA_DS4_READ_PIECES a piece at a time with the other
     // conversations' tokens between) and prompt_end (the state's checkpoints)
     const auto prompt_begin = [&](Req& r, bool geni, const std::string& tag, Prompt& P) -> bool {
+        check_gpu_clean();
         const double t0 = now_ms();
         P.t0 = t0;
         std::vector<Pic>& pics = P.pics;
@@ -1040,7 +1534,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
         }
         if (!reuse) {   // (STRATA_DS4_REUSE=0, for A/Bs and tests: every request is a fresh read of its whole prompt)
-            m.reset();
+            reset_or_die();
             held.clear();
         }
         const auto& st = m.tokens();
@@ -1088,7 +1582,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 took = true;   // (the state that comes back holds no pictures)
             } else if (rs >= 0 && m.restore(limit))
                 from = (size_t) m.pos();
-            else m.reset();
+            else reset_or_die();
+            check_gpu_clean();
         }
         if (took || from == 0) held.clear();   // (a slot is text only: the state that comes back holds no pictures)
         if ((int64_t) r.ids.size() + std::max(0LL, r.max_new) > m.max_context()) {
@@ -1139,7 +1634,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
             std::fflush(stdout);
             m.set_images({});
-            m.reset();
+            reset_or_die();
             held.clear();
             return false;
         }
@@ -1321,7 +1816,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         if (stopped || (!ok && m.cancelled())) {
             const bool back = from > 0 && m.restore((int64_t) from) && (size_t) m.pos() == from;
             if (!back) {
-                m.reset();
+                check_gpu_clean();
+                reset_or_die();
                 held.clear();
             }
             std::fprintf(stderr, "ds4 serve: stopped while reading the prompt of %zu tokens, after %.0f ms%s\n",
@@ -1336,7 +1832,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("ERR%s %s\n", tag.c_str(), err.c_str());
             std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
             std::fflush(stdout);
-            m.reset();
+            reset_or_die();
             held.clear();
             return false;
         }
@@ -1488,7 +1984,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         if (d_off > 0) std::fprintf(stderr, "maya ds4 serve: drafts %lld of %lld kept; %s\n", d_acc, d_off,
                                     per_position(s_dec, s).c_str());
         if (nan_stop) {   // (its state holds the NaNs: the next request starts from nothing)
-            m.reset();
+            reset_or_die();
             held.clear();
         }
         m.save_profile();
@@ -2009,18 +2505,38 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     break;
                 }
             if (i == SIZE_MAX) break;
-            if (slot_write_file(slots[i])) ++written;
-            else slot_drop(i);   // (its state could not be written: there is nothing more to do at the engine's end)
-        }
+            if (slot_write_file(i)) ++written;   // (a failed write consumes the slot: every pass is one RAM slot
+        }                                        //  fewer, and the room-making inside it drops only SSD slots)
         if (written > 0) {
             int ram = 0, disk = 0;
             slot_count(ram, disk);
+#ifdef STRATA_ENABLE_MFLASHKV
+            const std::string where = kv_store ? "the SSD store" : slot_dir.string();
+#else
+            const std::string where = slot_dir.string();
+#endif
             char msg[256];
             std::snprintf(msg, sizeof msg, "wrote %zu conversation(s) to %s; %d there in all", written,
-                          slot_dir.string().c_str(), disk);
+                          where.c_str(), disk);
             note(msg);
         }
     }
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (kv_store) {   // the store's tally for the run, then it is closed (its bytes stay: the next run reads them back)
+        const auto st = kv_store->stats();
+        char msg[320];
+        std::snprintf(msg, sizeof msg,
+                      "SSD store %s: %llu page(s) read in %.1f s, %llu written in %.1f s, %llu of %llu page(s) held",
+                      kv_ssd_spec.c_str(), (unsigned long long) st.ssd_read_blocks, st.ssd_read_ms / 1000.0,
+                      (unsigned long long) st.ssd_write_blocks, st.ssd_write_ms / 1000.0,
+                      (unsigned long long) kv_store->used_pages(), (unsigned long long) kv_store->total_pages());
+        note(msg);
+        std::string se;
+        if (!kv_store->sync(se))
+            std::fprintf(stderr, "ds4 slots: the SSD store's final sync failed (%s)\n", se.c_str());
+        kv_store->close();
+    }
+#endif
     settle_stop();   // (the idle thread must be off the cache before the profile is saved and the engine ends)
     m.save_profile();
     return 0;
@@ -2113,6 +2629,11 @@ int score(strata::ds4::Model& m, const std::string& ids_path, const std::string&
     for (size_t si = 0; si < segs.size(); ++si) {
         const std::vector<int>& ids = segs[si].ids;
         m.reset();
+        if (m.gpu_dirty(err)) {
+            std::fclose(sj);
+            std::fclose(out);
+            die_gpu_fatal(err);
+        }
         const long long first = line;
         double sum_nll = 0.0;
         long long top1 = 0, cnt = 0;
@@ -2188,6 +2709,7 @@ int profile_run(strata::ds4::Model& m, const std::string& ids_path, int window) 
     for (size_t si = 0; si < segs.size(); ++si) {
         const std::vector<int>& ids = segs[si].ids;
         m.reset();
+        if (m.gpu_dirty(err)) die_gpu_fatal(err);
         for (size_t a = 0; a < ids.size();) {
             const int T = (int) std::min<size_t>((size_t) window, ids.size() - a);
             if (!m.feed(ids.data() + a, T, 0, err)) {
@@ -2220,6 +2742,13 @@ int spec_eval(strata::ds4::Model& m, const std::string& ids_path, int n, int win
         const std::vector<int>& ids = segs[si].ids;
         g_round_tag = segs[si].name;
         m.reset();
+        if (m.gpu_dirty(err)) {
+            if (g_round_log != nullptr) {
+                std::fclose(g_round_log);
+                g_round_log = nullptr;
+            }
+            die_gpu_fatal(err);
+        }
         for (size_t a = 0; a < ids.size();) {
             const int T = (int) std::min<size_t>((size_t) window, ids.size() - a);
             const bool last = a + (size_t) T == ids.size();
@@ -2271,6 +2800,7 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
     const auto prompt = [&](int i) -> bool {
         m.seq_bind(i);
         m.reset();
+        if (m.gpu_dirty(err)) die_gpu_fatal(err);
         const std::vector<int>& p = prompts[(size_t) i];
         for (size_t done = 0; done < p.size();) {
             const size_t k = std::min<size_t>((size_t) m.feed_unit(), p.size() - done);
@@ -2522,6 +3052,8 @@ int main(int argc, char** argv) {
     bool pack_info_mode = false;
     std::string images, enc_rgb, enc_out;
     std::string score_ids, score_out, prof_ids, spec_ids;
+    std::string kv_ssd_spec;   // (--kv-ssd: the kept conversations' bytes on the MFlashKV store instead of .bin files)
+    uint64_t kv_ssd_gib = 32, kv_ssd_staging_mib = 128;
     int enc_w = 0, enc_h = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -2547,6 +3079,18 @@ int main(int argc, char** argv) {
         else if (a == "--ssd-policy") {
             const std::string v = val("--ssd-policy");
             o.ssd_policy = v == "lfu" ? 1 : v == "lfulru" ? 2 : 0;
+        }
+        else if (a == "--kv-ssd") kv_ssd_spec = val("--kv-ssd");   // (file:<path> or mflashkv:<dev>[:<idx>[:<qid>]])
+        else if (a == "--kv-ssd-gib" || a == "--kv-ssd-staging-mib") {   // (plain positive counts - strtoull of a negative would wrap)
+            const std::string v = val(a.c_str());
+            const unsigned long long n = std::strtoull(v.c_str(), nullptr, 10);
+            if (v.empty() || v[0] == '-' || v.find_first_not_of("0123456789") != std::string::npos ||
+                n < 1 || n > 1048576ull) {   // (<= 1 TiB: a GiB or MiB count of it still fits uint64 after the shift)
+                std::fprintf(stderr, "%s takes a whole number 1 to 1048576\n", a.c_str());
+                return 2;
+            }
+            if (a == "--kv-ssd-gib") kv_ssd_gib = n;
+            else kv_ssd_staging_mib = n;
         }
         else if (a == "--eos") eos = val("--eos");
         else if (a == "--no-expert-cache") o.expert_cache = false;
@@ -2616,6 +3160,40 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+#ifndef STRATA_ENABLE_MFLASHKV
+    if (!kv_ssd_spec.empty()) {   // (--kv-ssd is not a switch an engine built without the store can honor)
+        std::fprintf(stderr, "--kv-ssd needs an engine built with -DSTRATA_ENABLE_MFLASHKV=ON\n");
+        return 1;
+    }
+#endif
+#ifdef STRATA_ENABLE_MFLASHKV
+    if (!kv_ssd_spec.empty()) {   // (a bad spec fails before the minutes-long model load, not after the engine's READY)
+        strata::core::MFlashSpec probe;
+        std::string se;
+        if (!strata::core::MFlashSpec::parse(kv_ssd_spec, probe, se)) {
+            std::fprintf(stderr, "--kv-ssd: %s\n", se.c_str());
+            return 1;
+        }
+    }
+    if (!kv_ssd_spec.empty()) {   // (--kv-ssd's prerequisites are checked before the minutes-long model load, fail
+        if (!serve_mode) {        //  closed: an engine that cannot open the store must never load the model, print
+            std::fprintf(stderr, "--kv-ssd needs --serve: the SSD conversation slots are the serve loop's\n");   //  READY and run without SSD
+            return 2;
+        }
+        const char* keep = std::getenv("STRATA_DS4_SLOT_KEEP");
+        if (keep == nullptr || std::atoi(keep) == 0) {
+            std::fprintf(stderr, "--kv-ssd requires --serve and STRATA_DS4_SLOT_KEEP=1: with no conversations kept "
+                                 "there is nothing for the SSD store to hold\n");
+            return 2;
+        }
+        const char* cap = std::getenv("STRATA_DS4_SLOT_CAP");
+        if (cap != nullptr && std::atoi(cap) <= 0) {
+            std::fprintf(stderr, "--kv-ssd requires STRATA_DS4_SLOT_CAP >= 1 (got %s): with no slot cap there is "
+                                 "nowhere for the SSD store to hold\n", cap);
+            return 2;
+        }
+    }
+#endif
     if (pack_info_mode) {   // the pack's description only: no device, no weights, no lock
         if (o.pack.empty()) {
             usage();
@@ -2638,12 +3216,15 @@ int main(int argc, char** argv) {
     strata::ds4::Model m;
     std::string err;
     if (!m.load(o, err)) {
+        std::string gerr;
+        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
         std::fprintf(stderr, "maya-ds4: %s\n", err.c_str());
         return 1;
     }
     if (!o.vision_only) std::fprintf(stderr, "%s", m.describe().c_str());
     if (const char* idle = std::getenv("DS4_TEST_IDLE_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(idle)));   // (tests: a person typing)
-    if (serve_mode) return serve(m, eos, spec, o.dspark_conf, o.pack);
+    if (serve_mode) return serve(m, eos, spec, o.dspark_conf, o.pack, kv_ssd_spec, kv_ssd_gib, kv_ssd_staging_mib,
+                                 o.gpus.empty() ? 0 : o.gpus.front());
     const int window_given = window;
     if (window == 0) window = 16;   // (the scoring / profiling runs; the plain run below takes the model's feed unit)
     if (!prof_ids.empty()) return profile_run(m, prof_ids, window);
