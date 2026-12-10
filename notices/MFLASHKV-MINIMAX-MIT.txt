@@ -5,7 +5,7 @@ MFlashKV is vendored under `engine/third_party/mflashkv/` from
 https://github.com/MiniMax-AI/MFlashKV at commit
 `3bcbf26cca40efcdc13659608851bdfb58d89649` (local NVMe / IoLink initiator and
 Linux kernel target, with local Strata portability adaptations for non-SM90
-CUDA and AMD HIP / gfx906), and is distributed under this license:
+CUDA, AMD HIP / gfx906, and Linux >= 6.12 no_llseek removal compatibility), and is distributed under this license:
 
 MIT License
 

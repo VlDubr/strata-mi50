@@ -3,6 +3,7 @@
  * Device hot-unplug is not supported in this controlled experiment.
  */
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/pci.h>
 #include <linux/miscdevice.h>
 #include <linux/fs.h>
@@ -643,7 +644,10 @@ static const struct file_operations target_fops={.owner=THIS_MODULE,.open=target
 #ifdef MFLASHKV_TARGET_LOCAL
     .mmap=local_mmap,
 #endif
-    .unlocked_ioctl=target_ioctl,.llseek=no_llseek};
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 12, 0)
+    .llseek=no_llseek,
+#endif
+    .unlocked_ioctl=target_ioctl};
 static struct miscdevice target_misc={.minor=MISC_DYNAMIC_MINOR,.name="mflashkv_target",.fops=&target_fops,.mode=0600};
 static int __init target_init(void)
 {

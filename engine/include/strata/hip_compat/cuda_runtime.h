@@ -39,6 +39,7 @@
 #define cudaErrorStreamCaptureInvalidated hipErrorStreamCaptureInvalidated   // MFlashKV launch_status
 #define cudaErrorNotSupported hipErrorNotSupported                           // MFlashKV cuda_error
 #define cudaErrorInvalidDevice hipErrorInvalidDevice                         // MFlashKV cuda_error
+#define cudaErrorUnknown hipErrorUnknown
 #define cudaError_t hipError_t
 #define cudaEventCreate hipEventCreate
 #define cudaEventCreateWithFlags hipEventCreateWithFlags

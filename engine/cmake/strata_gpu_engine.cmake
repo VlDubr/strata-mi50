@@ -1522,6 +1522,9 @@ macro(strata_mflashkv)
       ${_strata_gpu_include_directories})
     target_compile_definitions(strata_mflashkv PUBLIC STRATA_ENABLE_MFLASHKV=1)
     target_compile_definitions(strata_mflashkv PRIVATE MFLASHKV_CUDA_LOCAL_ONLY)
+    if(STRATA_HIP_GFX906 OR STRATA_ENABLE_HIP)
+      target_compile_definitions(strata_mflashkv PUBLIC MFLASHKV_CUDA_HIP=1)
+    endif()
     # The runtime target carries the HIP shim force-include / include dirs (STRATA_ENABLE_HIP) or the CUDA
     # toolkit (CUDA). mflashkv needs no strata_kernels symbols (kv_q4_bytes_per_head etc. are header inline).
     target_link_libraries(strata_mflashkv PUBLIC ${_strata_gpu_runtime_target} strata_warnings)
