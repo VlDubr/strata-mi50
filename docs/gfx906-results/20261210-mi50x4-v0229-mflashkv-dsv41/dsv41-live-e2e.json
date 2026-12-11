@@ -1,0 +1,536 @@
+{
+  "health_and_models": {
+    "health": {
+      "status": "ok",
+      "max_context": 131072,
+      "model": "deepseek-v4.1-flash",
+      "family": "deepseek41",
+      "images": true,
+      "api_key": true,
+      "image_generation": false,
+      "loaded": true,
+      "service": "strata"
+    },
+    "models": {
+      "object": "list",
+      "data": [
+        {
+          "id": "deepseek-v4.1-flash",
+          "object": "model",
+          "created": 1796937583,
+          "owned_by": "strata",
+          "status": {
+            "value": "loaded"
+          },
+          "max_model_len": 131072,
+          "context_length": 131072,
+          "max_context_length": 131072,
+          "limit": {
+            "context": 131072,
+            "output": 131064
+          },
+          "meta": {
+            "n_ctx": 131072,
+            "llamaswap": {
+              "max_output_tokens": 131064
+            }
+          },
+          "architecture": {
+            "input_modalities": [
+              "text",
+              "image"
+            ],
+            "output_modalities": [
+              "text"
+            ]
+          }
+        }
+      ]
+    },
+    "props_total_slots": 4,
+    "v1_status": {
+      "service": "strata",
+      "model": "deepseek-v4.1-flash",
+      "loaded": true,
+      "auto_load": true,
+      "structured_output": {
+        "formats": [
+          "json_object",
+          "json_schema"
+        ],
+        "method": "prompt_and_validate",
+        "constrained_decoding": false,
+        "stream_buffered": true
+      },
+      "engine": "ds4-0.1",
+      "started": 1796937583,
+      "uptime_s": 9,
+      "cache_max_tokens": 131072,
+      "context": {
+        "native": 131072,
+        "max_positions": 131072
+      },
+      "concurrency": {
+        "serving": 4,
+        "requested": 4
+      },
+      "dialects": [
+        "/v1/chat/completions",
+        "/v1/messages",
+        "/v1/responses"
+      ],
+      "vision": {
+        "enabled": true,
+        "available": true,
+        "error": null
+      },
+      "image_generation": {
+        "enabled": false
+      },
+      "activity": {
+        "requests": 0,
+        "in_flight": 0,
+        "last_request_at": null
+      },
+      "last_timings": null,
+      "vram": {
+        "elastic": false
+      },
+      "machine": {
+        "at": 1796937593,
+        "gpu": {
+          "name": "Radeon Instinct MI50 32GB + Radeon Instinct MI50 32GB + Radeon Instinct MI50 32GB + Radeon Instinct MI50 32GB",
+          "used_mib": 128982.0,
+          "total_mib": 131008.0,
+          "util_pct": 0.0,
+          "temp_c": 34.0,
+          "power_w": 89.0
+        },
+        "ram": {
+          "used_gib": 24.4,
+          "total_gib": 107.7
+        }
+      }
+    }
+  },
+  "openai_chat": {
+    "math": {
+      "wall_s": 1.31,
+      "text": "17 * 23 + 9 = 391 + 9 = 400.\n\n```python\ndef double(x):\n    return 2 * x\n```",
+      "usage": {
+        "prompt_tokens": 30,
+        "completion_tokens": 33,
+        "total_tokens": 63,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 30,
+        "prompt_ms": 731.0,
+        "prompt_per_token_ms": 24.367,
+        "prompt_per_second": 41.0,
+        "predicted_n": 33,
+        "predicted_ms": 573.3,
+        "predicted_per_token_ms": 17.373,
+        "predicted_per_second": 57.6,
+        "draft_n": 28,
+        "draft_n_accepted": 27
+      }
+    },
+    "stream": {
+      "status": 200,
+      "wall_s": 1.405,
+      "ttft_s": 0.342,
+      "text": "1, 2, 3, 4, 5. A KV cache stores the key and value vectors from previous tokens so the model can reuse them instead of recomputing attention for every new token.",
+      "finish": "stop",
+      "usage": {
+        "prompt_tokens": 23,
+        "completion_tokens": 44,
+        "total_tokens": 67,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 23,
+        "prompt_ms": 337.9,
+        "prompt_per_token_ms": 14.691,
+        "prompt_per_second": 68.1,
+        "predicted_n": 44,
+        "predicted_ms": 1062.8,
+        "predicted_per_token_ms": 24.155,
+        "predicted_per_second": 41.4,
+        "draft_n": 37,
+        "draft_n_accepted": 29
+      }
+    },
+    "russian": {
+      "wall_s": 2.579,
+      "text": "KV-кэш (key-value cache) — это сохранение вычисленных векторов Key и Value для уже обработанных токенов, чтобы при генерации следующего токена не пересчитывать их заново. Это ускоряет авторегрессивную генерацию, снижая повторные вычисления в механизме внимания.",
+      "usage": {
+        "prompt_tokens": 27,
+        "completion_tokens": 76,
+        "total_tokens": 103,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 0
+        }
+      },
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 27,
+        "prompt_ms": 384.8,
+        "prompt_per_token_ms": 14.252,
+        "prompt_per_second": 70.2,
+        "predicted_n": 76,
+        "predicted_ms": 2189.7,
+        "predicted_per_token_ms": 28.812,
+        "predicted_per_second": 34.7,
+        "draft_n": 63,
+        "draft_n_accepted": 41
+      }
+    }
+  },
+  "openai_tool_call": {
+    "wall_s": 4.403,
+    "tool_calls": [
+      {
+        "id": "call_c645e0ecd78b4492a2cf7666",
+        "type": "function",
+        "function": {
+          "name": "get_weather",
+          "arguments": "{\"city\":\"Tokyo\"}"
+        }
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 281,
+      "completion_tokens": 47,
+      "total_tokens": 328,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    }
+  },
+  "anthropic_messages": {
+    "non_stream": {
+      "wall_s": 1.093,
+      "text": "12",
+      "usage": {
+        "input_tokens": 1,
+        "output_tokens": 19,
+        "cache_creation_input_tokens": 42,
+        "cache_read_input_tokens": 0
+      }
+    },
+    "stream": {
+      "wall_s": 1.056,
+      "bytes": 3293,
+      "has_text_delta": true,
+      "has_message_stop": true
+    }
+  },
+  "long_context_cold_needles": [
+    {
+      "label": "16k",
+      "secret": "POLARIS-6274",
+      "answer": "POLARIS-6274",
+      "cached_tokens": 0,
+      "prompt_tokens": 15668,
+      "completion_tokens": 7,
+      "wall_s": 58.097,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 15668,
+        "prompt_ms": 57848.2,
+        "prompt_per_token_ms": 3.692,
+        "prompt_per_second": 270.8,
+        "predicted_n": 7,
+        "predicted_ms": 209.5,
+        "predicted_per_token_ms": 29.929,
+        "predicted_per_second": 33.4,
+        "draft_n": 8,
+        "draft_n_accepted": 5
+      }
+    },
+    {
+      "label": "32k",
+      "secret": "ANTARES-3819",
+      "answer": "ANTARES-3819",
+      "cached_tokens": 0,
+      "prompt_tokens": 31273,
+      "completion_tokens": 7,
+      "wall_s": 113.571,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 31273,
+        "prompt_ms": 113336.1,
+        "prompt_per_token_ms": 3.624,
+        "prompt_per_second": 275.9,
+        "predicted_n": 7,
+        "predicted_ms": 170.7,
+        "predicted_per_token_ms": 24.386,
+        "predicted_per_second": 41.0,
+        "draft_n": 5,
+        "draft_n_accepted": 5
+      }
+    }
+  ],
+  "vision_test": {
+    "wall_s": 3.538,
+    "text": "A red square appears on a blue background.",
+    "usage": {
+      "prompt_tokens": 207,
+      "completion_tokens": 10,
+      "total_tokens": 217,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      },
+      "completion_tokens_details": {
+        "reasoning_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 207,
+      "prompt_ms": 3312.3,
+      "prompt_per_token_ms": 16.001,
+      "prompt_per_second": 62.5,
+      "predicted_n": 10,
+      "predicted_ms": 185.6,
+      "predicted_per_token_ms": 18.56,
+      "predicted_per_second": 53.9,
+      "draft_n": 8,
+      "draft_n_accepted": 7
+    }
+  },
+  "concurrency_4way": {
+    "total_wall_s": 15.257,
+    "total_completion_tokens": 640,
+    "aggregate_output_tok_s": 41.95,
+    "requests": [
+      {
+        "idx": 0,
+        "wall_s": 12.13,
+        "ttft_s": 1.7,
+        "usage": {
+          "prompt_tokens": 26,
+          "completion_tokens": 160,
+          "total_tokens": 186,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 26,
+          "prompt_ms": 377.6,
+          "prompt_per_token_ms": 14.523,
+          "prompt_per_second": 68.9,
+          "predicted_n": 160,
+          "predicted_ms": 11742.0,
+          "predicted_per_token_ms": 73.388,
+          "predicted_per_second": 13.6,
+          "draft_n": 126,
+          "draft_n_accepted": 115
+        },
+        "preview": "```python\ndef binary_search(arr, target):\n    \"\"\"\n    Iteratively search for `target` in a sorted li"
+      },
+      {
+        "idx": 1,
+        "wall_s": 14.968,
+        "ttft_s": 1.7,
+        "usage": {
+          "prompt_tokens": 32,
+          "completion_tokens": 160,
+          "total_tokens": 192,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 32,
+          "prompt_ms": 442.6,
+          "prompt_per_token_ms": 13.831,
+          "prompt_per_second": 72.3,
+          "predicted_n": 160,
+          "predicted_ms": 13268.9,
+          "predicted_per_token_ms": 82.931,
+          "predicted_per_second": 12.1,
+          "draft_n": 120,
+          "draft_n_accepted": 94
+        },
+        "preview": "# HTTP Status Codes: Contrast and Retry Guidance\n\n| Code | Meaning | Category | Retry Guidance |\n|--"
+      },
+      {
+        "idx": 2,
+        "wall_s": 13.662,
+        "ttft_s": 1.699,
+        "usage": {
+          "prompt_tokens": 31,
+          "completion_tokens": 160,
+          "total_tokens": 191,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 31,
+          "prompt_ms": 457.1,
+          "prompt_per_token_ms": 14.745,
+          "prompt_per_second": 67.8,
+          "predicted_n": 160,
+          "predicted_ms": 12405.9,
+          "predicted_per_token_ms": 77.537,
+          "predicted_per_second": 12.9,
+          "draft_n": 132,
+          "draft_n_accepted": 106
+        },
+        "preview": "# SQL ROW_NUMBER(), RANK(), and DENSE_RANK()\n\nAll three are **window functions** that assign a numbe"
+      },
+      {
+        "idx": 3,
+        "wall_s": 15.255,
+        "ttft_s": 1.698,
+        "usage": {
+          "prompt_tokens": 27,
+          "completion_tokens": 160,
+          "total_tokens": 187,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          },
+          "completion_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 27,
+          "prompt_ms": 412.0,
+          "prompt_per_token_ms": 15.259,
+          "prompt_per_second": 65.5,
+          "predicted_n": 160,
+          "predicted_ms": 14457.1,
+          "predicted_per_token_ms": 90.357,
+          "predicted_per_second": 11.1,
+          "draft_n": 113,
+          "draft_n_accepted": 88
+        },
+        "preview": "**POSIX O_DIRECT alignment requirements:**\n\n- **Buffer alignment:** The user-space buffer address mu"
+      }
+    ]
+  },
+  "mflashkv_slot_persistence_e2e": {
+    "turn1": {
+      "prompt_tokens": 3005,
+      "cached_tokens": 0,
+      "wall_s": 14.931,
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 3005,
+        "prompt_ms": 14492.7,
+        "prompt_per_token_ms": 4.823,
+        "prompt_per_second": 207.3,
+        "predicted_n": 17,
+        "predicted_ms": 427.1,
+        "predicted_per_token_ms": 25.124,
+        "predicted_per_second": 39.8,
+        "draft_n": 17,
+        "draft_n_accepted": 13
+      },
+      "answer": "The secret code appearing in the archive is **HYPERION-5092**."
+    },
+    "restart_reload_s": 85.3,
+    "slot_ls": "-rw------- 1 root root 34359742464 Dec 10 21:23 /data/mflashkv-dsv41-slots.bin\n\n/data/ds4-slots:\ntotal 212\ndrwxr-xr-x  2 root root   4096 Dec 10 21:24 .\ndrwxr-xr-x 10 root root   4096 Dec 10 21:19 ..\n-rw-r--r--  1 root root  63616 Dec 10 21:23 slot-1796937811038-1.meta\n-rw-r--r--  1 root root 126036 Dec 10 21:23 slot-1796937811111-2.meta\n-rw-r--r--  1 root root  13004 Dec 10 21:23 slot-1796937811145-3.meta",
+    "meta_headers": [
+      [
+        "/data/ds4-slots/slot-1796937811038-1.meta",
+        "DS4META3"
+      ],
+      [
+        "/data/ds4-slots/slot-1796937811111-2.meta",
+        "DS4META3"
+      ],
+      [
+        "/data/ds4-slots/slot-1796937811145-3.meta",
+        "DS4META3"
+      ]
+    ],
+    "slot_bins": [],
+    "turn2": {
+      "prompt_tokens": 3036,
+      "cached_tokens": 3022,
+      "wall_s": 0.751,
+      "timings": {
+        "cache_n": 3022,
+        "prompt_n": 14,
+        "prompt_ms": 621.2,
+        "prompt_per_token_ms": 44.371,
+        "prompt_per_second": 22.5,
+        "predicted_n": 7,
+        "predicted_ms": 115.1,
+        "predicted_per_token_ms": 16.443,
+        "predicted_per_second": 60.8,
+        "draft_n": 5,
+        "draft_n_accepted": 5
+      },
+      "answer": "HYPERION-5092"
+    },
+    "persist_log_lines": [
+      "[strata] 2026-12-10 20:56:12 engine started: /opt/strata/engine/strata-dsv41 --serve --pack /data/packs/deepseek-v4.1-iq2_xxs --max-context 131072 --dspark on --dspark-conf 0.5 --tp 1 --threads off --prefill-chunk 512 --expert-profile /opt/strata/data/dsv41/profile-2.00.bin --profile-readonly --no-expert-cache --ssd-cache 0 --mmap-experts off --parallel 4 --vision on --kv-ssd file:/data/mflashkv-dsv41-slots.bin --kv-ssd-gib 32 --kv-ssd-staging-mib 128",
+      "ds4 slots: SSD store file:/data/mflashkv-dsv41-slots.bin open: transport 1 (O_DIRECT), uuid abf1968a-22d3-9d0b-bd96-68dbb11c82f8, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)",
+      "ds4 slots: folder /data/ds4-slots: 0 conversation(s) kept from earlier runs (0.00 GB)",
+      "[strata] 2026-12-10 21:18:20 engine started: /opt/strata/engine/strata-dsv41 --serve --pack /data/packs/deepseek-v4.1-iq2_xxs --max-context 131072 --dspark on --dspark-conf 0.5 --tp 1 --threads off --prefill-chunk 512 --expert-profile /opt/strata/data/dsv41/profile-2.00.bin --profile-readonly --no-expert-cache --ssd-cache 0 --mmap-experts off --parallel 4 --vision on --kv-ssd file:/data/mflashkv-dsv41-slots.bin --kv-ssd-gib 32 --kv-ssd-staging-mib 128",
+      "ds4 slots: SSD store file:/data/mflashkv-dsv41-slots.bin open: transport 1 (O_DIRECT), uuid abf1968a-22d3-9d0b-bd96-68dbb11c82f8, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)",
+      "ds4 slots: folder /data/ds4-slots: 0 conversation(s) kept from earlier runs (0.00 GB)",
+      "ds4 slots: saved a 15675-token conversation (0.03 GB in RAM in 0.0 s); 1 in RAM, 0 in /data/ds4-slots",
+      "ds4 slots: saved a 31280-token conversation (0.04 GB in RAM in 0.0 s); 2 in RAM, 0 in /data/ds4-slots",
+      "ds4 slots: saved a 3022-token conversation as the engine ended (0.02 GB in RAM in 0.0 s); 3 in RAM, 0 in /data/ds4-slots",
+      "ds4 slots: wrote 3 conversation(s) to the SSD store; 3 there in all",
+      "ds4 slots: SSD store file:/data/mflashkv-dsv41-slots.bin: 0 page(s) read in 0.0 s, 22009 written in 0.0 s, 22009 of 8388608 page(s) held",
+      "[strata] 2026-12-10 21:23:34 engine started: /opt/strata/engine/strata-dsv41 --serve --pack /data/packs/deepseek-v4.1-iq2_xxs --max-context 131072 --dspark on --dspark-conf 0.5 --tp 1 --threads off --prefill-chunk 512 --expert-profile /opt/strata/data/dsv41/profile-2.00.bin --profile-readonly --no-expert-cache --ssd-cache 0 --mmap-experts off --parallel 4 --vision on --kv-ssd file:/data/mflashkv-dsv41-slots.bin --kv-ssd-gib 32 --kv-ssd-staging-mib 128",
+      "ds4 slots: SSD store file:/data/mflashkv-dsv41-slots.bin open: transport 1 (O_DIRECT), uuid abf1968a-22d3-9d0b-bd96-68dbb11c82f8, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)",
+      "ds4 slots: folder /data/ds4-slots: 3 conversation(s) kept from earlier runs (0.09 GB)",
+      "ds4 slots: took back a 3022-token conversation from the SSD store (0.0 s); 14 new tokens to read"
+    ]
+  },
+  "final_state": {
+    "health": {
+      "status": "ok",
+      "max_context": 131072,
+      "model": "deepseek-v4.1-flash",
+      "family": "deepseek41",
+      "images": true,
+      "api_key": true,
+      "image_generation": false,
+      "loaded": true,
+      "service": "strata"
+    },
+    "gpu_state": "card1:dpm=high:busy=0\ncard2:dpm=high:busy=0\ncard3:dpm=high:busy=0\ncard4:dpm=high:busy=0"
+  }
+}

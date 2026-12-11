@@ -1,0 +1,21 @@
+# DeepSeek-V4.1-Flash IQ2_XXS Production Container Startup Excerpt (2026-12-10)
+# Container: strata-dsv41 (image: strata-gfx906:0.2.29-mi50-dsv41), started via deploy/mi50/run-dsv41.sh
+# Derived from deployment check (task-1907) reading /data/logs/strata-dsv41.log and HTTP /health, /props, /v1/status:
+
+READY in 84.9s: {"status": "ok", "max_context": 131072, "model": "deepseek-v4.1-flash", "family": "deepseek41", "images": true, "api_key": true, "image_generation": false, "loaded": true, "service": "strata"}
+PROPS total_slots=4; V1_STATUS concurrency={'serving': 4, 'requested': 4}
+CONTAINER: [strata] pictures: on (DeepSeek-V4.1 reads them with the engine's own vision tower; --vision off turns them off)
+ENGINE_LOG: [strata] 2026-12-10 21:18:20 engine started: /opt/strata/engine/strata-dsv41 --serve --pack /data/packs/deepseek-v4.1-iq2_xxs --max-context 131072 --dspark on --dspark-conf 0.5 --tp 1 --threads off --prefill-chunk 512 --expert-profile /opt/strata/data/dsv41/profile-2.00.bin --profile-readonly --no-expert-cache --ssd-cache 0 --mmap-experts off --parallel 4 --vision on --kv-ssd file:/data/mflashkv-dsv41-slots.bin --kv-ssd-gib 32 --kv-ssd-staging-mib 128
+ENGINE_LOG: ds4: --parallel 4: 4 conversations at once, each its own rings and KV (0.57 GB more VRAM for the other 3, from the experts' room)
+ENGINE_LOG: ds4: the copied experts pinned in 2.5 s (read-only): the prompt path DMAs them in place
+ENGINE_LOG: ds4: CUDA0 layers [0, 42]: weights 1.91 GB, experts 30.39 GB (3338 of 3840 in VRAM), caches 0.20 GB, 596 MiB free
+ENGINE_LOG: ds4: CUDA1 layers [9, 19]: weights 1.52 GB, experts 30.85 GB (3610 of 4224 in VRAM), caches 0.17 GB, 600 MiB free
+ENGINE_LOG: ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 31.11 GB (3513 of 3840 in VRAM), caches 0.20 GB, 592 MiB free
+ENGINE_LOG: ds4: CUDA3 layers [30, 39] + head: weights 1.84 GB, experts 30.57 GB (3369 of 3840 in VRAM), caches 0.20 GB, 596 MiB free
+ENGINE_LOG: ds4: 1914 routed experts on the CPU lane (16.4 GB): 1914 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+ENGINE_LOG: ds4 slots: SSD store file:/data/mflashkv-dsv41-slots.bin open: transport 1 (O_DIRECT), uuid abf1968a-22d3-9d0b-bd96-68dbb11c82f8, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)
+ENGINE_LOG: maya ds4 serve: GEN <max_new> [keys] <ids>; GENI <max_new> [keys] <pictures> <ids>; STOP, QUIT
+ENGINE_LOG: ds4 slots: folder /data/ds4-slots: 0 conversation(s) kept from earlier runs (0.00 GB)
+ENGINE_LOG: maya ds4 serve: 4 conversations at once (--parallel): GEN needs rid=<id>; STOP <rid>
+
+# 4-GPU VRAM routed expert sum: 3338 + 3610 + 3513 + 3369 = 13830 of 15744 (87.84%), with 1914 experts (16.4 GB) on CPU pinned RO.

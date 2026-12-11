@@ -789,5 +789,47 @@ class ArchFromTokenizer(unittest.TestCase):
         self.assertEqual(right.stop_ids, {EOS})
 
 
+class AllowDsv41ConfigTests(unittest.TestCase):
+    """Fork strata-dsv41 opt-in via STRATA_ALLOW_DSV41=1 without breaking upstream retired-DeepSeek defaults."""
+
+    DS_CFG = {
+        "exe": "/opt/strata/engine/strata-dsv41",
+        "args": ["--pack", "/data/packs/deepseek-v4.1-iq2_xxs", "--max-context", "131072", "--parallel", "4"],
+        "tokenizer": str(ROOT / "serve"),
+        "arch": "deepseek41",
+        "gpu": [0, 1, 2, 3],
+        "backend": "hip",
+    }
+
+    def test_retired_gate_blocks_by_default_and_allows_when_opted_in(self):
+        import tempfile
+        from unittest import mock
+
+        class _PassedGate(Exception):
+            pass
+
+        with tempfile.TemporaryDirectory() as d:
+            cfg_path = Path(d) / "dsv41.json"
+            cfg_path.write_text(json.dumps(self.DS_CFG), encoding="utf-8")
+
+            env_off = {k: v for k, v in os.environ.items() if k != "STRATA_ALLOW_DSV41"}
+            with mock.patch.dict(os.environ, env_off, clear=True):
+                self.assertEqual(server._main(["--engine", "strata", "--config", str(cfg_path)]), 2)
+
+            with mock.patch.dict(os.environ, {"STRATA_ALLOW_DSV41": "1"}), \
+                 mock.patch.object(server, "apply_saved_tuning", side_effect=AssertionError("must not apply Flash-Next tuning")), \
+                 mock.patch.object(server.ready_file, "preflight", side_effect=_PassedGate):
+                with self.assertRaises(_PassedGate):
+                    server._main(["--engine", "strata", "--config", str(cfg_path),
+                                  "--ready-file", str(Path(d) / "ready.txt"), "--port", "0"])
+
+    def test_engine_args_keeps_dsv41_args_without_flash_next_flags(self):
+        args = server.engine_args(self.DS_CFG, exe="/opt/strata/engine/strata-dsv41", announce=False)
+        self.assertEqual(args, self.DS_CFG["args"])
+        for forbidden in ("--draft", "--draft-costs", "--conversation-cache-mib", "--layer-split", "--batch"):
+            self.assertNotIn(forbidden, args)
+        self.assertIsNone(server.mtp_retry_args({**self.DS_CFG, "drafting": "auto"}, "/opt/strata/engine/strata-dsv41"))
+
+
 if __name__ == "__main__":
     unittest.main()

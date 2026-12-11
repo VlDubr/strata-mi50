@@ -10,8 +10,8 @@
 <p align="center">
   Qwen3.8-Flash-Next on four MI50 32 GB cards:<br>
   <b>86–88 tok/s</b> for one user, <b>1,520–1,888 tok/s</b> real prefill, <b>113–125 tok/s</b> in total for ten users at once, up to <b>262,144 tokens</b> of context.<br>
-  GLM-5.3-Flash (320B) on the same cards: <b>36 tok/s</b>, <b>131,072 tokens</b> of context, four conversations, pictures.
-</p>
+  GLM-5.3-Flash (320B) on the same cards: <b>36 tok/s</b>, <b>131,072 tokens</b> of context, four conversations, pictures.<br>
+  DeepSeek-V4.1-Flash (IQ2_XXS) on 4x MI50: <b>38.8 tok/s</b> single-slot 4K DSpark decode, <b>41.95 tok/s</b> 4-way concurrent, <b>271–276 tok/s</b> cold prefill, <b>131,072</b> context, persistent SSD slots.</p>
 
 <p align="center">
   <a href="#highlights">Highlights</a> · <a href="#performance">Performance</a> ·
@@ -58,6 +58,12 @@ architecture on ROCm 10, adds MI50-specific decode speed-ups that keep the outpu
   [The trade-offs](#all-cards-split-tensor-parallel) are below.
 - **GLM-5.3-Flash too.** The 320B model runs on 4x MI50 at 36 tok/s decode with its multi-token head, more than three times llama.cpp
   on the same cards, with pictures, tool calls and four conversations at once. [Numbers and steps](#glm-53-flash) are below.
+- **DeepSeek-V4.1-Flash (IQ2_XXS) & opt-in MFlashKV SSD KV cache.** With v0.2.29, `strata-dsv41` runs DeepSeek-V4.1-Flash
+  (`IQ2_XXS`, 131K context, `--parallel 4`, DSpark, lazy Vision, DSML tool calls) via [deploy/mi50/run-dsv41.sh](deploy/mi50/run-dsv41.sh):
+  **38.8 tok/s** in the single-slot 4K DSpark greedy sweep, **33.4–57.6 tok/s** single-stream / **41.95 tok/s** 4-way concurrent
+  streaming in the live 4-slot API suite, and **271–276 tok/s** cold 16K–32K prefill (`cached_tokens: 0`).
+  Opt-in `-DSTRATA_ENABLE_MFLASHKV=ON` adds 4 KiB SSD KV offload/slot persistence (`file:` `O_DIRECT` hardware-verified on 4x MI50;
+  `mflashkv:` RawLocal URI parsing and `mflashkv_target.ko` compile-verified only — live IOCTLs / kmod not tested on hardware or mock device). [Evidence](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) · [Details](docs/GFX906.md#upstream-v0229-synchronization-2026-12-10).
 
 ## Performance
 
@@ -441,6 +447,7 @@ Upstream's other engine switches and their gfx906 status:
 | Document | What is in it |
 | --- | --- |
 | [docs/GFX906.md](docs/GFX906.md) | The fork's log: every upstream merge and its conflicts, every measurement, every decision |
+| [docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) | v0.2.29 4x MI50 results: MFlashKV `file:` `O_DIRECT` A/B + DeepSeek-V4.1 `IQ2_XXS` tuning & live E2E |
 | [docs/GLM5.md](docs/GLM5.md) | GLM-5.3-Flash: design, deployment, tests, where the decode time goes |
 | [docs/gfx906-results/](docs/gfx906-results/) | Raw results and scripts behind the numbers |
 | [docs/SPLIT_ENGINE.md](docs/SPLIT_ENGINE.md) | The all-cards split engine, MI50 section included |
@@ -473,9 +480,11 @@ flowchart LR
 ### Status and limits
 
 - **Validated:** MI50 32 GB with the upstream `STRATA_HIP_GFX906` text engine, Qwen3.8-Flash-Next, single and
-  multi-GPU layer split. GLM-5.3-Flash on 4x MI50 32 GB with `strata-dsv41`.
-- **Not validated:** MI60, other models on gfx906, the DeepSeek-V4.1 model itself (`strata-dsv41` now builds for gfx906 and
-  its unit tests pass there, but no DeepSeek model was run).
+  multi-GPU layer split. GLM-5.3-Flash and DeepSeek-V4.1-Flash (`IQ2_XXS`) on 4x MI50 32 GB with `strata-dsv41`
+  (`STRATA_ALLOW_DSV41=1` opt-in in container). Opt-in MFlashKV `file:` (`O_DIRECT` 4 KiB) for Qwen KV streaming and
+  DeepSeek persistent conversation slots (`deploy/mi50/run-dsv41.sh`).
+- **Not validated:** MI60, other models on gfx906, and `mflashkv:` RawLocal live NVMe binding / `insmod mflashkv_target.ko`
+  (`mflashkv:` URI parsing passed and `mflashkv_target.ko` compiled cleanly against Linux `7.0.0-44-generic`, but live IOCTLs / kernel module execution were not tested on hardware or against a mock IOCTL device — never loaded on the single-NVMe host).
 - **Experimental:** the all-cards split on MI50: one day of tests, no long soak.
 - **Experimental:** the fork's HIP GPU image encoder (`--vision gpu`), not part of the Docker image; see
   [its limits](docs/GFX906.md#experimental-hip-vision-on-v0139).

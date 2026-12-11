@@ -1,0 +1,62 @@
+# MI50 / gfx906 Native GPU, Kernel Module, and Container Test Record (2026-12-10, Strata v0.2.29 / engine 0.1.78)
+# Host: 192.168.0.198 (4x AMD Instinct MI50 32 GB, Ubuntu Linux 7.0.0-44-generic, ROCm 10.0)
+# Hardware Safety: Single NVMe OS/data disk (nvme0n1, PCI c3:00.0). c3:00.0 was NEVER unbound and mflashkv_target.ko was NEVER insmod'd.
+
+=== 1. Linux 7.0 Kernel Target Compile Check (compile-only, NEVER insmod'd) ===
+make -C /home/vldubr/strata-v0229-build/engine/third_party/mflashkv/target TRANSPORT=local KDIR=/lib/modules/7.0.0-44-generic/build
+  CC [M]  mflashkv_target.o
+  MODPOST Module.symvers
+  LD [M]  mflashkv_target.ko
+  cc -std=gnu11 -O2 -Wall -Wextra -I../include target_ctl.c -o target_ctl
+Output artifacts verified before `make clean`:
+  mflashkv_target.ko  601520 B  vermagic: 7.0.0-44-generic SMP preempt mod_unload modversions (import_ns: DMA_BUF, license: Dual MIT/GPL)
+  target_ctl          17008 B
+Note: mflashkv: URI parsing (`mflashkv_store_test::test_parse`) and the Linux 7.0.0-44-generic kernel target compile-only build (`mflashkv_target.ko`, `target_ctl`) passed; live `mflashkv:` RawLocal IOCTLs and kernel module execution were NOT tested on hardware or against a mock IOCTL device on this single-NVMe host.
+
+=== 2. MI50 GPU Native Unit Tests (strata-gfx906:0.2.29-mi50-dsv41) ===
+2a. mflashkv_store_test --file /data/mflashkv-ut.bin (O_DIRECT 4 KiB transport)
+  staging check: is_direct_io=1
+  non-GPU checks passed
+  all checks passed (4 KV formats, GPU round-trip bit-exact)
+  -> RC=0
+
+2b. ds4_slot_test
+  slot_test: all passed
+  -> RC=0
+
+2c. ds4_slot_ssd_test (MFlashKV DS4META3 / Store page allocator & CRC checks)
+  70/70 checks ok (UUID 8-4-4-4-12 formatting, sync boundary, FNV-1a-64 bit-flip fail-closed, foreign store UUID & model refusal, meta/extent overlap & overflow, fragmentation barriers)
+  ds4_slot_test PASSED: 0 failure(s)
+  -> RC=0
+
+2d. ds4_iq_test
+  DEVICE: MI50 gfx906 (IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_XS, IQ1_M token/set/cpu gate_up & down vs ref)
+  ALL OK
+  -> RC=0
+
+2e. ds4_dq_test --quick
+  DEVICE 0: AMD Instinct MI60 / MI50 (gfx906:sramecc+:xnack-)
+  All tested types (BF16, IQ1_M, IQ1_S, IQ2_S, IQ2_XS, IQ2_XXS, IQ3_S, IQ3_XXS, IQ4_XS, Q2_K, Q3_K, Q4_K, Q5_K, Q6_K, Q8_0) passed
+  SUMMARY fails=0
+  -> RC=0
+
+=== 3. Qwen3.8-Flash-Next v0.2.29 Baseline Regression (MFlashKV OFF, existing tuned.json) ===
+Container: strata-gfx906:0.2.29-mi50-vision, context 262144, images=true
+READY in 145.5s (filling GPU expert cache: 6144 experts, 23.06 GiB VRAM)
+OpenAI /v1/chat/completions: HTTP 200, wall 2.50s, prompt 77 tok (55.4 tok/s), decode 64 tok (58.5 tok/s), drafts 31/34 accepted
+Anthropic /v1/messages: HTTP 200, wall 1.41s, output 40 tok (108.4 tok/s), exact text '12'
+
+=== 4. Container Python Test Suites (strata-gfx906:0.2.29-mi50-dsv41) ===
+With -e STRATA_EXECV= :
+  terminal.tests.test_gfx906_vision   : 4 tests OK
+  terminal.tests.test_gfx906_upstream : 11 tests OK
+  terminal.tests.test_gfx906_v034     : 11 tests OK
+  terminal.tests.test_gfx906_setup    : 18 tests OK
+  tools.test_gfx906_build_files       : 3 tests OK
+  bench/test_gfx906_qsa_query_swizzle_guard.py : PASS (31 checks)
+  serve.test_family_name              : 3 tests OK
+
+Post multi=/rid= restoration rebuild (task-1882, BUILD_RC=0, STRATA_DSV41_PACK=/data/packs/deepseek-v4.1-iq2_xxs/tokenizer):
+  Suites: tests.terminal.test_retired_deepseek, serve.test_dsv41, serve.test_ds_parallel, serve.test_ds_pictures,
+          serve.test_ds4_restore_points, serve.test_parallel, serve.test_server
+  Result: Ran 639 tests in 236.090s -> OK (0 failures, 0 errors, 0 skipped)

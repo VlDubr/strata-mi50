@@ -1,0 +1,350 @@
+{
+  "best_overall_cli": "11_chunk512",
+  "best_cfg": {
+    "tp": 1,
+    "profile": "/opt/strata/data/dsv41/profile-2.00.bin",
+    "profile_readonly": true,
+    "expert_cache": false,
+    "mmap_experts": "off",
+    "env": {
+      "DS4_COPY_PIN": "1",
+      "DS4_COPY_PIN_RO": "1",
+      "DS4_RING_MB": "256",
+      "DS4_ATTN_SLAB": "1024"
+    },
+    "prefill_chunk": 512
+  },
+  "serve_load_s": 75.0,
+  "serve_ready": "READY 131072 stop",
+  "vision_lines": [
+    "ds4: vision tower (32 blocks) on CUDA0: 319 MiB (in host memory between pictures), up to 9189 patches, 1.1 s"
+  ],
+  "serve_cuda_lines": [
+    "ds4: CUDA0 layers [0, 42]: weights 1.91 GB, experts 30.55 GB (3359 of 3840 in VRAM), caches 0.05 GB, 588 MiB free",
+    "ds4: CUDA1 layers [9, 19]: weights 1.52 GB, experts 31.00 GB (3628 of 4224 in VRAM), caches 0.04 GB, 590 MiB free",
+    "ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 31.26 GB (3530 of 3840 in VRAM), caches 0.05 GB, 594 MiB free",
+    "ds4: CUDA3 layers [30, 39] + head: weights 1.84 GB, experts 30.73 GB (3386 of 3840 in VRAM), caches 0.05 GB, 588 MiB free"
+  ],
+  "dspark_grid": [
+    {
+      "tag": "00_spec_off",
+      "keys": "spec=0",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 19870.6,
+      "pf_tok_s": 204.93,
+      "gen_ms": 11472.3,
+      "dec_tok_s": 22.31,
+      "finish": "length",
+      "d_acc": 0,
+      "d_off": 0,
+      "d_acc_pct": null,
+      "cpu_pct": 0.1,
+      "parity": true
+    },
+    {
+      "tag": "01_conf020_cum00",
+      "keys": "dspark_conf=0.2 dspark_cum=0.0",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18058.2,
+      "pf_tok_s": 225.49,
+      "gen_ms": 7301.8,
+      "dec_tok_s": 35.06,
+      "finish": "length",
+      "d_acc": 189,
+      "d_off": 319,
+      "d_acc_pct": 59.2,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "02_conf035_cum00",
+      "keys": "dspark_conf=0.35 dspark_cum=0.0",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18055.1,
+      "pf_tok_s": 225.53,
+      "gen_ms": 6988.5,
+      "dec_tok_s": 36.63,
+      "finish": "length",
+      "d_acc": 184,
+      "d_off": 277,
+      "d_acc_pct": 66.4,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "03_conf050_cum00",
+      "keys": "dspark_conf=0.5 dspark_cum=0.0",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18050.0,
+      "pf_tok_s": 225.6,
+      "gen_ms": 6592.6,
+      "dec_tok_s": 38.83,
+      "finish": "length",
+      "d_acc": 178,
+      "d_off": 225,
+      "d_acc_pct": 79.1,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "04_conf025_cum04",
+      "keys": "dspark_conf=0.25 dspark_cum=0.4",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18057.4,
+      "pf_tok_s": 225.5,
+      "gen_ms": 6615.0,
+      "dec_tok_s": 38.7,
+      "finish": "length",
+      "d_acc": 173,
+      "d_off": 208,
+      "d_acc_pct": 83.2,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "05_conf030_cum05",
+      "keys": "dspark_conf=0.3 dspark_cum=0.5",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18062.3,
+      "pf_tok_s": 225.44,
+      "gen_ms": 6618.7,
+      "dec_tok_s": 38.68,
+      "finish": "length",
+      "d_acc": 170,
+      "d_off": 196,
+      "d_acc_pct": 86.7,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "06_conf040_cum05",
+      "keys": "dspark_conf=0.4 dspark_cum=0.5",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18060.0,
+      "pf_tok_s": 225.47,
+      "gen_ms": 6617.1,
+      "dec_tok_s": 38.69,
+      "finish": "length",
+      "d_acc": 170,
+      "d_off": 196,
+      "d_acc_pct": 86.7,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "07_conf040_cum06",
+      "keys": "dspark_conf=0.4 dspark_cum=0.6",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18063.1,
+      "pf_tok_s": 225.43,
+      "gen_ms": 7015.6,
+      "dec_tok_s": 36.49,
+      "finish": "length",
+      "d_acc": 157,
+      "d_off": 178,
+      "d_acc_pct": 88.2,
+      "cpu_pct": 0.2,
+      "parity": true
+    },
+    {
+      "tag": "08_conf050_cum05",
+      "keys": "dspark_conf=0.5 dspark_cum=0.5",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 256,
+      "prompt_ms": 18067.3,
+      "pf_tok_s": 225.38,
+      "gen_ms": 6619.4,
+      "dec_tok_s": 38.67,
+      "finish": "length",
+      "d_acc": 170,
+      "d_off": 196,
+      "d_acc_pct": 86.7,
+      "cpu_pct": 0.2,
+      "parity": true
+    }
+  ],
+  "best_dspark": {
+    "tag": "03_conf050_cum00",
+    "keys": "dspark_conf=0.5 dspark_cum=0.0",
+    "prompt_tokens": 4072,
+    "reused": 0,
+    "produced": 256,
+    "prompt_ms": 18050.0,
+    "pf_tok_s": 225.6,
+    "gen_ms": 6592.6,
+    "dec_tok_s": 38.83,
+    "finish": "length",
+    "d_acc": 178,
+    "d_off": 225,
+    "d_acc_pct": 79.1,
+    "cpu_pct": 0.2,
+    "parity": true
+  },
+  "prefill_scaling": [
+    {
+      "tag": "scale_2k",
+      "keys": "dspark_conf=0.5 dspark_cum=0.0",
+      "prompt_tokens": 2044,
+      "reused": 0,
+      "produced": 16,
+      "prompt_ms": 11552.2,
+      "pf_tok_s": 176.94,
+      "gen_ms": 344.6,
+      "dec_tok_s": 46.43,
+      "finish": "stop",
+      "d_acc": 13,
+      "d_off": 15,
+      "d_acc_pct": 86.7,
+      "cpu_pct": 0.2
+    },
+    {
+      "tag": "scale_4k",
+      "keys": "dspark_conf=0.5 dspark_cum=0.0",
+      "prompt_tokens": 4072,
+      "reused": 0,
+      "produced": 32,
+      "prompt_ms": 18064.1,
+      "pf_tok_s": 225.42,
+      "gen_ms": 748.2,
+      "dec_tok_s": 42.77,
+      "finish": "length",
+      "d_acc": 23,
+      "d_off": 28,
+      "d_acc_pct": 82.1,
+      "cpu_pct": 0.2
+    },
+    {
+      "tag": "scale_8k",
+      "keys": "dspark_conf=0.5 dspark_cum=0.0",
+      "prompt_tokens": 8190,
+      "reused": 0,
+      "produced": 32,
+      "prompt_ms": 31981.9,
+      "pf_tok_s": 256.08,
+      "gen_ms": 696.2,
+      "dec_tok_s": 45.96,
+      "finish": "length",
+      "d_acc": 24,
+      "d_off": 27,
+      "d_acc_pct": 88.9,
+      "cpu_pct": 0.1
+    },
+    {
+      "tag": "scale_16k",
+      "keys": "dspark_conf=0.5 dspark_cum=0.0",
+      "prompt_tokens": 16368,
+      "reused": 0,
+      "produced": 32,
+      "prompt_ms": 62120.7,
+      "pf_tok_s": 263.49,
+      "gen_ms": 874.7,
+      "dec_tok_s": 36.58,
+      "finish": "length",
+      "d_acc": 22,
+      "d_off": 33,
+      "d_acc_pct": 66.7,
+      "cpu_pct": 0.1
+    }
+  ],
+  "probes": [
+    {
+      "parallel": 2,
+      "ready": "READY 131072 stop multi=2",
+      "load_s": 134.0,
+      "vram_experts": 10499,
+      "min_free_mib": 588,
+      "cuda": [
+        {
+          "gpu": 0,
+          "weights_gb": 1.91,
+          "experts_gb": 30.5,
+          "vram_exp": 3352,
+          "total_exp": 3840,
+          "caches_gb": 0.1,
+          "free_mib": 592
+        },
+        {
+          "gpu": 1,
+          "weights_gb": 1.52,
+          "experts_gb": 30.95,
+          "vram_exp": 3622,
+          "total_exp": 4224,
+          "caches_gb": 0.09,
+          "free_mib": 588
+        },
+        {
+          "gpu": 2,
+          "weights_gb": 1.3,
+          "experts_gb": 31.21,
+          "vram_exp": 3525,
+          "total_exp": 3840,
+          "caches_gb": 0.1,
+          "free_mib": 590
+        }
+      ],
+      "kv_ssd_lines": [
+        "ds4 slots: SSD store file:/data/mflashkv-dsv41-probe.bin open: transport 1 (O_DIRECT), uuid 8f4aa479-8141-1859-2635-5dfe4a25fe33, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)",
+        "ds4 slots: folder /data/ds4-slots-probe: 0 conversation(s) kept from earlier runs (0.00 GB)",
+        "ds4 slots: SSD store file:/data/mflashkv-dsv41-probe.bin: 0 page(s) read in 0.0 s, 0 written in 0.0 s, 0 of 8388608 page(s) held"
+      ]
+    },
+    {
+      "parallel": 4,
+      "ready": "READY 131072 stop multi=4",
+      "load_s": 104.9,
+      "vram_experts": 10461,
+      "min_free_mib": 592,
+      "cuda": [
+        {
+          "gpu": 0,
+          "weights_gb": 1.91,
+          "experts_gb": 30.39,
+          "vram_exp": 3338,
+          "total_exp": 3840,
+          "caches_gb": 0.2,
+          "free_mib": 596
+        },
+        {
+          "gpu": 1,
+          "weights_gb": 1.52,
+          "experts_gb": 30.85,
+          "vram_exp": 3610,
+          "total_exp": 4224,
+          "caches_gb": 0.17,
+          "free_mib": 600
+        },
+        {
+          "gpu": 2,
+          "weights_gb": 1.3,
+          "experts_gb": 31.11,
+          "vram_exp": 3513,
+          "total_exp": 3840,
+          "caches_gb": 0.2,
+          "free_mib": 592
+        }
+      ],
+      "kv_ssd_lines": [
+        "ds4 slots: SSD store file:/data/mflashkv-dsv41-probe.bin open: transport 1 (O_DIRECT), uuid 8f4aa479-8141-1859-2635-5dfe4a25fe33, 8388608 page(s), staging budget 128.0 MiB (16.0 MiB allocated so far)",
+        "ds4 slots: folder /data/ds4-slots-probe: 0 conversation(s) kept from earlier runs (0.00 GB)",
+        "ds4 slots: SSD store file:/data/mflashkv-dsv41-probe.bin: 0 page(s) read in 0.0 s, 0 written in 0.0 s, 0 of 8388608 page(s) held"
+      ]
+    }
+  ]
+}
