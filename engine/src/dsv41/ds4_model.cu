@@ -5629,6 +5629,9 @@ struct Model::Impl {
             for (int m = 0; m < l.nm; ++m) s += (double) unit(member(l, m));
             return s / l.nm;
         };
+        // DS4_PLACE_GLOBAL=0: the uniform frac placement; by default the profile's marginal benefit places the slots
+        // across the group's trunk layers together
+        const int place_global = std::getenv("DS4_PLACE_GLOBAL") ? std::atoi(std::getenv("DS4_PLACE_GLOBAL")) : 1;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             double budget = 1e300;
             bool charged = false;
@@ -5675,19 +5678,94 @@ struct Model::Impl {
                     l.n_vram = std::min(l.n_exp, (int) std::floor(budget_t / (double) ucount(l)));
                     budget_t -= (double) l.n_vram * ucount(l);
                 }
-            double want = 0;
-            for (const Layer& l : L)
-                if (l.grp == (int) gi && !l.mtp && !l.cpu_only) want += (double) ucount(l) * l.n_exp;
-            const double frac = want > 0 ? std::min(1.0, std::max(0.0, budget_t) / want) : 0.0;
-            for (Layer& l : L) {
-                if (l.grp != (int) gi || l.mtp) continue;
-                if (l.cpu_only) {   // (its type has no device kernel: the CPU lane reads every expert of it)
-                    l.n_vram = 0;
-                    continue;
+            bool global_done = false;
+            if (place_global != 0) {
+                bool any_prof = false;
+                for (const Layer& l : L) {
+                    if (l.grp != (int) gi || l.mtp || l.cpu_only) continue;
+                    const uint32_t* p = prof.data() + (size_t) l.il * g.n_exp;
+                    for (int e = 0; e < l.n_exp && !any_prof; ++e) any_prof = p[e] != 0;
+                    if (any_prof) break;
                 }
-                l.n_vram = std::min(l.n_exp, (int) std::floor(frac * l.n_exp));
-                // never more than fits: the floor of each layer's share can still round up the total
-                while (l.n_vram > 0 && (double) ucount(l) * l.n_vram > budget) --l.n_vram;
+                if (any_prof) {
+                    // the floor: every trunk layer keeps its hottest slots - with a borrowed prompt path, enough of
+                    // them that the tail region holds the chunk's buffers (the tail code below takes min_slots - 1)
+                    int floor_slots = 2;
+                    if (chunk > 0) {
+                        int k_need = 0;
+                        bool borrow = false;
+                        for (int di : groups[gi].mem) {
+                            if (di >= (int) chunks.size() || chunks[(size_t) di] == nullptr || !chunks[(size_t) di]->borrow)
+                                continue;
+                            size_t step = 0;
+                            for (const Layer& l : L)
+                                if (l.dev == di && !l.mtp) step += align256(unit(l));
+                            if (step == 0) continue;
+                            const int k = (int) ((lay_chunk(*chunks[(size_t) di], chunk, nullptr, 2) + 256 + step - 1) / step);
+                            k_need = std::max(k_need, k);
+                            borrow = true;
+                        }
+                        if (borrow) floor_slots = std::max(2, k_need + 4);
+                    }
+                    double floor_bytes = 0;
+                    for (const Layer& l : L)
+                        if (l.grp == (int) gi && !l.mtp && !l.cpu_only)
+                            floor_bytes += (double) std::min(l.n_exp, floor_slots) * ucount(l);
+                    if (floor_bytes <= budget_t) {   // (the floors do not fit: the uniform frac placement below)
+                        double used_t = floor_bytes;
+                        for (Layer& l : L) {
+                            if (l.grp != (int) gi || l.mtp) continue;
+                            if (l.cpu_only) {   // (its type has no device kernel: the CPU lane reads every expert of it)
+                                l.n_vram = 0;
+                                continue;
+                            }
+                            l.n_vram = std::min(l.n_exp, floor_slots);
+                        }
+                        // the next slot's marginal benefit: its profile hits per byte, the hottest offers of all the
+                        // layers together first
+                        struct Cand { double score; int li; int rank; };
+                        std::vector<Cand> cands;
+                        for (size_t li = 0; li < L.size(); ++li) {
+                            const Layer& l = L[li];
+                            if (l.grp != (int) gi || l.mtp || l.cpu_only) continue;
+                            std::vector<int> order((size_t) l.n_exp);
+                            std::iota(order.begin(), order.end(), 0);
+                            const uint32_t* p = prof.data() + (size_t) l.il * g.n_exp;
+                            std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return p[a] > p[b]; });
+                            for (int rank = l.n_vram; rank < l.n_exp; ++rank)
+                                cands.push_back({(double) p[order[(size_t) rank]] / ucount(l), (int) li, rank});
+                        }
+                        std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+                            if (a.score != b.score) return a.score > b.score;
+                            if (a.li != b.li) return a.li < b.li;
+                            return a.rank < b.rank;
+                        });
+                        for (const Cand& c : cands) {
+                            Layer& l = L[(size_t) c.li];
+                            if (l.n_vram < l.n_exp && used_t + ucount(l) <= budget_t) {
+                                ++l.n_vram;
+                                used_t += ucount(l);
+                            }
+                        }
+                        global_done = true;
+                    }
+                }
+            }
+            if (!global_done) {
+                double want = 0;
+                for (const Layer& l : L)
+                    if (l.grp == (int) gi && !l.mtp && !l.cpu_only) want += (double) ucount(l) * l.n_exp;
+                const double frac = want > 0 ? std::min(1.0, std::max(0.0, budget_t) / want) : 0.0;
+                for (Layer& l : L) {
+                    if (l.grp != (int) gi || l.mtp) continue;
+                    if (l.cpu_only) {   // (its type has no device kernel: the CPU lane reads every expert of it)
+                        l.n_vram = 0;
+                        continue;
+                    }
+                    l.n_vram = std::min(l.n_exp, (int) std::floor(frac * l.n_exp));
+                    // never more than fits: the floor of each layer's share can still round up the total
+                    while (l.n_vram > 0 && (double) ucount(l) * l.n_vram > budget) --l.n_vram;
+                }
             }
             double used = 0;
             for (Layer& l : L)
@@ -11514,7 +11592,7 @@ struct Model::Impl {
         return true;
     }
     bool draft_multi(const int* sv, const int* ys, int n, std::vector<std::vector<int>>& out,
-                     std::vector<std::vector<float>>& conf, std::string& err) {
+                     std::vector<std::vector<float>>& conf, std::string& err, const int* max_k = nullptr) {
         out.assign((size_t) std::max(0, n), {});
         conf.assign((size_t) std::max(0, n), {});
         if (!can_draft_multi(sv, n)) {
@@ -11524,7 +11602,7 @@ struct Model::Impl {
         const double t0 = now_ms();
         drafts_q = false;
         seq_park();   // (every conversation's position in sqs)
-        const bool ok = draft_multi_(sv, ys, n, out, conf, err);
+        const bool ok = draft_multi_(sv, ys, n, out, conf, err, max_k);
         seq_unpark();
         for (int c = 0; c < n && max_drafts > 0; ++c)
             if ((int) out[(size_t) c].size() > max_drafts) {
@@ -11536,7 +11614,7 @@ struct Model::Impl {
         return ok;
     }
     bool draft_multi_(const int* sv, const int* ys, int n, std::vector<std::vector<int>>& out,
-                      std::vector<std::vector<float>>& conf, std::string& err) {
+                      std::vector<std::vector<float>>& conf, std::string& err, const int* max_k = nullptr) {
         const int T = g.d_block, D = g.dim, H = g.hc, V = g.vocab, R = g.d_rank, NR = n * T;
         WinPlan dp;   // (the rows: conversation sv[c]'s block at rows c * T .., its positions pos ..)
         dp.nrow = NR;
@@ -11582,41 +11660,77 @@ struct Model::Impl {
         Dev& dl = devs[(size_t) cur];   // the last block's device: the drafts' rows
         cudaSetDevice(dl.id);
         hc_pre_norm(dl.h, dl.pre, nullptr, D, H, NR, g.eps, dl.x, dl.st);   // (the confidence head reads it before the norm)
+        // each conversation's drafts capped at max_k[c]: the head, the markov chains and the confidences run for the
+        // kept rows only, packed at off[c] (the blocks above ran on all NR rows, their intra-block attention intact)
+        int kc[kWin], off[kWin];
+        int NR_use = 0;
+        for (int c = 0; c < n; ++c) {
+            kc[c] = max_k != nullptr ? std::max(0, std::min(T, max_k[c])) : T;
+            off[c] = NR_use;
+            NR_use += kc[c];
+        }
+        if (NR_use == 0) {   // nothing to draft: no head work issued; the blocks' rows finish as they ran
+            CK(cudaStreamSynchronize(dl.st));
+            return true;
+        }
+        const bool compact = NR_use < NR;
+        const size_t nx_use = (size_t) NR_use * D * 4;
         Dev& hd = devs[(size_t) head_dev];
         const size_t nx = (size_t) NR * D * 4;
-        if (cur != head_dev || groups[(size_t) hd.grp].mem.size() > 1) {
-            CK(cudaMemcpyAsync(dl.bounce, dl.x, nx, cudaMemcpyDeviceToHost, dl.st));
+        const std::vector<int>& hg = groups[(size_t) hd.grp].mem;
+        if (cur != head_dev || hg.size() > 1) {
+            if (compact) {   // the kept rows packed into bounce (pinned host memory) at off[c] * D floats
+                for (int c = 0; c < n; ++c)
+                    if (kc[c] > 0)
+                        CK(cudaMemcpyAsync(dl.bounce + (size_t) off[c] * D * 4, dl.x + (size_t) c * T * D,
+                                           (size_t) kc[c] * D * 4, cudaMemcpyDeviceToHost, dl.st));
+            } else
+                CK(cudaMemcpyAsync(dl.bounce, dl.x, nx, cudaMemcpyDeviceToHost, dl.st));
             CK(cudaEventRecord(dl.ev_out, dl.st));
         }
         if (cur != head_dev) {
             cudaSetDevice(hd.id);
             CK(cudaStreamWaitEvent(hd.st, dl.ev_out, 0));
-            CK(cudaMemcpyAsync(hd.x, dl.bounce, nx, cudaMemcpyHostToDevice, hd.st));
+            CK(cudaMemcpyAsync(hd.x, dl.bounce, compact ? nx_use : nx, cudaMemcpyHostToDevice, hd.st));
+        } else if (compact) {
+            // the head on the blocks' own device: pack through hd.ao (kWin * D floats of device scratch) - hd.x holds
+            // the packed pre-norm rows for the confidence head, and hd.ao is left free for finish
+            for (int c = 0; c < n; ++c)
+                if (kc[c] > 0)
+                    CK(cudaMemcpyAsync(hd.ao + (size_t) off[c] * D, dl.x + (size_t) c * T * D,
+                                       (size_t) kc[c] * D * 4, cudaMemcpyDeviceToDevice, hd.st));
+            CK(cudaMemcpyAsync(hd.x, hd.ao, nx_use, cudaMemcpyDeviceToDevice, hd.st));
         }
-        // the drafter's final norm and the trunk's head for every row, on every member of the head group
-        const std::vector<int>& hg = groups[(size_t) hd.grp].mem;
+        // the drafter's final norm and the trunk's head for every kept row, on every member of the head group
         const bool mk = mk_split;
         for (int m = (int) hg.size() - 1; m >= 0; --m) {
             Dev& e = devs[(size_t) hg[(size_t) m]];
             cudaSetDevice(e.id);
             if (m > 0 && &e != &dl) {
                 CK(cudaStreamWaitEvent(e.st, dl.ev_out, 0));
-                CK(cudaMemcpyAsync(e.ao, dl.bounce, nx, cudaMemcpyHostToDevice, e.st));
+                CK(cudaMemcpyAsync(e.ao, dl.bounce, compact ? nx_use : nx, cudaMemcpyHostToDevice, e.st));
+            } else if (compact && m > 0) {   // (&e == &dl: the blocks' device is this non-lead member) pack dl.x straight in
+                CK(cudaStreamWaitEvent(e.st, dl.ev_out, 0));
+                for (int c = 0; c < n; ++c)
+                    if (kc[c] > 0)
+                        CK(cudaMemcpyAsync(e.ao + (size_t) off[c] * D, dl.x + (size_t) c * T * D,
+                                           (size_t) kc[c] * D * 4, cudaMemcpyDeviceToDevice, e.st));
             } else
-                CK(cudaMemcpyAsync(e.ao, m > 0 ? dl.x : e.x, nx, cudaMemcpyDeviceToDevice, e.st));
+                CK(cudaMemcpyAsync(e.ao, m > 0 ? dl.x : e.x, compact ? nx_use : nx, cudaMemcpyDeviceToDevice, e.st));
             Finish fn;
             fn.w = e.d_norm;
             fn.eps = g.eps;
-            finish(e.ao, NR, D, D, fn, e.st);
-            if (!head_share(e, m, e.ao, NR, err, !mk)) return false;
+            finish(e.ao, NR_use, D, D, fn, e.st);
+            if (!head_share(e, m, e.ao, NR_use, err, !mk)) return false;
         }
-        // each conversation's markov chain: its tokens at d_ints + c * (block + 1) (its y first), its rows c * block ..
+        // each conversation's markov chain: its tokens at d_ints + c * (block + 1) (its y first), its kept rows off[c] ..
         const int W = T + 1;
         for (int c = 0; c < n; ++c) h_idx[(size_t) c * W] = ys[c];
         if (mk) {   // (over the group, as draft_(): each member its rows of the bias, every member the global argmax)
             const int nm = (int) hg.size();
             const unsigned seq = ++mk_seq;
             for (int c = 0; c < n; ++c) {
+                if (kc[c] == 0) continue;
                 for (int m = 0; m < nm; ++m) {
                     Dev& e = devs[(size_t) hg[(size_t) m]];
                     cudaSetDevice(e.id);
@@ -11624,8 +11738,8 @@ struct Model::Impl {
                     CK(cudaMemcpyAsync(e.mk_erow, h_mk_embed + (size_t) ys[c] * R, (size_t) R * 2, cudaMemcpyHostToDevice,
                                        e.st));
                 }
-                for (int i = 0; i < T; ++i) {
-                    const int r = c * T + i;
+                for (int i = 0; i < kc[c]; ++i) {
+                    const int r = off[c] + i;
                     for (int m = 0; m < nm; ++m) {
                         Dev& e = devs[(size_t) hg[(size_t) m]];
                         cudaSetDevice(e.id);
@@ -11643,28 +11757,32 @@ struct Model::Impl {
             strata::dsv41k::SamplerParams sp;
             sp.greedy = true;
             sp.temperature = 0.0f;
-            for (int c = 0; c < n; ++c)
-                for (int i = 0; i < T; ++i) {
-                    float* row = hd.logits + (size_t) (c * T + i) * V;
+            for (int c = 0; c < n; ++c) {
+                if (kc[c] == 0) continue;
+                for (int i = 0; i < kc[c]; ++i) {
+                    const int r = off[c] + i;
+                    float* row = hd.logits + (size_t) r * V;
                     int* ic = d_ints + (size_t) c * W;
                     if (d_mk_head_q8 != nullptr) markov_add_q8(row, d_mk_embed, d_mk_head_q8, ic + i, V, R, hd.st);
                     else markov_add(row, d_mk_embed, d_mk_head, ic + i, V, R, hd.st);
                     strata::dsv41k::sample_tokens(row, 1, V, nullptr, 0, sp, ic + i + 1, hd.st);
                 }
+            }
         }
         for (int c = 0; c < n; ++c)
-            confidence(hd.x + (size_t) c * T * D, d_mk_embed, d_ints + (size_t) c * W, d_conf, T, D, R, d_confv + (size_t) c * T,
-                       hd.st);
+            if (kc[c] > 0)
+                confidence(hd.x + (size_t) off[c] * D, d_mk_embed, d_ints + (size_t) c * W, d_conf, kc[c], D, R,
+                           d_confv + (size_t) off[c], hd.st);
 #if defined(STRATA_METAL)
         ds4_metal_flush();   // (a host read of a device result: commit the batched dispatches first)
 #endif
         CK(cudaMemcpyAsync(h_idx, d_ints, (size_t) n * W * 4, cudaMemcpyDeviceToHost, hd.st));
-        CK(cudaMemcpyAsync(h_w, d_confv, (size_t) NR * 4, cudaMemcpyDeviceToHost, hd.st));
+        CK(cudaMemcpyAsync(h_w, d_confv, (size_t) NR_use * 4, cudaMemcpyDeviceToHost, hd.st));
         CK(cudaStreamSynchronize(hd.st));
         for (int c = 0; c < n; ++c)
-            for (int i = 0; i < T; ++i) {
+            for (int i = 0; i < kc[c]; ++i) {
                 out[(size_t) c].push_back(h_idx[(size_t) c * W + i + 1]);
-                conf[(size_t) c].push_back(h_w[(size_t) c * T + i]);
+                conf[(size_t) c].push_back(h_w[(size_t) off[c] + i]);
             }
         return true;
     }
@@ -14285,22 +14403,32 @@ struct Model::Impl {
                         return false;
                 }
                 if (clen_max > 0) {
-                    if (!mv(d, {job(l.i_wq_b, qr, d.iq, T, g.q_lora, (size_t) g.ix_heads * g.ix_hd)}, err)) return false;
-                    Finish fi;
-                    fi.rd = g.rd;
-                    fi.pos = (int) p0;
-                    fi.vpp = g.ix_heads;
-                    fi.freqs = freqs;
-                    fi.quant = 3;
-                    finish(d.iq, T * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
-                    // (iw rows are 64 apart)
-                    gemv_f16_rows(l.i_wproj, x, (size_t) D, g.ix_heads, D, T,
-                                  1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), d.iw, 64, s);
                     const long long ss = (long long) o.max_context + 64;
                     bool restrict_ = false;
                     for (int t = 0; t < T; ++t)
                         restrict_ = restrict_ || (lim.n[t] + g.cand_blk - 1) / g.cand_blk > g.cand_topk;
-                    if (l.uses_cand && restrict_) {
+                    bool all_fit = true;
+                    for (int t = 0; t < T; ++t)
+                        if (lim.k[t] < lim.n[t]) all_fit = false;
+                    // every row selects all its compressed keys: topk writes 0..n-1 without reading the scores, so
+                    // the query projection and the scoring stay out (the candidate paths still need them)
+                    const bool all_keys = all_fit && !l.cand_src && !(l.uses_cand && restrict_);
+                    if (!all_keys) {
+                        if (!mv(d, {job(l.i_wq_b, qr, d.iq, T, g.q_lora, (size_t) g.ix_heads * g.ix_hd)}, err)) return false;
+                        Finish fi;
+                        fi.rd = g.rd;
+                        fi.pos = (int) p0;
+                        fi.vpp = g.ix_heads;
+                        fi.freqs = freqs;
+                        fi.quant = 3;
+                        finish(d.iq, T * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
+                        // (iw rows are 64 apart)
+                        gemv_f16_rows(l.i_wproj, x, (size_t) D, g.ix_heads, D, T,
+                                      1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), d.iw, 64, s);
+                    }
+                    if (all_keys) {
+                        topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
+                    } else if (l.uses_cand && restrict_) {
                         Rows cl;   // the candidate positions of each query: its blocks x blk
                         int nmax = 0;
                         for (int t = 0; t < T; ++t) {
@@ -16202,9 +16330,9 @@ bool Model::can_draft_multi(const int* seqs, int n) const { return p_->can_draft
 bool Model::spec_together() const { return !p_->g.glm5; }
 int Model::read_piece_rows() const { return p_->g.glm5 ? p_->glm5_chunk(1 << 20) : 0; }
 bool Model::draft_multi(const int* seqs, const int* ys, int n, std::vector<std::vector<int>>& d,
-                        std::vector<std::vector<float>>& c, std::string& err) {
+                        std::vector<std::vector<float>>& c, std::string& err, const int* max_k) {
     if (p_->gpu_dirty(err)) return false;
-    return p_->draft_multi(seqs, ys, n, d, c, err);
+    return p_->draft_multi(seqs, ys, n, d, c, err, max_k);
 }
 bool Model::verify_multi(int i, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed,
                          uint64_t counter, int& accepted, int& next, std::string& err) {

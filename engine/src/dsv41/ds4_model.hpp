@@ -221,12 +221,14 @@ public:
     /// The drafter for n conversations (2 or more, distinct) in one pass: draft()'s drafts and confidences for each
     /// conversation seqs[i] after its token ys[i] (the drafter's argmax), the blocks' rows through the DSpark blocks
     /// together.  can_draft_multi: whether these conversations fit one pass (their blocks in a window, each its
-    /// block's room in its context); else each drafts alone with draft().
+    /// block's room in its context); else each drafts alone with draft().  max_k (optional): conversation i drafts at
+    /// most max_k[i] tokens (its whole block when null); the head, the markov chains and the confidences run for the
+    /// kept rows only.
     bool can_draft_multi(const int* seqs, int n) const;
     int read_piece_rows() const;   // a prompt's rows a stage in a piece when it reads beside answers (0: it does not by default)
     bool spec_together() const;   // several conversations' rows can be verify windows (GLM-5.3: a conversation alone drafts)
     bool draft_multi(const int* seqs, const int* ys, int n, std::vector<std::vector<int>>& drafts,
-                     std::vector<std::vector<float>>& conf, std::string& err);
+                     std::vector<std::vector<float>>& conf, std::string& err, const int* max_k = nullptr);
     bool verify_multi(int i, const std::vector<int>& drafts, float temperature, float top_p, int top_k, float min_p,
                       uint64_t seed, uint64_t counter, int& accepted, int& next, std::string& err);
     int verify_max() const;   // the rows a window or a multi step takes at most

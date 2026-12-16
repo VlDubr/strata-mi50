@@ -193,8 +193,10 @@ __device__ __forceinline__ void q8_block(const uint8_t* __restrict__ p, float* w
 // rows of k F32 values (row r at x + r ldx; k % 32 == 0) -> q[r][k] int8 and d[r][k / 32] = max|x| / 127 per 32
 __global__ void __launch_bounds__(kThreads) q8_quant_kernel(const float* __restrict__ x, size_t ldx, int k,
                                                             int8_t* __restrict__ q, float* __restrict__ d,
-                                                            int16_t* __restrict__ s = nullptr) {
-    const int r = blockIdx.y, b = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
+                                                            int16_t* __restrict__ s = nullptr, int active_k = 8) {
+    const int r = blockIdx.y;
+    if (active_k < 8 && (r & 7) >= active_k) return;   // (the window's unused slot rows; blockIdx.y is uniform across the CTA)
+    const int b = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (b * 32 >= k) return;
     const float v = x[(size_t) r * ldx + (size_t) b * 32 + lane];
     float am = fabsf(v);
@@ -212,12 +214,12 @@ __global__ void __launch_bounds__(kThreads) q8_quant_kernel(const float* __restr
         else if (lane == 16) s[((size_t) r * (k / 32) + b) * 2 + 1] = (int16_t) hs;
     }
 }
-void q8_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s, int16_t* sums = nullptr) {
+void q8_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s, int16_t* sums = nullptr, int active_k = 8) {
     const dim3 grid((unsigned) ((k / 32 + kWarps - 1) / kWarps), (unsigned) rows);
 #if defined(STRATA_METAL)
     if (sums == nullptr && ::strata::dsv41::metal_host::q8_quant_rows(x, ldx, rows, k, (int8_t*) q, d)) return;
 #endif
-    strata_ds4_launch(q8_quant_kernel, grid, kThreads, 0, s, x, ldx, k, q, d, sums);
+    strata_ds4_launch(q8_quant_kernel, grid, kThreads, 0, s, x, ldx, k, q, d, sums, active_k);
 }
 
 // ---- the low-bit experts' activations as the CPU lane rounds them (ggml's Q8_K, quantize_row_q8_K_ref, ggml-cpu's
@@ -236,10 +238,13 @@ __device__ __forceinline__ int q8k_nearest(float fval) {   // ggml's nearest_int
     return (i & 0x007fffff) - 0x00400000;
 }
 __global__ void __launch_bounds__(256) q8k_quant_kernel(const float* __restrict__ x, size_t ldx, int k,
-                                                        int8_t* __restrict__ q, float* __restrict__ d) {
+                                                        int8_t* __restrict__ q, float* __restrict__ d,
+                                                        int active_k = 8) {
+    const int r = blockIdx.y;
+    if (active_k < 8 && (r & 7) >= active_k) return;   // (uniform across the CTA: every thread leaves before the barriers below)
     __shared__ float s_am[8];
     __shared__ int s_at[8];
-    const int r = blockIdx.y, j = (int) threadIdx.x, lane = j & 31, w = j >> 5;
+    const int j = (int) threadIdx.x, lane = j & 31, w = j >> 5;
     const size_t at = (size_t) blockIdx.x * 256 + (size_t) j;
     const float v = x[(size_t) r * ldx + at];
     float am = fabsf(v);
@@ -269,8 +274,8 @@ __global__ void __launch_bounds__(256) q8k_quant_kernel(const float* __restrict_
     q[(size_t) r * k + at] = qv;
     if (lane == 0) d[(size_t) r * (k / 32) + at / 32] = dv;
 }
-void q8k_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s) {
-    strata_ds4_launch(q8k_quant_kernel, dim3((unsigned) (k / 256), (unsigned) rows), 256, 0, s, x, ldx, k, q, d);
+void q8k_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s, int active_k = 8) {
+    strata_ds4_launch(q8k_quant_kernel, dim3((unsigned) (k / 256), (unsigned) rows), 256, 0, s, x, ldx, k, q, d, active_k);
 }
 // the low-bit experts' activations: Q8_K's rounding (the CPU lane's; DS4_IQ_Q8K=1 turns it on; off: q8_1's, per 32)
 bool iq_q8k() {
@@ -280,9 +285,9 @@ bool iq_q8k() {
     }();
     return on;
 }
-void iq_act_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s) {
-    if (iq_q8k() && k % 256 == 0) q8k_quant(x, ldx, rows, k, q, d, s);
-    else q8_quant(x, ldx, rows, k, q, d, s);
+void iq_act_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s, int active_k = 8) {
+    if (iq_q8k() && k % 256 == 0) q8k_quant(x, ldx, rows, k, q, d, s, active_k);
+    else q8_quant(x, ldx, rows, k, q, d, s, nullptr, active_k);
 }
 
 // Several activations' rounding in one launch (a GEMV call's jobs: wo_a's eight groups, the shared expert's two, ...): item z is
@@ -1653,8 +1658,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
     } else {
         iq::gate_up(ia, groups, a.T, s);
     }
-    if (mx) q8_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);   // (rows of picks not on the device: unused)
-    else iq_act_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);
+    if (mx) q8_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s, nullptr, a.k);   // (rows of picks not on the device: unused)
+    else iq_act_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s, a.k);
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_down_kernel on the Metal dispatch; the launch below is the fallback

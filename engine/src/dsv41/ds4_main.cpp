@@ -2181,7 +2181,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<std::vector<int>> drafts((size_t) nn);
             std::vector<std::vector<float>> confs((size_t) nn);
             std::vector<char> tried((size_t) nn, 0);
-            std::vector<int> rooms((size_t) nn, 1), dsv, dys, dix;   // (the ones that draft: conversation, y, index)
+            std::vector<int> rooms((size_t) nn, 1), dsv, dys, dix, dmax;   // (the ones that draft: conversation, y, index, cap)
             bool any = false, failed = false;
             for (int i = 0; i < nn; ++i) {
                 Act& a = *need[(size_t) i];
@@ -2192,6 +2192,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 dsv.push_back(a.seq);
                 dys.push_back(a.tok);
                 dix.push_back(i);
+                // the drafts this round can keep at most: its share of a window, its room, the depth cap - the drafter
+                // runs its head and confidences for these rows only
+                int cap = share - 1;
+                cap = std::min(cap, rooms[(size_t) i] - 1);
+                if (g_spec_depth > 0) cap = std::min(cap, g_spec_depth);
+                dmax.push_back(std::max(0, cap));
             }
             // their drafts: in one drafter pass where they fit one (Model::draft_multi), else partitioned into the
             // largest multi-draft sub-batches that fit (e.g. 2+2 for 4 conversations with 5-token DSpark blocks),
@@ -2211,7 +2217,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (g > 1) {
                     std::vector<std::vector<int>> dd;
                     std::vector<std::vector<float>> cc;
-                    failed = !m.draft_multi(dsv.data() + off, dys.data() + off, g, dd, cc, err);
+                    failed = !m.draft_multi(dsv.data() + off, dys.data() + off, g, dd, cc, err, dmax.data() + off);
                     for (int j = 0; j < g && !failed; ++j) {
                         drafts[(size_t) dix[(size_t) (off + j)]] = std::move(dd[(size_t) j]);
                         confs[(size_t) dix[(size_t) (off + j)]] = std::move(cc[(size_t) j]);

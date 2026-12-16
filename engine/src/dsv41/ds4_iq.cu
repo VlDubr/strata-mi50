@@ -1194,8 +1194,21 @@ void launch_dn(const Args& a, int groups, cudaStream_t s) {
     else
         strata_ds4_launch(down_kernel<T, NE>, dim3((unsigned) tiles, (unsigned) groups), kThreads, 0, s, a, groups);
 }
+// DS4_WIN_NE: the entries a pass of the window experts' tiles (0: uncapped; HIP: 4 by default), rounded down to a tile
+static int win_ne_cap() {
+    const char* e = std::getenv("DS4_WIN_NE");
+#if defined(STRATA_USE_HIP)
+    int v = e != nullptr ? std::atoi(e) : 4;
+#else
+    int v = e != nullptr ? std::atoi(e) : 0;
+#endif
+    if (v <= 0) return 0;
+    return v >= 16 ? 16 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
+}
 template <int T>
 void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
+    const int cap = win_ne_cap();
+    if (cap > 0 && ne > cap) ne = cap;
     if (ne <= 1) launch_gu<T, 1>(a, groups, s);
     else if (ne <= 2) launch_gu<T, 2>(a, groups, s);
     else if (ne <= 4) launch_gu<T, 4>(a, groups, s);
@@ -1204,6 +1217,8 @@ void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
 }
 template <int T>
 void dn_ne(const Args& a, int groups, int ne, cudaStream_t s) {
+    const int cap = win_ne_cap();
+    if (cap > 0 && ne > cap) ne = cap;
     if (ne <= 1) launch_dn<T, 1>(a, groups, s);
     else if (ne <= 2) launch_dn<T, 2>(a, groups, s);
     else if (ne <= 4) launch_dn<T, 4>(a, groups, s);
