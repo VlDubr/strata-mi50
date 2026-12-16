@@ -192,7 +192,8 @@ __device__ __forceinline__ void q8_block(const uint8_t* __restrict__ p, float* w
 // ---- int8 activations (llama.cpp's MMVQ: its q8_1 blocks' rounding)
 // rows of k F32 values (row r at x + r ldx; k % 32 == 0) -> q[r][k] int8 and d[r][k / 32] = max|x| / 127 per 32
 __global__ void __launch_bounds__(kThreads) q8_quant_kernel(const float* __restrict__ x, size_t ldx, int k,
-                                                            int8_t* __restrict__ q, float* __restrict__ d) {
+                                                            int8_t* __restrict__ q, float* __restrict__ d,
+                                                            int16_t* __restrict__ s = nullptr) {
     const int r = blockIdx.y, b = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (b * 32 >= k) return;
     const float v = x[(size_t) r * ldx + (size_t) b * 32 + lane];
@@ -200,15 +201,23 @@ __global__ void __launch_bounds__(kThreads) q8_quant_kernel(const float* __restr
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
     const float sc = am / 127.0f;
-    q[(size_t) r * k + (size_t) b * 32 + lane] = (int8_t) (am > 0.0f ? __float2int_rn(v / sc) : 0);
+    const int8_t qv = (int8_t) (am > 0.0f ? __float2int_rn(v / sc) : 0);
+    q[(size_t) r * k + (size_t) b * 32 + lane] = qv;
     if (lane == 0) d[(size_t) r * (k / 32) + b] = sc;
+    if (s != nullptr) {
+        int hs = (int) qv;
+#pragma unroll
+        for (int o = 8; o > 0; o >>= 1) hs += __shfl_xor_sync(0xffffffffu, hs, o);
+        if (lane == 0) s[((size_t) r * (k / 32) + b) * 2] = (int16_t) hs;
+        else if (lane == 16) s[((size_t) r * (k / 32) + b) * 2 + 1] = (int16_t) hs;
+    }
 }
-void q8_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s) {
+void q8_quant(const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, cudaStream_t s, int16_t* sums = nullptr) {
     const dim3 grid((unsigned) ((k / 32 + kWarps - 1) / kWarps), (unsigned) rows);
 #if defined(STRATA_METAL)
-    if (::strata::dsv41::metal_host::q8_quant_rows(x, ldx, rows, k, (int8_t*) q, d)) return;
+    if (sums == nullptr && ::strata::dsv41::metal_host::q8_quant_rows(x, ldx, rows, k, (int8_t*) q, d)) return;
 #endif
-    strata_ds4_launch(q8_quant_kernel, grid, kThreads, 0, s, x, ldx, k, q, d);
+    strata_ds4_launch(q8_quant_kernel, grid, kThreads, 0, s, x, ldx, k, q, d, sums);
 }
 
 // ---- the low-bit experts' activations as the CPU lane rounds them (ggml's Q8_K, quantize_row_q8_K_ref, ggml-cpu's
@@ -286,6 +295,7 @@ struct QuantItems {
     int k[kQuantItems], rows[kQuantItems];
     int8_t* q[kQuantItems];
     float* d[kQuantItems];
+    int16_t* s[kQuantItems];
     int n;
 };
 __global__ void __launch_bounds__(kThreads) q8_quant_multi_kernel(QuantItems it) {
@@ -299,14 +309,25 @@ __global__ void __launch_bounds__(kThreads) q8_quant_multi_kernel(QuantItems it)
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
     const float sc = am / 127.0f;
-    it.q[z][(size_t) r * k + (size_t) b * 32 + lane] = (int8_t) (am > 0.0f ? __float2int_rn(v / sc) : 0);
+    const int8_t qv = (int8_t) (am > 0.0f ? __float2int_rn(v / sc) : 0);
+    it.q[z][(size_t) r * k + (size_t) b * 32 + lane] = qv;
     if (lane == 0) it.d[z][(size_t) r * (k / 32) + b] = sc;
+    if (it.s[z] != nullptr) {
+        int hs = (int) qv;
+#pragma unroll
+        for (int o = 8; o > 0; o >>= 1) hs += __shfl_xor_sync(0xffffffffu, hs, o);
+        if (lane == 0) it.s[z][((size_t) r * (k / 32) + b) * 2] = (int16_t) hs;
+        else if (lane == 16) it.s[z][((size_t) r * (k / 32) + b) * 2 + 1] = (int16_t) hs;
+    }
 }
-// adds an item unless an identical one is queued; returns the item whose result to read (its q and d)
-int quant_add(QuantItems& it, const float* x, size_t ldx, int rows, int k, int8_t* q, float* d) {
+// adds an item unless an identical one is queued; returns the item whose result to read (its q, d, and s)
+int quant_add(QuantItems& it, const float* x, size_t ldx, int rows, int k, int8_t* q, float* d, int16_t* s = nullptr) {
     static const bool nodedup = std::getenv("DS4_QUANT_NODEDUP") != nullptr;
     for (int i = 0; i < it.n && !nodedup; ++i)
-        if (it.x[i] == x && it.ldx[i] == ldx && it.rows[i] == rows && it.k[i] == k) return i;
+        if (it.x[i] == x && it.ldx[i] == ldx && it.rows[i] == rows && it.k[i] == k) {
+            if (s != nullptr && it.s[i] == nullptr) it.s[i] = s;
+            return i;
+        }
     const int i = it.n++;
     it.x[i] = x;
     it.ldx[i] = ldx;
@@ -314,6 +335,7 @@ int quant_add(QuantItems& it, const float* x, size_t ldx, int rows, int k, int8_
     it.k[i] = k;
     it.q[i] = q;
     it.d[i] = d;
+    it.s[i] = s;
     return i;
 }
 void quant_flush(const QuantItems& it, cudaStream_t s) {
@@ -329,7 +351,7 @@ void quant_flush(const QuantItems& it, cudaStream_t s) {
     return;
 #endif
     if (single) {
-        for (int i = 0; i < it.n; ++i) q8_quant(it.x[i], it.ldx[i], it.rows[i], it.k[i], it.q[i], it.d[i], s);
+        for (int i = 0; i < it.n; ++i) q8_quant(it.x[i], it.ldx[i], it.rows[i], it.k[i], it.q[i], it.d[i], s, it.s[i]);
         return;
     }
     int kmax = 0, rmax = 0;
@@ -1126,6 +1148,7 @@ struct Scratch {
     float* part = nullptr;   // [8][kMaxEmbd]: a token's experts' down outputs
     int8_t *xq = nullptr, *hq = nullptr, *mq = nullptr;   // int8 rows: x [kMaxEnt], h [kMaxEnt * 8], the GEMVs'
     float *xd = nullptr, *hd = nullptr, *md = nullptr;     // [kMaxMvJobs * kMaxMvCols] inputs; their scales
+    int16_t* ms = nullptr;   // precomputed [kMaxMvJobs * kMaxMvCols][kMaxQK / 32][2] int8 half-block sums for Q5_K/Q4_K/Q2_K
 };
 std::mutex g_mu;
 std::unordered_map<cudaStream_t, Scratch> g_scratch;
@@ -1140,7 +1163,16 @@ Scratch* scratch(cudaStream_t s) {
     if (cudaMalloc(&sc.part, (size_t) 8 * kMaxEmbd * sizeof(float)) != cudaSuccess ||
         cudaMalloc(&sc.xq, nx) != cudaSuccess || cudaMalloc(&sc.xd, nx / 32 * 4) != cudaSuccess ||
         cudaMalloc(&sc.hq, nh) != cudaSuccess || cudaMalloc(&sc.hd, nh / 32 * 4) != cudaSuccess ||
-        cudaMalloc(&sc.mq, nm) != cudaSuccess || cudaMalloc(&sc.md, nm / 32 * 4) != cudaSuccess) {
+        cudaMalloc(&sc.mq, nm) != cudaSuccess || cudaMalloc(&sc.md, nm / 32 * 4) != cudaSuccess ||
+        cudaMalloc(&sc.ms, nm / 32 * 2 * sizeof(int16_t)) != cudaSuccess) {
+        if (sc.part) cudaFree(sc.part);
+        if (sc.xq) cudaFree(sc.xq);
+        if (sc.xd) cudaFree(sc.xd);
+        if (sc.hq) cudaFree(sc.hq);
+        if (sc.hd) cudaFree(sc.hd);
+        if (sc.mq) cudaFree(sc.mq);
+        if (sc.md) cudaFree(sc.md);
+        if (sc.ms) cudaFree(sc.ms);
         fail("scratch: cudaMalloc failed");
         return nullptr;
     }
@@ -1301,7 +1333,9 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
                 return false;
             }
             const size_t at = (size_t) i * x3::kMaxMvCols * kMaxQK;
-            const int qi = quant_add(QI, q.xf, q.ncol > 1 ? q.xf_cs : (size_t) m.k, q.ncol, m.k, sc->mq + at, sc->md + at / 32);
+            const bool need_sums = (m.K == iq::kQ5_K || m.K == iq::kQ4_K || m.K == iq::kQ2_K);
+            const int qi = quant_add(QI, q.xf, q.ncol > 1 ? q.xf_cs : (size_t) m.k, q.ncol, m.k, sc->mq + at, sc->md + at / 32,
+                                     need_sums ? sc->ms + (at / 32) * 2 : nullptr);
             iq::MvJob& b = IJ[nij++];
             b.w = (const uint8_t*) m.raw;
             b.ld = row_stride(m);
@@ -1311,6 +1345,7 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
             b.ncol = q.ncol;
             b.xq = QI.q[qi];
             b.xd = QI.d[qi];
+            b.xs = need_sums ? QI.s[qi] : nullptr;
             b.y = q.y;
             b.ycs = q.y_cs;
             b.bias = q.bias;
@@ -1531,7 +1566,8 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     m.part = sc->part;
     m.hq = sc->hq;
     m.hd = sc->hd;
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
+    if (mx_experts(a.lay)) q8_quant(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
+    else iq_act_quant(h, (size_t) a.n_ff, a.k, a.n_ff, sc->hq, sc->hd, s);
     if (!mx_experts(a.lay)) {   // low-bit experts: ds4_iq's down, then the same combine
         iq::Args ia;
         if (!iq_args(a.lay, a.n_embd, a.n_ff, a.limit, ia, "moe_down")) return;
@@ -1605,7 +1641,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
         ia.hq = sc->hq;
         ia.hd = sc->hd;
     }
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
+    if (mx) q8_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
+    else iq_act_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_gate_up_kernel on the Metal dispatch; the launch below is the fallback
@@ -1616,7 +1653,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
     } else {
         iq::gate_up(ia, groups, a.T, s);
     }
-    (mx_experts(a.lay) ? q8_quant : iq_act_quant)(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);   // (rows of picks not on the device: unused)
+    if (mx) q8_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);   // (rows of picks not on the device: unused)
+    else iq_act_quant(a.h, (size_t) a.n_ff, a.T * 8, a.n_ff, sc->hq, sc->hd, s);
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_down_kernel on the Metal dispatch; the launch below is the fallback

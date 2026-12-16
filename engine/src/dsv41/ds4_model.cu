@@ -4368,7 +4368,7 @@ struct Model::Impl {
         return n;
     }
     bool fat_ready(Dev& d, Chunk& c, int D, int FF) {
-#if defined(STRATA_USE_HIP) || defined(STRATA_METAL)   // (CUDA only: the Mac has no dispatch for these kernels, HIP is unmeasured)
+#if defined(STRATA_METAL)   // (Metal has no dispatch for these kernels)
         (void) d, (void) c, (void) D, (void) FF;
         return false;
 #else
@@ -4379,6 +4379,9 @@ struct Model::Impl {
             cudaMalloc(&c.fat_x, (size_t) R * D * 2) != cudaSuccess ||
             cudaMalloc(&c.fat_gu, (size_t) R * 2 * FF * 4) != cudaSuccess) {
             cudaGetLastError();
+            if (c.fat_w != nullptr) { cudaFree(c.fat_w); c.fat_w = nullptr; }
+            if (c.fat_x != nullptr) { cudaFree(c.fat_x); c.fat_x = nullptr; }
+            if (c.fat_gu != nullptr) { cudaFree(c.fat_gu); c.fat_gu = nullptr; }
             std::fprintf(stderr, "ds4: CUDA%d: no VRAM for the busy experts' path (%.0f MB): the tiles take them\n", d.id,
                          ((double) 2 * FF * D * 2 + (double) R * D * 2 + (double) R * 2 * FF * 4) / 1e6);
             c.fat_off = true;

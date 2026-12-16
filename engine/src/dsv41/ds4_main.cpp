@@ -2193,23 +2193,36 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 dys.push_back(a.tok);
                 dix.push_back(i);
             }
-            // their drafts: in one drafter pass where they fit one (Model::draft_multi), else one after another (the
-            // drafter's argmax either way: verify_multi takes each draft as a point)
+            // their drafts: in one drafter pass where they fit one (Model::draft_multi), else partitioned into the
+            // largest multi-draft sub-batches that fit (e.g. 2+2 for 4 conversations with 5-token DSpark blocks),
+            // falling back to single draft only when a single pair does not fit
             const int nd = (int) dsv.size();
-            if (nd > 1 && m.can_draft_multi(dsv.data(), nd)) {
-                std::vector<std::vector<int>> dd;
-                std::vector<std::vector<float>> cc;
-                failed = !m.draft_multi(dsv.data(), dys.data(), nd, dd, cc, err);
-                for (int j = 0; j < nd && !failed; ++j) {
-                    drafts[(size_t) dix[(size_t) j]] = std::move(dd[(size_t) j]);
-                    confs[(size_t) dix[(size_t) j]] = std::move(cc[(size_t) j]);
+            for (int off = 0; off < nd && !failed;) {
+                int rem = nd - off;
+                int g = rem;
+                // Prefer balanced split (2+2 over 3+1) when 4 conversations exceed single multi-draft cap
+                if (g > 1 && !m.can_draft_multi(dsv.data() + off, g)) {
+                    if (rem == 4 && m.can_draft_multi(dsv.data() + off, 2) && m.can_draft_multi(dsv.data() + off + 2, 2)) {
+                        g = 2;
+                    } else {
+                        while (g > 1 && !m.can_draft_multi(dsv.data() + off, g)) --g;
+                    }
                 }
-            } else
-                for (int j = 0; j < nd && !failed; ++j) {
-                    bind(dsv[(size_t) j]);
-                    failed = !m.draft(dys[(size_t) j], drafts[(size_t) dix[(size_t) j]], confs[(size_t) dix[(size_t) j]],
+                if (g > 1) {
+                    std::vector<std::vector<int>> dd;
+                    std::vector<std::vector<float>> cc;
+                    failed = !m.draft_multi(dsv.data() + off, dys.data() + off, g, dd, cc, err);
+                    for (int j = 0; j < g && !failed; ++j) {
+                        drafts[(size_t) dix[(size_t) (off + j)]] = std::move(dd[(size_t) j]);
+                        confs[(size_t) dix[(size_t) (off + j)]] = std::move(cc[(size_t) j]);
+                    }
+                } else {
+                    bind(dsv[(size_t) off]);
+                    failed = !m.draft(dys[(size_t) off], drafts[(size_t) dix[(size_t) off]], confs[(size_t) dix[(size_t) off]],
                                       err);
                 }
+                off += g;
+            }
             for (int i = 0; i < nn && !failed; ++i) {
                 if (!tried[(size_t) i]) continue;
                 Act& a = *need[(size_t) i];

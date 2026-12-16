@@ -373,7 +373,7 @@ __device__ __forceinline__ void decode(const uint8_t* __restrict__ row, int kb, 
 // the sub-block against 32 int8 activations (xa: values 0..15, xb: 16..31), before their scale: an exact integer dot,
 // its scales in F32 (explicit roundings: every instantiation the same bits)
 template <int T>
-__device__ __forceinline__ float sub_dot(const Sub& s, const int4& xa, const int4& xb) {
+__device__ __forceinline__ float sub_dot(const Sub& s, const int4& xa, const int4& xb, const int16_t* xs = nullptr) {
     int lo = __dp4a(s.q[0], xa.x, 0);
     lo = __dp4a(s.q[1], xa.y, lo);
     lo = __dp4a(s.q[2], xa.z, lo);
@@ -384,14 +384,20 @@ __device__ __forceinline__ float sub_dot(const Sub& s, const int4& xa, const int
     hi = __dp4a(s.q[7], xb.w, hi);
     float v = __fmul_rn(s.d, (float) (s.s0 * lo + s.s1 * hi));
     if constexpr (Ty<T>::MIN) {
-        int sl = __dp4a(0x01010101, xa.x, 0);
-        sl = __dp4a(0x01010101, xa.y, sl);
-        sl = __dp4a(0x01010101, xa.z, sl);
-        sl = __dp4a(0x01010101, xa.w, sl);
-        int sh = __dp4a(0x01010101, xb.x, 0);
-        sh = __dp4a(0x01010101, xb.y, sh);
-        sh = __dp4a(0x01010101, xb.z, sh);
-        sh = __dp4a(0x01010101, xb.w, sh);
+        int sl, sh;
+        if (xs != nullptr) {
+            sl = (int) xs[0];
+            sh = (int) xs[1];
+        } else {
+            sl = __dp4a(0x01010101, xa.x, 0);
+            sl = __dp4a(0x01010101, xa.y, sl);
+            sl = __dp4a(0x01010101, xa.z, sl);
+            sl = __dp4a(0x01010101, xa.w, sl);
+            sh = __dp4a(0x01010101, xb.x, 0);
+            sh = __dp4a(0x01010101, xb.y, sh);
+            sh = __dp4a(0x01010101, xb.z, sh);
+            sh = __dp4a(0x01010101, xb.w, sh);
+        }
         v = __fsub_rn(v, __fadd_rn(__fmul_rn(s.m0, (float) sl), __fmul_rn(s.m1, (float) sh)));
     }
     return v;
@@ -928,8 +934,10 @@ struct Jobs {
 template <int T, int NC>
 __global__ void __launch_bounds__(kThreads) mv_kernel(const Jobs J) {
     __shared__ uint32_t tab[Ty<T>::TAB > 0 ? Ty<T>::TAB : 1];
-    load_tab<T>(tab);
-    __syncthreads();
+    if constexpr (Ty<T>::TAB > 0) {
+        load_tab<T>(tab);
+        __syncthreads();
+    }
     const MvJob& b = J.j[blockIdx.y];
     const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= b.n) return;
@@ -945,7 +953,8 @@ __global__ void __launch_bounds__(kThreads) mv_kernel(const Jobs J) {
         for (int c = 0; c < NC; ++c)
             if (c < b.ncol) {
                 const int4* xp = (const int4*) (b.xq + (size_t) c * b.k + (size_t) kb * 32);
-                acc[c] = fmaf(b.xd[(size_t) c * nsb + kb], sub_dot<T>(s, xp[0], xp[1]), acc[c]);
+                const int16_t* xsp = (Ty<T>::MIN && b.xs != nullptr) ? (b.xs + ((size_t) c * nsb + kb) * 2) : nullptr;
+                acc[c] = fmaf(b.xd[(size_t) c * nsb + kb], sub_dot<T>(s, xp[0], xp[1], xsp), acc[c]);
             }
     }
 #pragma unroll
@@ -1218,6 +1227,23 @@ void launch_set(const SetArgs& a, dim3 grid, cudaStream_t s) {
         strata_ds4_launch(set_kernel<T, GU, 16>, grid, kThreads, 0, s, a);
         return;
     }
+    if (a.max_rows <= 32) {   // exact FP32 32-row intermediate tile (halves FMA work vs 64-row tile for 17..32 rows)
+        grid.x = 1;
+        strata_ds4_launch(set_kernel<T, GU, 32>, grid, kThreads, 0, s, a);
+        return;
+    }
+    if (a.skip_le < 32 && (a.skip_ge == 0 || a.skip_ge > 33)) {
+        // Mixed population: dispatch 17..32 row experts on the 32-row tile and >32 row experts on the 64-row tile
+        SetArgs mid = a;
+        mid.skip_ge = a.skip_ge > 0 ? std::min(a.skip_ge, 33) : 33;
+        dim3 gmid = grid;
+        gmid.x = 1;
+        strata_ds4_launch(set_kernel<T, GU, 32>, gmid, kThreads, 0, s, mid);
+        SetArgs big = a;
+        big.skip_le = std::max(a.skip_le, 32);
+        strata_ds4_launch(set_kernel<T, GU>, grid, kThreads, 0, s, big);
+        return;
+    }
     strata_ds4_launch(set_kernel<T, GU>, grid, kThreads, 0, s, a);
 }
 // the light sets' int8 rows, per stream (kLightMaxExp kLightRows rows of k)
@@ -1312,6 +1338,7 @@ void mv_nc(const Jobs& J, int nj, int max_n, int max_c, cudaStream_t s) {
                 b.ncol = std::max(0, std::min(4, J.j[j].ncol - c0));
                 b.xq += (size_t) c0 * b.k;
                 b.xd += (size_t) c0 * nsb;
+                if (b.xs != nullptr) b.xs += (size_t) c0 * nsb * 2;
                 b.y += (size_t) c0 * b.ycs;
             }
             strata_ds4_launch(mv_kernel<T, 4>, grid, kThreads, 0, s, K);
@@ -1320,7 +1347,10 @@ void mv_nc(const Jobs& J, int nj, int max_n, int max_c, cudaStream_t s) {
     }
 #endif
     if (max_c <= 1) strata_ds4_launch(mv_kernel<T, 1>, grid, kThreads, 0, s, J);
+    else if (max_c <= 2) strata_ds4_launch(mv_kernel<T, 2>, grid, kThreads, 0, s, J);
     else if (max_c <= 4) strata_ds4_launch(mv_kernel<T, 4>, grid, kThreads, 0, s, J);
+    else if (max_c <= 6) strata_ds4_launch(mv_kernel<T, 6>, grid, kThreads, 0, s, J);
+    else if (max_c <= 8) strata_ds4_launch(mv_kernel<T, 8>, grid, kThreads, 0, s, J);
     else strata_ds4_launch(mv_kernel<T, 16>, grid, kThreads, 0, s, J);
 }
 

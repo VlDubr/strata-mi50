@@ -131,6 +131,7 @@ struct MvJob {
     int type = 0, k = 0, n = 0, ncol = 1;
     const int8_t* xq = nullptr;
     const float* xd = nullptr;
+    const int16_t* xs = nullptr;   // optional precomputed [ncol][k/32][2] (lo16, hi16) int8 sums for Ty<T>::MIN
     float* y = nullptr;
     size_t ycs = 0;
     const float* bias = nullptr;

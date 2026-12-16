@@ -118,6 +118,8 @@ static bool own_ok(int type, int impl) {
                 std::memcpy(sc, &w[o + 48], 8);
                 for (int j = 0; j < 4; ++j) sc[j] = (uint16_t) ((sc[j] & 0x0fff) | ((d >> (4 * j)) & 0xf) << 12);
                 std::memcpy(&w[o + 48], sc, 8);
+            } else if (type == 11) {   // Q3_K stores its f16 d at byte offset 108
+                std::memcpy(&w[o + 108], &d, sizeof d);
             } else {
                 std::memcpy(&w[o], &d, sizeof d);
             }

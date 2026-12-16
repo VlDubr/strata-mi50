@@ -589,10 +589,119 @@ void gu_type(int type, int nt, const uint8_t* blob, size_t gu_row, size_t up_off
     }
 }
 
+// ---- Q3_K (type 11): 256-value blocks of 110 bytes (hmask[32], qs[64], scales[12], f16 d at offset 108)
+// against Q8_K activations.  Bit-identical to ggml_vec_dot_q3_K_q8_K (ggml-cpu/arch/x86/quants.c), decoding
+// the 2-bit payload, high-bit mask and 16 signed scales once per block for NT tokens simultaneously.
+template <int NT> STRATA_ROWS_FN
+void q3k_rows(const uint8_t* w, size_t row_bytes, int n, const void* const* act, float* const* out, int r0, int r1) {
+    static const uint8_t k_sh[128] = {
+         0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1,     2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3,
+         4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5, 4, 5,     6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7, 6, 7,
+         8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9, 8, 9,    10,11,10,11,10,11,10,11,10,11,10,11,10,11,10,11,
+        12,13,12,13,12,13,12,13,12,13,12,13,12,13,12,13,    14,15,14,15,14,15,14,15,14,15,14,15,14,15,14,15,
+    };
+    const __m256i sh0 = _mm256_loadu_si256((const __m256i*) (k_sh + 0));
+    const __m256i sh1 = _mm256_loadu_si256((const __m256i*) (k_sh + 32));
+    const __m256i sh2 = _mm256_loadu_si256((const __m256i*) (k_sh + 64));
+    const __m256i sh3 = _mm256_loadu_si256((const __m256i*) (k_sh + 96));
+    const __m256i m3 = _mm256_set1_epi8(3);
+    const __m256i mone = _mm256_set1_epi8(1);
+    const __m128i m32 = _mm_set1_epi8(32);
+    const uint32_t kmask1 = 0x03030303u, kmask2 = 0x0f0f0f0fu;
+    const block_q8_K* y[NT];
+    for (int t = 0; t < NT; ++t) y[t] = (const block_q8_K*) act[t];
+    const int nb = n / QK_K;
+    const int pf = prefetch_distance();
+    for (int r = r0; r < r1; ++r) {
+        const uint8_t* row = w + (size_t) r * row_bytes;
+        __m256 acc[NT];
+        for (int t = 0; t < NT; ++t) acc[t] = _mm256_setzero_ps();
+        for (int i = 0; i < nb; ++i) {
+            const uint8_t* blk = row + (size_t) i * 110;
+            rows_ahead(blk, pf);
+            const float dw = h2f(u16(blk + 108));
+            uint32_t aux[3];
+            std::memcpy(aux, blk + 96, 12);
+            __m128i scales128 = _mm_set_epi32(
+                (int) (((aux[1] >> 4) & kmask2) | (((aux[2] >> 6) & kmask1) << 4)),
+                (int) (((aux[0] >> 4) & kmask2) | (((aux[2] >> 4) & kmask1) << 4)),
+                (int) ((aux[1] & kmask2) | (((aux[2] >> 2) & kmask1) << 4)),
+                (int) ((aux[0] & kmask2) | (((aux[2] >> 0) & kmask1) << 4)));
+            scales128 = _mm_sub_epi8(scales128, m32);
+            const __m256i all_scales = _mm256_cvtepi8_epi16(scales128);
+            const __m128i l_scales = _mm256_extracti128_si256(all_scales, 0);
+            const __m128i h_scales = _mm256_extracti128_si256(all_scales, 1);
+            const __m256i scales[2] = {
+                _mm256_inserti128_si256(_mm256_castsi128_si256(l_scales), l_scales, 1),
+                _mm256_inserti128_si256(_mm256_castsi128_si256(h_scales), h_scales, 1),
+            };
+            const __m256i hbits = _mm256_loadu_si256((const __m256i*) blk);
+            const uint8_t* q3 = blk + 32;
+            __m256i sumi[NT];
+            for (int t = 0; t < NT; ++t) sumi[t] = _mm256_setzero_si256();
+            int bit = 0;
+            for (int j = 0; j < 2; ++j) {
+                const __m256i q3bits = _mm256_loadu_si256((const __m256i*) (q3 + 32 * j));
+                const __m256i q3l_0 = _mm256_and_si256(q3bits, m3);
+                const __m256i q3h_0 = _mm256_slli_epi16(_mm256_srli_epi16(_mm256_andnot_si256(hbits, _mm256_slli_epi16(mone, bit)), bit), 2);
+                ++bit;
+                const __m256i q3l_1 = _mm256_and_si256(_mm256_srli_epi16(q3bits, 2), m3);
+                const __m256i q3h_1 = _mm256_slli_epi16(_mm256_srli_epi16(_mm256_andnot_si256(hbits, _mm256_slli_epi16(mone, bit)), bit), 2);
+                ++bit;
+                const __m256i q3l_2 = _mm256_and_si256(_mm256_srli_epi16(q3bits, 4), m3);
+                const __m256i q3h_2 = _mm256_slli_epi16(_mm256_srli_epi16(_mm256_andnot_si256(hbits, _mm256_slli_epi16(mone, bit)), bit), 2);
+                ++bit;
+                const __m256i q3l_3 = _mm256_and_si256(_mm256_srli_epi16(q3bits, 6), m3);
+                const __m256i q3h_3 = _mm256_slli_epi16(_mm256_srli_epi16(_mm256_andnot_si256(hbits, _mm256_slli_epi16(mone, bit)), bit), 2);
+                ++bit;
+                const __m256i sc_0 = _mm256_shuffle_epi8(scales[j], sh0);
+                const __m256i sc_1 = _mm256_shuffle_epi8(scales[j], sh1);
+                const __m256i sc_2 = _mm256_shuffle_epi8(scales[j], sh2);
+                const __m256i sc_3 = _mm256_shuffle_epi8(scales[j], sh3);
+                for (int t = 0; t < NT; ++t) {
+                    const int8_t* q8 = y[t][i].qs + 128 * j;
+                    const __m256i q8_0 = _mm256_loadu_si256((const __m256i*) (q8 + 0));
+                    const __m256i q8_1 = _mm256_loadu_si256((const __m256i*) (q8 + 32));
+                    const __m256i q8_2 = _mm256_loadu_si256((const __m256i*) (q8 + 64));
+                    const __m256i q8_3 = _mm256_loadu_si256((const __m256i*) (q8 + 96));
+                    __m256i p16_0 = _mm256_sub_epi16(_mm256_maddubs_epi16(q3l_0, q8_0), _mm256_maddubs_epi16(q3h_0, q8_0));
+                    __m256i p16_1 = _mm256_sub_epi16(_mm256_maddubs_epi16(q3l_1, q8_1), _mm256_maddubs_epi16(q3h_1, q8_1));
+                    __m256i p16_2 = _mm256_sub_epi16(_mm256_maddubs_epi16(q3l_2, q8_2), _mm256_maddubs_epi16(q3h_2, q8_2));
+                    __m256i p16_3 = _mm256_sub_epi16(_mm256_maddubs_epi16(q3l_3, q8_3), _mm256_maddubs_epi16(q3h_3, q8_3));
+                    p16_0 = _mm256_madd_epi16(sc_0, p16_0);
+                    p16_1 = _mm256_madd_epi16(sc_1, p16_1);
+                    p16_2 = _mm256_madd_epi16(sc_2, p16_2);
+                    p16_3 = _mm256_madd_epi16(sc_3, p16_3);
+                    sumi[t] = _mm256_add_epi32(sumi[t], _mm256_add_epi32(_mm256_add_epi32(p16_0, p16_1), _mm256_add_epi32(p16_2, p16_3)));
+                }
+            }
+            for (int t = 0; t < NT; ++t) {
+                const float dt = y[t][i].d * dw;
+                acc[t] = _mm256_fmadd_ps(_mm256_set1_ps(dt), _mm256_cvtepi32_ps(sumi[t]), acc[t]);
+            }
+        }
+        for (int t = 0; t < NT; ++t) out[t][r] = ggml_hsum8(acc[t]);
+    }
+}
+
+STRATA_ROWS_FN
+void q3k_rows_nt(int nt, const uint8_t* w, size_t row_bytes, int n, const void* const* act, float* const* out, int r0, int r1) {
+    for (int t0 = 0; t0 < nt; t0 += 4) {
+        const int k = nt - t0 < 4 ? nt - t0 : 4;
+        switch (k) {
+            case 1: q3k_rows<1>(w, row_bytes, n, act + t0, out + t0, r0, r1); break;
+            case 2: q3k_rows<2>(w, row_bytes, n, act + t0, out + t0, r0, r1); break;
+            case 3: q3k_rows<3>(w, row_bytes, n, act + t0, out + t0, r0, r1); break;
+            default: q3k_rows<4>(w, row_bytes, n, act + t0, out + t0, r0, r1); break;
+        }
+    }
+}
+
 template <bool G, bool EX = false> STRATA_ROWS_FN
 void dot_type(int type, int nt, const uint8_t* w, size_t row_bytes, int n, const void* const* act, float* const* out,
               int r0, int r1) {
     switch (type) {
+        case 11: if constexpr (EX) q3k_rows_nt(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 16: dot_rows_nt<16, EX>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 17: dot_rows_nt<17, EX>(nt, w, row_bytes, n, act, out, r0, r1); break;
         case 18: dot_rows_nt<G ? 118 : 18, EX>(nt, w, row_bytes, n, act, out, r0, r1); break;
