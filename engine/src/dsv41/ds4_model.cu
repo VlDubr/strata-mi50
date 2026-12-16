@@ -640,6 +640,10 @@ std::vector<float> rope_freqs(int dim, int original, double base, double factor,
 }
 
 // ------------------------------------------------------------------ devices, layers
+// the continuous cross-step pipeline's hand-off / staging slots (Stage 2B): up to this many disjoint cohorts in
+// flight, one slot each (WinPlan::pipe_slot / eg_slot).  The within-step micro-batch and chunk paths use slots 0 and 1.
+constexpr int kPipeSlots = 4;
+
 struct Dev {
     int id = 0;
     cudaStream_t st = nullptr;
@@ -703,13 +707,14 @@ struct Dev {
     uint16_t *mk_share = nullptr, *mk_erow = nullptr;
     int* mk_ints = nullptr;
     int mk_v0 = 0, mk_vn = 0;
-    // two hand-off slots (the within-step micro-batch pipeline, DS4_PIPE_MB: slot = WinPlan::pipe_slot), each with its
-    // flag; hand_ack[slot][member] (32 apart): the next group's members' acknowledgements, hand_prev the slot's last
-    // generation put - the putter waits for them before reusing the slot
-    uint8_t* hand[2] = {nullptr, nullptr};
-    unsigned* hand_flag[2] = {nullptr, nullptr};
+    // hand-off slots (slot = WinPlan::pipe_slot): the within-step micro-batch pipeline (DS4_PIPE_MB) uses 0 and 1, the
+    // continuous cross-step pipeline (Stage 2B) up to kPipeSlots, each with its flag; hand_ack[slot][member] (32 apart):
+    // the next group's members' acknowledgements, hand_prev the slot's last generation put - the putter waits for them
+    // before reusing the slot
+    uint8_t* hand[kPipeSlots] = {};
+    unsigned* hand_flag[kPipeSlots] = {};
     unsigned* hand_ack = nullptr;
-    unsigned hand_prev[2] = {0, 0};
+    unsigned hand_prev[kPipeSlots] = {};
     unsigned long long* grp_ptr = nullptr;
     int *grp_start = nullptr, *grp_ent = nullptr, *n_groups = nullptr;
     // the prompt path's borrowed room (Chunk::borrow): the last tail_k VRAM slots of each of the device's layers, one
@@ -719,7 +724,9 @@ struct Dev {
     size_t tail_bytes = 0, tail_step = 0;
     int tail_k = 0;
     // (--parallel) a multi step's new compressed rows of each row's conversation gathered for the other groups' readers:
-    // kWin ckv rows, then kWin index-key rows
+    // kWin ckv rows, then kWin index-key rows.  One buffer per device, shared by every pipe slot: safe only while
+    // step_multi_begin serializes enqueue (it waits for all workers before returning) and all mstage traffic stays on
+    // d.st - a cohort's gather / hand-off is then enqueued, in stream order, before the next cohort reuses the buffer.
     uint8_t* mstage = nullptr;
 };
 
@@ -1007,17 +1014,16 @@ struct Src {
     // threads: whether devices outside the source's group read it, and the host-mapped hand-off of a window's new rows
     // (ckv rows, then ik rows at kWin * hd) and its flag
     bool remote = false;
-    uint8_t* x_stage = nullptr;
-    unsigned* x_flag = nullptr;
-    // pipelined chunks: a second staging slot (slot 1; slot 0 is x_stage), its flag, and the readers' acknowledgements
-    // [slot][device] (32 apart); readers: the devices outside the source's group that read it
-    uint8_t* x_stage1 = nullptr;
-    unsigned* x_flag1 = nullptr;
+    // staging slots (slot = WinPlan::pipe_slot): the pipelined chunks / micro-batches use 0 and 1, the continuous
+    // cross-step pipeline (Stage 2B) up to kPipeSlots, each with its flag; x_ack[slot][device] (32 apart): the readers'
+    // acknowledgements; readers: the devices outside the source's group that read it
+    uint8_t* x_stage[kPipeSlots] = {};
+    unsigned* x_flag[kPipeSlots] = {};
     unsigned* x_ack = nullptr;
     std::vector<int> readers;
-    unsigned x_prev[2] = {0, 0};   // a slot's last generation put (win_seq: shared by the windows and the chunks)
-    uint8_t* stage(int slot) const { return slot ? x_stage1 : x_stage; }
-    unsigned* flag(int slot) const { return slot ? x_flag1 : x_flag; }
+    unsigned x_prev[kPipeSlots] = {};   // a slot's last generation put (win_seq: shared by the windows and the chunks)
+    uint8_t* stage(int slot) const { return x_stage[slot]; }
+    unsigned* flag(int slot) const { return x_flag[slot]; }
 };
 
 // a host thread that enqueues one device's work (threads mode)
@@ -1267,6 +1273,19 @@ struct Model::Impl {
     std::atomic<int> lm_layers{0};           // (layer-major) the layers every chunk went through
     WinPlan wplan;
     int head_dev = 0;
+    // ---- the continuous cross-step multi-GPU pipeline (Stage 2B, Model::pipe_multi_*): up to kPipeSlots disjoint
+    // cohorts in flight, each owning its row range [pipe_r0, pipe_r0 + pipe_n) and its conversations until released.
+    // pipe_active parks every conversation's host state in sqs (seq_park) and rejects the ordinary step / feed / draft /
+    // verify / slot APIs; the generation counters (win_seq, hand_prev, x_prev) are never reset across enter / leave.
+    enum class PipeSlotState { Free = 0, InFlight = 1, Ready = 2 };
+    bool pipe_active = false;
+    PipeSlotState pipe_state[kPipeSlots] = {};
+    WinPlan pipe_wp[kPipeSlots];
+    int pipe_r0[kPipeSlots] = {}, pipe_n[kPipeSlots] = {};
+    int pipe_sv[kPipeSlots][kWin] = {};
+    int pipe_tokens_acc = 0;
+    cudaStream_t sample_st = nullptr;        // head device: the pipeline's picks / logits reads (a stream of its own)
+    cudaEvent_t pipe_ev[kPipeSlots] = {};    // head device: a cohort's compute done (recorded after its run_dev)
     x3::Mat head;
     float* norm_w = nullptr;          // on the head device
     // the drafter: main_proj / main_norm (on its first block's device), its final norm, the markov head and the
@@ -1347,6 +1366,9 @@ struct Model::Impl {
     EgRowCache eg_cache;
     std::mutex eg_cache_mu;
     std::vector<std::unique_ptr<EgBatch>> eg_win;
+    // the continuous cross-step pipeline's Engram batches, one set a pipe slot (Stage 2B): a cohort's rows are asked
+    // for at step_multi_begin and collected in layer() by wp.eg_slot, so cohorts in flight never share eg_win's batches
+    std::vector<std::unique_ptr<EgBatch>> eg_pipe[kPipeSlots];
     // Engram layer li's embed rows, as the pack stores them: 0 MXFP8 ([scale, 32 codes] blocks, 33 bytes a 32), 1
     // ggml Q6_K (210 bytes a 256), 2 ggml IQ4_NL (18 bytes a 32: an fp16 d and 16 nibble bytes), 3 an old pack's FP8
     // codes with their E8M0 scales in a tensor of their own (see eg_issue)
@@ -2055,6 +2077,12 @@ struct Model::Impl {
             for (void* p : d.allocs) cudaFree(p);
             if (d.st) cudaStreamDestroy(d.st);
             if (d.ev) cudaEventDestroy(d.ev);
+        }
+        if (!devs.empty()) {   // the continuous pipeline's sampling stream / completion events (Stage 2B)
+            cudaSetDevice(devs[(size_t) head_dev].id);
+            if (sample_st) cudaStreamDestroy(sample_st);
+            for (int sl = 0; sl < kPipeSlots; ++sl)
+                if (pipe_ev[sl]) cudaEventDestroy(pipe_ev[sl]);
         }
         for (void* p : host_allocs) cudaFreeHost(p);
         for (Layer& l : L)
@@ -3388,12 +3416,12 @@ struct Model::Impl {
             if ((int) di == head_dev && !dalloc(d, d.logits, (size_t) kWin * g.vocab, err)) return false;
             if (!halloc(d.bounce, bounce_bytes(), err)) return false;
             if (!dalloc(d, d.xcnt, 4, err) || !dalloc(d, d.hccnt, kWin, err) ||
-                !hmap(d.hand[0], bounce_bytes(), err) || !hmap(d.hand[1], bounce_bytes(), err) ||
-                !hmap(d.hand_flag[0], 32, err) || !hmap(d.hand_flag[1], 32, err) ||
-                !hmap(d.hand_ack, (size_t) 2 * 8 * 32, err) ||
                 !dalloc(d, d.grp_ptr, P, err) || !dalloc(d, d.grp_start, P + 1, err) || !dalloc(d, d.grp_ent, P, err) ||
                 !dalloc(d, d.n_groups, 4, err))
                 return false;
+            for (int sl = 0; sl < kPipeSlots; ++sl)
+                if (!hmap(d.hand[sl], bounce_bytes(), err) || !hmap(d.hand_flag[sl], 32, err)) return false;
+            if (!hmap(d.hand_ack, (size_t) kPipeSlots * 8 * 32, err)) return false;
             if (g.n_mtp > 0 && !dalloc(d, d.tap, (size_t) tap_cap * D, err)) return false;
             if (g.n_mtp > 0 && (int) di == head_dev &&
                 (!dalloc(d, d_confv, kWin, err) || !dalloc(d, d_ints, 64, err) || !dalloc(d, d_specq, kWin, err)))
@@ -3418,12 +3446,12 @@ struct Model::Impl {
             }
         }
         for (Src& sr : srcs) {
-            if (sr.remote && (!hmap(sr.x_stage, x_cap() * (ckv_rb() + ik_rb()), err) || !hmap(sr.x_flag, 32, err)))
-                return false;
-            if (sr.remote &&
-                (!hmap(sr.x_stage1, x_cap() * (ckv_rb() + ik_rb()), err) || !hmap(sr.x_flag1, 32, err) ||
-                 !hmap(sr.x_ack, (size_t) 2 * devs.size() * 32, err)))
-                return false;
+            if (sr.remote) {
+                for (int sl = 0; sl < kPipeSlots; ++sl)
+                    if (!hmap(sr.x_stage[sl], x_cap() * (ckv_rb() + ik_rb()), err) || !hmap(sr.x_flag[sl], 32, err))
+                        return false;
+                if (!hmap(sr.x_ack, (size_t) kPipeSlots * devs.size() * 32, err)) return false;
+            }
             const int sg = L[(size_t) sr.layer].grp;
             for (size_t di = 0; di < devs.size(); ++di)
                 if ((sr.ckv[di] != nullptr || sr.ik[di] != nullptr) && devs[di].grp != sg) sr.readers.push_back((int) di);
@@ -3629,6 +3657,7 @@ struct Model::Impl {
             eg_io.start(paths, nth, eg_direct);
             for (int li = 0; li < pk.eg_layers; ++li) {
                 eg_win.emplace_back(new EgBatch());
+                for (int sl = 0; sl < kPipeSlots; ++sl) eg_pipe[sl].emplace_back(new EgBatch());
                 const std::string id = std::to_string(g.eg_layers[(size_t) li]);
                 const Tensor* tw = pk.get("layers." + id + ".engram.embed.weight");
                 // The row layout the reader and the dequant take.  A type not here (or no tensor at all) would be read
@@ -3969,6 +3998,14 @@ struct Model::Impl {
                 workers.push_back(std::make_unique<Worker>());
                 workers.back()->start();
             }
+        // the continuous pipeline's sampling stream and per-cohort completion events (Stage 2B), on the head device;
+        // left null if they cannot be created - can_pipe_multi() then reports the pipeline unavailable
+        if (!devs.empty()) {
+            cudaSetDevice(devs[(size_t) head_dev].id);
+            if (cudaStreamCreateWithFlags(&sample_st, cudaStreamNonBlocking) != cudaSuccess) sample_st = nullptr;
+            for (int sl = 0; sl < kPipeSlots; ++sl)
+                if (cudaEventCreateWithFlags(&pipe_ev[sl], cudaEventDisableTiming) != cudaSuccess) pipe_ev[sl] = nullptr;
+        }
         tune_lane();   // (before calibrate_paths: its CPU-lane speed is the chosen pools')
         calibrate_paths();
         lane_setup();
@@ -7523,15 +7560,17 @@ struct Model::Impl {
             }
     }
     void seq_bind(int s) {
+        if (pipe_active) return;   // (the continuous pipeline parks every conversation: do not unpark / rebind mid-flight)
         if (sqs.empty() || s == sq_bound || s < 0 || s >= (int) sqs.size()) return;
         seq_park();
         sq_bound = s;
         seq_point(s);
         seq_unpark();
     }
-    int64_t seq_pos(int s) const { return sqs.empty() || s == sq_bound ? pos : sqs[(size_t) s].pos; }
+    // (pipe_active: every conversation's host state is parked in sqs - the bound one's live pos / toks fields are stale)
+    int64_t seq_pos(int s) const { return sqs.empty() || (!pipe_active && s == sq_bound) ? pos : sqs[(size_t) s].pos; }
     const std::vector<int32_t>& seq_tokens(int s) const {
-        return sqs.empty() || s == sq_bound ? toks : sqs[(size_t) s].toks;
+        return sqs.empty() || (!pipe_active && s == sq_bound) ? toks : sqs[(size_t) s].toks;
     }
 
     std::string gpu_reset_err_;
@@ -7583,6 +7622,7 @@ struct Model::Impl {
     }
 
     void reset() {
+        if (pipe_active) return;   // (the continuous pipeline owns the state: a reset mid-flight would strand its cohorts)
         std::string rerr;
         (void) reset_checked(rerr);
     }
@@ -11905,8 +11945,9 @@ struct Model::Impl {
     // the penalty rows of T picks (on the head device, its stream): row t the last h of toks[0 .. end0 + t), -1 in
     // front; the penalties into sp.  nullptr and h = 0 (sp untouched) for a request without penalties
     // (hist: whose tokens - null: the bound conversation's; a multi step's row: its own conversation's)
+    // (st: the stream the rows go up on - null: the head's compute stream; the continuous pipeline passes sample_st)
     const int* pen_rows(int64_t end0, int T, strata::dsv41k::SamplerParams& sp, int& h,
-                        const std::vector<int32_t>* hist = nullptr) {
+                        const std::vector<int32_t>* hist = nullptr, cudaStream_t st = nullptr) {
         const std::vector<int32_t>& toks = hist != nullptr ? *hist : this->toks;
         h = 0;
         if (pen_n <= 0 || T < 1 || T > kWin) return nullptr;
@@ -11920,6 +11961,7 @@ struct Model::Impl {
             }
         }
         cudaSetDevice(d.id);
+        const cudaStream_t copy_st = st != nullptr ? st : d.st;
         h = std::min(pen_n, kPenCap);
         for (int t = 0; t < T; ++t) {
             int32_t* row = h_pen + (size_t) t * (size_t) h;
@@ -11928,7 +11970,7 @@ struct Model::Impl {
             std::fill(row, row + (h - take), -1);
             std::copy(toks.begin() + (end - take), toks.begin() + end, row + (h - take));
         }
-        cudaMemcpyAsync(d_pen, h_pen, (size_t) T * (size_t) h * sizeof(int32_t), cudaMemcpyHostToDevice, d.st);
+        cudaMemcpyAsync(d_pen, h_pen, (size_t) T * (size_t) h * sizeof(int32_t), cudaMemcpyHostToDevice, copy_st);
         sp.penalty_last_n = h;
         sp.penalty_repeat = pen_repeat;
         sp.penalty_freq = pen_freq;
@@ -15676,7 +15718,10 @@ struct Model::Impl {
         if (l.eg >= 0) {
             const int cols = (pk.eg_ngram - 1) * pk.eg_heads, ehd = pk.eg_hd;
             const size_t per = (size_t) cols * (ehd + ehd / 32);
-            eg_finish(*eg_win[(size_t) l.eg]);   // (asked for when the window began)
+            // (the continuous pipeline's cohort reads its own slot's batch; a window / step_runs: eg_win, eg_slot -1)
+            EgBatch& eb = (wp.eg_slot >= 0 && wp.eg_slot < kPipeSlots && !eg_pipe[wp.eg_slot].empty())
+                              ? *eg_pipe[wp.eg_slot][(size_t) l.eg] : *eg_win[(size_t) l.eg];
+            eg_finish(eb);   // (asked for when the window began)
             uint8_t* src = h_eg + (size_t) l.eg * eg_cap * per;
             for (int t = 0; t < T; ++t)   // [token][rows | scales] -> [all rows][all scales]
                 CK(cudaMemcpyAsync(d.eg_rows + (size_t) t * cols * ehd, src + (size_t) (wp.r0 + t) * per,
@@ -16567,6 +16612,310 @@ struct Model::Impl {
         return t;
     }
 
+    // ---- the continuous cross-step multi-GPU pipeline (Stage 2B).  Up to kPipeSlots disjoint cohorts in flight, each
+    // its own hand-off / staging / Engram slot and its own rows [r0, r0 + n) and conversations, owned until released.
+    // begin() enqueues a cohort on every device and returns (the GPUs run it asynchronously); finish() waits only that
+    // cohort's head-device completion event, so the others keep running; sample / logits read a Ready cohort on the
+    // dedicated sampling stream; leave() drains everything and settles the expert cache once.  The generation counters
+    // (win_seq, hand_prev, x_prev) are never reset, so a slot reused across cohorts / sessions stays ordered.
+    bool can_pipe_multi() const {
+        if (!gpu_reset_err_.empty()) return false;
+        if (sqs.empty()) return false;
+        if (groups.size() < 2) return false;
+        for (const Group& G : groups)
+            if (G.mem.size() != 1) return false;   // (TP == 1 only: a cohort's head is one device's own logits)
+        if (g.n_mtp != 0) return false;            // (non-speculative only)
+        if (g.glm5) return false;
+        if (workers.empty()) return false;
+        if (o.expert_cache) return false;          // (also keeps the cache / RAM-tier swap threads out: they gate on it)
+        if (store) return false;                   // (no dynamic SSD expert store)
+        if (ln_win) return false;
+        for (const Layer& l : L)
+            if (l.rc_n > 0) return false;          // (no active recent-cache fills)
+        if (trace_f != nullptr) return false;
+        if (ahead_mode.load(std::memory_order_relaxed) != 0) return false;
+        if (eg_cap < (size_t) kWin) return false;  // (row exclusivity keeps a cohort's Engram rows within kWin)
+        if (sample_st == nullptr) return false;
+        for (int sl = 0; sl < kPipeSlots; ++sl)
+            if (pipe_ev[sl] == nullptr) return false;
+        return true;
+    }
+
+    bool pipe_multi_enter(std::string& err) {
+        if (gpu_dirty(err)) return false;
+        if (pipe_active) { err = "the continuous pipeline is already active"; return false; }
+        if (!can_pipe_multi()) { err = "the continuous pipeline is not available for this model / configuration"; return false; }
+        // the penalty rows preallocated here so pen_rows never cudaMallocs while cohorts are in flight
+        if (d_pen == nullptr) {
+            Dev& d = devs[(size_t) head_dev];
+            std::string e;
+            if (!halloc(h_pen, (size_t) kWin * kPenCap, e) || !dalloc(d, d_pen, (size_t) kWin * kPenCap, e)) {
+                std::fprintf(stderr, "ds4: the penalty rows: %s - pipeline picks without the penalties\n", e.c_str());
+                pen_n = 0;
+            }
+        }
+        seq_park();
+        pipe_active = true;
+        pipe_tokens_acc = 0;
+        prof_window = false;
+        spec_win = false;
+        logits_all = false;
+        n_logits = kWin;
+        for (int sl = 0; sl < kPipeSlots; ++sl) pipe_state[sl] = PipeSlotState::Free;
+        return true;
+    }
+
+    bool step_multi_begin(int slot, int r0, const int* sv, const int* tk, int n, std::string& err) {
+        if (gpu_dirty(err)) return false;
+        if (!pipe_active) { err = "the continuous pipeline is not active"; return false; }
+        if (slot < 0 || slot >= kPipeSlots) { err = "pipe slot out of range"; return false; }
+        if (pipe_state[slot] != PipeSlotState::Free) { err = "pipe slot is not free"; return false; }
+        if (n < 1 || n > kWin) { err = "a pipe cohort of " + std::to_string(n) + " rows"; return false; }
+        if (r0 < 0 || r0 + n > kWin) { err = "a pipe cohort's rows outside the window"; return false; }
+        // row exclusivity: InFlight and Ready slots both keep their rows until released
+        for (int s2 = 0; s2 < kPipeSlots; ++s2) {
+            if (s2 == slot || pipe_state[s2] == PipeSlotState::Free) continue;
+            if (r0 < pipe_r0[s2] + pipe_n[s2] && pipe_r0[s2] < r0 + n) {
+                err = "a pipe cohort's rows overlap another slot's";
+                return false;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            if (sv[i] < 0 || sv[i] >= (int) sqs.size()) {
+                err = "conversation " + std::to_string(sv[i]) + " out of range";
+                return false;
+            }
+            for (int u = 0; u < i; ++u)
+                if (sv[u] == sv[i]) {
+                    err = "conversation " + std::to_string(sv[i]) + " twice in a pipe cohort";
+                    return false;
+                }
+            for (int s2 = 0; s2 < kPipeSlots; ++s2) {
+                if (s2 == slot || pipe_state[s2] == PipeSlotState::Free) continue;
+                for (int j = 0; j < pipe_n[s2]; ++j)
+                    if (pipe_sv[s2][j] == sv[i]) {
+                        err = "conversation " + std::to_string(sv[i]) + " is already in flight";
+                        return false;
+                    }
+            }
+            if (tk[i] < 0 || tk[i] >= g.vocab) {
+                err = "token " + std::to_string(tk[i]) + " out of range";
+                return false;
+            }
+            if (sqs[(size_t) sv[i]].pos + 1 > o.max_context) {
+                err = "the context is full";
+                return false;
+            }
+        }
+        WinPlan& w = pipe_wp[slot];
+        w = WinPlan{};
+        w.nrow = n; w.r0 = r0; w.k0 = 0; w.pipe_slot = slot; w.eg_slot = slot; w.head_rows = n;
+        w.win = ++win_seq; w.rtok = nullptr;
+        for (int i = 0; i < n; ++i) {
+            SeqState& q = sqs[(size_t) sv[i]];
+            w.rseq[i] = sv[i]; w.rpos[i] = q.pos;
+            q.slot_held = false;
+            q.toks.push_back(tk[i]);
+            q.ctoks.push_back(tk[i] < pk.eg_vocab ? pk.eg_map[(size_t) tk[i]] : 0);
+            pipe_sv[slot][i] = sv[i];
+        }
+        // the Engram rows asked for now (rseq / rpos and the tokens above already in place): the cohort's own batches
+        const int cols = (pk.eg_ngram - 1) * pk.eg_heads;
+        const size_t per = (size_t) cols * (pk.eg_hd + pk.eg_hd / 32);
+        for (int li = 0; li < pk.eg_layers; ++li) {
+            EgBatch& eb = *eg_pipe[slot][(size_t) li];
+            if (eb.live) eg_finish(eb);
+            eg_issue(0, n, li, h_eg + ((size_t) li * eg_cap + (size_t) r0) * per, eb, &w);
+        }
+        const int D = g.dim;
+        for (int i = 0; i < n; ++i)
+            std::memcpy(h_emb + (size_t) (r0 + i) * D, embed_pinned + (size_t) tk[i] * D, (size_t) D * 2);
+        wait_ring_room(g.nl);
+        plan_window(0, n, w, /*eff_par=*/true, /*wait_ring=*/false);
+        publish_seqs();
+        std::vector<std::string> errs(devs.size());
+        for (size_t di = 0; di < devs.size(); ++di)
+            workers[di]->submit([this, di, slot, n, &errs] {
+                std::string e;
+                if (!run_dev((int) di, 0, n, pipe_wp[slot], e)) {
+                    errs[di] = e.empty() ? "a device's thread failed" : e;
+                    return;
+                }
+                if ((int) di == head_dev) {
+                    const cudaError_t ce = cudaEventRecord(pipe_ev[slot], devs[di].st);
+                    if (ce != cudaSuccess) errs[di] = std::string("pipe_ev record: ") + cudaGetErrorString(ce);
+                }
+            });
+        for (auto& wk : workers) wk->wait();
+        std::string fail;
+        for (const std::string& e : errs)
+            if (!e.empty()) { fail = e; break; }
+        if (!fail.empty()) {
+            // fatal: a device failed mid-enqueue and downstream waits may be stranded - the caller must never
+            // ordinary-drain or keep serving on this model (gpu_dirty rejects everything from here)
+            abandon_seqs(w);
+            // the cohort's tokens were appended but never consumed: roll them back (as step_runs does), and finish
+            // the Engram reads it issued so no batch is left live writing h_eg
+            for (int i = 0; i < n; ++i) {
+                SeqState& q = sqs[(size_t) sv[i]];
+                if ((int64_t) q.toks.size() > q.pos) q.toks.resize((size_t) q.pos);
+                if ((int64_t) q.ctoks.size() > q.pos) q.ctoks.resize((size_t) q.pos);
+            }
+            for (int li = 0; li < pk.eg_layers; ++li) {
+                EgBatch& eb = *eg_pipe[slot][(size_t) li];
+                if (eb.live) eg_finish(eb);
+            }
+            gpu_reset_err_ = "continuous pipeline enqueue failed (downstream waits may be stranded): " + fail;
+            err = gpu_reset_err_;
+            return false;
+        }
+        pipe_r0[slot] = r0; pipe_n[slot] = n; pipe_state[slot] = PipeSlotState::InFlight;
+        return true;
+    }
+
+    bool step_multi_finish(int slot, std::string& err) {
+        if (gpu_dirty(err)) return false;
+        if (!pipe_active) { err = "the continuous pipeline is not active"; return false; }
+        if (slot < 0 || slot >= kPipeSlots) { err = "pipe slot out of range"; return false; }
+        if (pipe_state[slot] != PipeSlotState::InFlight) { err = "pipe slot is not in flight"; return false; }
+        Dev& d = devs[(size_t) head_dev];
+        cudaSetDevice(d.id);
+        // only this cohort's completion event - not d.st - so the other in-flight cohorts keep running
+        const cudaError_t ce = cudaEventSynchronize(pipe_ev[slot]);
+        if (ce != cudaSuccess) {
+            gpu_reset_err_ = err = std::string("pipe_ev sync: ") + cudaGetErrorString(ce);
+            return false;
+        }
+        for (int li = 0; li < pk.eg_layers; ++li) {
+            EgBatch& eb = *eg_pipe[slot][(size_t) li];
+            if (eb.live) eg_finish(eb);
+        }
+        for (int i = 0; i < pipe_n[slot]; ++i) sqs[(size_t) pipe_sv[slot][i]].pos += 1;
+        st.tokens += pipe_n[slot];
+        pipe_tokens_acc += pipe_n[slot];   // (the cache settle is deferred to pipe_multi_leave, never mid-flight)
+        pipe_state[slot] = PipeSlotState::Ready;   // (keeps its rows and conversations through sampling)
+        return true;
+    }
+
+    int sample_multi_pipe(int slot, int i, float temperature, float top_p, int top_k, float min_p,
+                          uint64_t seed, uint64_t counter) {
+        if (!gpu_reset_err_.empty()) return -1;
+        if (!pipe_active) return -1;
+        if (slot < 0 || slot >= kPipeSlots) return -1;
+        if (pipe_state[slot] != PipeSlotState::Ready) return -1;
+        if (i < 0 || i >= pipe_n[slot]) return -1;
+        Dev& d = devs[(size_t) head_dev];
+        cudaSetDevice(d.id);
+        strata::dsv41k::SamplerParams sp;
+        sp.temperature = temperature;
+        sp.greedy = temperature <= 0.0f;
+        sp.top_p = top_p;
+        sp.top_k = top_k;
+        sp.min_p = min_p;
+        sp.seed = seed;
+        sp.counter = counter;
+        const std::vector<int32_t>& hist = sqs[(size_t) pipe_sv[slot][i]].toks;
+        int h = 0;
+        const int* hr = pen_rows((int64_t) hist.size(), 1, sp, h, &hist, sample_st);
+        const int row = pipe_r0[slot] + i;
+        strata::dsv41k::sample_tokens(d.logits + (size_t) row * g.vocab, 1, g.vocab, hr, h, sp, d.tok, sample_st);
+        int t = -1;
+        cudaError_t e = cudaMemcpyAsync(&t, d.tok, 4, cudaMemcpyDeviceToHost, sample_st);
+        if (e == cudaSuccess) e = cudaStreamSynchronize(sample_st);
+        if (e != cudaSuccess) {
+            gpu_reset_err_ = std::string("pipe sample: ") + cudaGetErrorString(e);
+            return -1;
+        }
+        return t;
+    }
+
+    bool pipe_multi_logits(int slot, std::vector<float>& out) {
+        if (!gpu_reset_err_.empty()) return false;
+        if (!pipe_active) return false;
+        if (slot < 0 || slot >= kPipeSlots) return false;
+        if (pipe_state[slot] != PipeSlotState::Ready) return false;
+        Dev& d = devs[(size_t) head_dev];
+        cudaSetDevice(d.id);
+        out.resize((size_t) pipe_n[slot] * g.vocab);
+        const cudaError_t e1 = cudaMemcpyAsync(out.data(), d.logits + (size_t) pipe_r0[slot] * g.vocab,
+                                               out.size() * 4, cudaMemcpyDeviceToHost, sample_st);
+        const cudaError_t e2 = cudaStreamSynchronize(sample_st);
+        if (e1 != cudaSuccess || e2 != cudaSuccess) {
+            gpu_reset_err_ = std::string("pipe logits: ") + cudaGetErrorString(e1 != cudaSuccess ? e1 : e2);
+            return false;
+        }
+        return true;
+    }
+
+    bool pipe_multi_release(int slot, std::string& err) {
+        if (!pipe_active) { err = "the continuous pipeline is not active"; return false; }
+        if (slot < 0 || slot >= kPipeSlots) { err = "pipe slot out of range"; return false; }
+        if (pipe_state[slot] != PipeSlotState::Ready) { err = "pipe slot is not ready"; return false; }
+        pipe_state[slot] = PipeSlotState::Free;
+        pipe_n[slot] = 0;
+        pipe_r0[slot] = 0;
+        return true;
+    }
+
+    bool pipe_multi_leave(std::string& err) {
+        if (!pipe_active) return true;
+        if (!gpu_reset_err_.empty()) {   // (never hang syncing a stranded / dirty GPU)
+            pipe_active = false;
+            seq_unpark();
+            err = gpu_reset_err_;
+            return false;
+        }
+        // finish any remaining InFlight cohorts, oldest window first
+        for (;;) {
+            int best = -1;
+            for (int sl = 0; sl < kPipeSlots; ++sl)
+                if (pipe_state[sl] == PipeSlotState::InFlight &&
+                    (best < 0 || pipe_wp[sl].win < pipe_wp[best].win)) best = sl;
+            if (best < 0) break;
+            if (!step_multi_finish(best, err)) {
+                pipe_active = false;
+                seq_unpark();
+                if (!gpu_reset_err_.empty()) err = gpu_reset_err_;
+                return false;
+            }
+        }
+        for (int sl = 0; sl < kPipeSlots; ++sl)
+            if (pipe_state[sl] == PipeSlotState::Ready) {
+                pipe_state[sl] = PipeSlotState::Free;
+                pipe_n[sl] = 0;
+                pipe_r0[sl] = 0;
+            }
+        // drain every device's compute stream and the sampling stream
+        cudaError_t fail_ce = cudaSuccess;
+        for (size_t di = 0; di < devs.size(); ++di) {
+            cudaSetDevice(devs[di].id);
+            const cudaError_t ce = cudaStreamSynchronize(devs[di].st);
+            if (ce != cudaSuccess && fail_ce == cudaSuccess) fail_ce = ce;
+        }
+        if (sample_st != nullptr) {
+            cudaSetDevice(devs[(size_t) head_dev].id);
+            const cudaError_t ce = cudaStreamSynchronize(sample_st);
+            if (ce != cudaSuccess && fail_ce == cudaSuccess) fail_ce = ce;
+        }
+        if (fail_ce != cudaSuccess) {
+            gpu_reset_err_ = std::string("pipe leave drain: ") + cudaGetErrorString(fail_ce);
+            pipe_active = false;
+            seq_unpark();
+            err = gpu_reset_err_;
+            return false;
+        }
+        for (int sl = 0; sl < kPipeSlots; ++sl)
+            for (int li = 0; li < pk.eg_layers; ++li) {
+                EgBatch& eb = *eg_pipe[sl][(size_t) li];
+                if (eb.live) eg_finish(eb);
+            }
+        if (pipe_tokens_acc > 0) { cache_tick(pipe_tokens_acc); pipe_tokens_acc = 0; }
+        pipe_active = false;
+        seq_unpark();
+        // (win_seq, d.hand_prev, sr.x_prev preserved: the generation counters are never reset)
+        return true;
+    }
+
     bool logits(std::vector<float>& out) {
         if (logits_all) {
             out = chunk_logits;
@@ -16644,10 +16993,12 @@ Model::~Model() = default;
 bool Model::load(const Options& o, std::string& err) { return p_->load(o, err); }
 bool Model::step(int token, bool logits, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->step(token, logits, err);
 }
 bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, int after) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     Impl& p = *p_;
     p.pm.last = -1;
     p.halted = false;
@@ -16664,6 +17015,7 @@ bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, in
 }
 bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     Impl& p = *p_;
     p.pm.last = -1;
     p.halted = false;
@@ -16683,6 +17035,7 @@ bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::
 bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
                        const std::vector<std::pair<int64_t, bool>>& inner, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     if (inner.empty()) return feed_mark(tokens, n, logits_rows, slot, err);
     Impl& p = *p_;
     const int64_t p0 = p.pos;
@@ -16769,11 +17122,13 @@ bool Model::gpus_are_gfx12() const { return p_->rdna4(); }
 bool Model::draft(int y, std::vector<int>& d, std::vector<float>& c, std::string& err, float t, float tp, int tk,
                   float mp, uint64_t seed, uint64_t counter) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->draft(y, d, c, err, t, tp, tk, mp, seed, counter);
 }
 bool Model::verify(int y, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter,
                    int& accepted, int& next, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->verify(y, d, t, tp, tk, mp, seed, counter, accepted, next, err);
 }
 int64_t Model::pos() const { return p_->pos; }
@@ -16787,6 +17142,7 @@ int64_t Model::seq_pos(int s) const { return p_->seq_pos(s); }
 const std::vector<int32_t>& Model::seq_tokens(int s) const { return p_->seq_tokens(s); }
 bool Model::step_multi(const int* seqs, const int* tokens, int n, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->step_multi(seqs, tokens, n, err);
 }
 int Model::sample_multi(int row, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {
@@ -16795,6 +17151,7 @@ int Model::sample_multi(int row, float t, float tp, int tk, float mp, uint64_t s
 }
 bool Model::step_multi_spec(const int* seqs, const int* const* toks, const int* lens, int n, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->step_runs(seqs, toks, lens, n, true, err);
 }
 bool Model::can_draft_multi(const int* seqs, int n) const { return p_->can_draft_multi(seqs, n); }
@@ -16803,35 +17160,59 @@ int Model::read_piece_rows() const { return p_->g.glm5 ? p_->glm5_chunk(1 << 20)
 bool Model::draft_multi(const int* seqs, const int* ys, int n, std::vector<std::vector<int>>& d,
                         std::vector<std::vector<float>>& c, std::string& err, const int* max_k) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->draft_multi(seqs, ys, n, d, c, err, max_k);
 }
 bool Model::verify_multi(int i, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed,
                          uint64_t counter, int& accepted, int& next, std::string& err) {
     if (p_->gpu_dirty(err)) return false;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->verify_multi(i, d, t, tp, tk, mp, seed, counter, accepted, next, err);
 }
 int Model::verify_max() const { return kWin; }
+bool Model::can_pipe_multi() const { return p_->can_pipe_multi(); }
+bool Model::pipe_multi_enter(std::string& err) { return p_->pipe_multi_enter(err); }
+bool Model::step_multi_begin(int slot, int r0, const int* seqs, const int* tokens, int n, std::string& err) {
+    return p_->step_multi_begin(slot, r0, seqs, tokens, n, err);
+}
+bool Model::step_multi_finish(int slot, std::string& err) { return p_->step_multi_finish(slot, err); }
+int Model::sample_multi_pipe(int slot, int i, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {
+    return p_->sample_multi_pipe(slot, i, t, tp, tk, mp, seed, counter);
+}
+bool Model::pipe_multi_logits(int slot, std::vector<float>& out) { return p_->pipe_multi_logits(slot, out); }
+bool Model::pipe_multi_release(int slot, std::string& err) { return p_->pipe_multi_release(slot, err); }
+bool Model::pipe_multi_leave(std::string& err) { return p_->pipe_multi_leave(err); }
 void Model::reset() { p_->reset(); }
 bool Model::gpu_dirty(std::string& err) const { return p_->gpu_dirty(err); }
 void Model::checkpoint(int slot) {
     if (!p_->gpu_reset_err_.empty()) return;
+    if (p_->pipe_active) return;   // (a cohort is writing the rings: a snapshot now would copy them half-written)
     p_->checkpoint(slot);
 }
 void Model::mark(bool shared) {
     if (!p_->gpu_reset_err_.empty()) return;
+    if (p_->pipe_active) return;
     p_->mark(shared);
 }
 int Model::marks_cap() const { return Impl::marks_cap(); }
 size_t Model::check_bytes() const { return p_->check_bytes(); }
-bool Model::restore(int64_t limit) { return p_->restore(limit); }
-void Model::pin() { p_->pin(); }
+bool Model::restore(int64_t limit) {
+    if (p_->pipe_active) return false;   // (restore drains the streams and rewrites rings the cohorts are reading)
+    return p_->restore(limit);
+}
+void Model::pin() {
+    if (p_->pipe_active) return;
+    p_->pin();
+}
 std::vector<int64_t> Model::check_positions() const { return p_->check_positions(); }
 int64_t Model::restorable(int64_t limit) const { return p_->restorable(limit); }
 uint64_t Model::slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at) {
     if (p_->gpu_dirty(err)) return 0;
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return 0; }
     return p_->slot_save(out, err, at);
 }
 bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err) {
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->slot_load(data, bytes, n_pos, err, device_err);
 }
 std::string Model::slot_identity() const { return p_->slot_identity(); }

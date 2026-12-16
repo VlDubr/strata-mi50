@@ -413,6 +413,16 @@ bool inject_fatal_now() {
 }
 }  // namespace
 
+// DS4_CPIPE_K (Stage 2B Scope 2, opt-in): the continuous cross-step multi-GPU decode pipeline's cohort count K for
+// several answering requests.  "auto": K = min(nn, 4); 2..4: that many cohorts (capped by nn and 4); 0 / unset: off
+// (the plain step_multi round).  Off by default until --multi-check's bitwise verification and the MI50 stress pass.
+static int cpipe_k_cfg() {
+    const char* v = std::getenv("DS4_CPIPE_K");
+    if (v == nullptr) return 0;
+    if (std::strcmp(v, "auto") == 0) return -1;
+    return std::atoi(v);
+}
+
 bool read_pics(const std::string& path, std::vector<Pic>& v, std::string& err) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -2247,6 +2257,130 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             if (failed) cancel_all();
             else if (!any) {
+                // Stage 2B Scope 2 (DS4_CPIPE_K, opt-in): a continuous cross-step pipeline - K cohorts of the
+                // requests, each a slot of the model's multi pipe, finished / sampled / re-launched in a ring while
+                // the others compute, so one step's GPU work overlaps the next's.  Entered only when every answering
+                // request is here (none ended this round, so settle() / DONE is never delayed), no prompt read or
+                // line is pending, and nothing is stopped; else the plain step_multi round below, untouched.
+                const int k_cfg = cpipe_k_cfg();
+                int K = 0;
+                if (k_cfg < 0) K = std::min(nn, 4);
+                else if (k_cfg >= 2) K = std::min({k_cfg, nn, 4});
+                bool all_in_need = need.size() == n_answer;
+                for (const auto& ap : acts)
+                    if (!ap->reading && (ap->done || !ap->got.empty())) all_in_need = false;
+                if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
+                    lines_posted.load(std::memory_order_acquire) == lines_taken &&
+                    !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
+                    // (16: kWin, the rows a window takes at most; K <= 4 pipe slots)
+                    std::vector<int> r0((size_t) K), n_c((size_t) K);
+                    std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
+                    for (int c = 0; c < K; ++c) {
+                        r0[(size_t) c] = (nn * c) / K;
+                        n_c[(size_t) c] = (nn * (c + 1)) / K - r0[(size_t) c];
+                        sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
+                        tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
+                    }
+                    if (!m.pipe_multi_enter(err)) {
+                        std::string gerr;
+                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                        cancel_all();
+                        return;
+                    }
+                    bool live[4] = {};
+                    bool draining = false, fatal_err = false;
+                    for (int c = 0; c < K; ++c) {   // prime: every cohort's first step in flight
+                        for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                            const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            sv[(size_t) c][(size_t) i] = a.seq;
+                            tv[(size_t) c][(size_t) i] = a.tok;
+                        }
+                        if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                                              n_c[(size_t) c], err)) {
+                            fatal_err = true;
+                            break;
+                        }
+                        live[c] = true;
+                    }
+                    int c = 0;
+                    for (;;) {   // the ring: finish a cohort, sample it, re-launch it while its requests go on
+                        bool any_live = false;
+                        for (int j = 0; j < K; ++j) any_live = any_live || live[j];
+                        if (fatal_err || !any_live) break;
+                        if (!live[c]) { c = (c + 1) % K; continue; }
+                        if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
+                        for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                            Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            penalties(a.r);
+                            const int tok = m.sample_multi_pipe(c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
+                                                                a.r.seed, a.counter++);
+                            if (tok < 0) {
+                                err = "sample_multi_pipe failed";
+                                fatal_err = true;
+                                break;
+                            }
+                            a.tok = tok;
+                            a.cool = tried[(size_t) (r0[(size_t) c] + i)] != 0;
+                        }
+                        if (fatal_err) break;
+                        if (!m.pipe_multi_release(c, err)) { fatal_err = true; break; }
+                        live[c] = false;
+                        // go on only while no line / stop is pending and every request of this cohort can take one
+                        // more token after this one (a STOP of any request drains the whole pipe at once)
+                        bool cont = !draining && lines_posted.load(std::memory_order_acquire) == lines_taken &&
+                                    !in.stop_all.load(std::memory_order_relaxed);
+                        for (const Act* a : need)
+                            if (in.stopped(a->r.rid)) cont = false;
+                        for (int i = 0; cont && i < n_c[(size_t) c]; ++i) {
+                            const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            bool eos_tok = false;
+                            for (int e : eos) eos_tok = eos_tok || a.tok == e;
+                            if (eos_tok || a.produced + 1 >= a.limit || m.seq_pos(a.seq) >= m.max_context()) cont = false;
+                        }
+                        if (cont) {
+                            for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                                Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                                std::printf("T %lld %d\n", a.r.rid, a.tok);
+                                ++a.produced;
+                                ++busy_n;
+                                tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
+                            }
+                            std::fflush(stdout);
+                            if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                                                  n_c[(size_t) c], err)) {
+                                fatal_err = true;
+                                break;
+                            }
+                            live[c] = true;
+                        } else {
+                            draining = true;   // (this cohort's new token stays unwritten in Act, as a plain round's)
+                        }
+                        c = (c + 1) % K;
+                    }
+                    if (fatal_err) {
+                        std::string gerr;
+                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                        std::string leave_err;
+                        m.pipe_multi_leave(leave_err);
+                        cancel_all();
+                        return;
+                    }
+                    if (!m.pipe_multi_leave(err)) {
+                        std::string gerr;
+                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                        cancel_all();
+                        return;
+                    }
+                    // the Monitor's line once the pipe is idle (every device and serve_lane() quiescent after leave):
+                    // stat_text reads m.stats(), which a live lane would race
+                    if (busy_n / 8 != n0 / 8) {
+                        std::string st = stat_text(busy_t1, busy_s, busy_io, busy_n, 0, 0);
+                        st += " active=" + std::to_string(n_answer);
+                        std::printf("%s\n", st.c_str());
+                        std::fflush(stdout);
+                    }
+                    return;
+                }
                 std::vector<int> sv, tv;
                 for (Act* a : need) {
                     sv.push_back(a->seq);
@@ -2899,6 +3033,129 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                 N, n, same_rows, rows, max_d, tokens_same ? "yes" : "NO",
                 ms_alone > 0 ? 1000.0 * steps * N / ms_alone : 0.0, ms_together > 0 ? 1000.0 * steps * N / ms_together : 0.0,
                 ms_together > 0 ? ms_alone / ms_together : 0.0);
+    // Stage 2B Scope 2 (DS4_CPIPE_K): the same conversations and greedy tokens through the continuous cross-step
+    // pipe - K cohorts finished / sampled / re-launched in a ring.  Every step's logits must be its own alone step's
+    // bit for bit, the tokens the same.  Uneven cohorts (e.g. K=3 on N=4 or 8) fall out of the balanced partition.
+    bool cp_tokens_same = true;
+    long long cp_rows = 0, cp_same_rows = 0;
+    if (m.can_pipe_multi() && cpipe_k_cfg() != 0) {
+        const int k_cfg = cpipe_k_cfg();
+        int K = 0;
+        if (k_cfg < 0) K = std::min(N, 4);
+        else if (k_cfg >= 2) K = std::min({k_cfg, N, 4});
+        if (K >= 2 && N <= 16) {   // (16: kWin)
+            std::vector<std::vector<int>> cp((size_t) N);
+            for (int i = 0; i < N; ++i) {
+                if (!prompt(i)) {
+                    std::fprintf(stderr, "multi check: %s\n", err.c_str());
+                    return 1;
+                }
+                cp[(size_t) i].push_back(m.sample(0.0f, 1.0f, 0, 0.0f, 0, 0));
+            }
+            std::vector<int> r0((size_t) K), n_c((size_t) K), did((size_t) K, 0);
+            std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
+            for (int c = 0; c < K; ++c) {
+                r0[(size_t) c] = (N * c) / K;
+                n_c[(size_t) c] = (N * (c + 1)) / K - r0[(size_t) c];
+                sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
+                tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
+            }
+            if (!m.pipe_multi_enter(err)) {
+                std::string gerr;
+                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                std::fprintf(stderr, "multi check: %s\n", err.c_str());
+                return 1;
+            }
+            const auto bail = [&]() -> int {
+                std::string gerr;
+                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                std::string leave_err;
+                m.pipe_multi_leave(leave_err);
+                std::fprintf(stderr, "multi check: %s\n", err.c_str());
+                return 1;
+            };
+            bool live[4] = {};
+            bool fatal_err = false;
+            const double t0 = now_ms();
+            for (int c = 0; c < K; ++c) {   // prime
+                for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                    sv[(size_t) c][(size_t) i] = r0[(size_t) c] + i;
+                    tv[(size_t) c][(size_t) i] = cp[(size_t) (r0[(size_t) c] + i)].back();
+                }
+                if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                                      n_c[(size_t) c], err)) {
+                    fatal_err = true;
+                    break;
+                }
+                live[c] = true;
+            }
+            double cp_max_d = 0;
+            int c = 0;
+            for (;;) {
+                bool any_live = false;
+                for (int j = 0; j < K; ++j) any_live = any_live || live[j];
+                if (fatal_err || !any_live) break;
+                if (!live[c]) { c = (c + 1) % K; continue; }
+                if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
+                if (!m.pipe_multi_logits(c, lg) || lg.size() < (size_t) n_c[(size_t) c] * V) {
+                    if (err.empty()) err = "no logits";
+                    fatal_err = true;
+                    break;
+                }
+                const int k = did[(size_t) c] + 1;   // (the global decode step this finish produced: 1..n-1)
+                for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                    const int gi = r0[(size_t) c] + i;
+                    // (while the tokens agree: the same history, so the same logits are due, as the together check)
+                    if (cp[(size_t) gi][(size_t) k - 1] == alone[(size_t) gi][(size_t) k - 1]) {
+                        const float* a = lg_alone[(size_t) gi][(size_t) k - 1].data();
+                        const float* b = lg.data() + (size_t) i * V;
+                        ++cp_rows;
+                        if (std::memcmp(a, b, (size_t) V * 4) == 0) ++cp_same_rows;
+                        else
+                            for (int v = 0; v < V; ++v) cp_max_d = std::max(cp_max_d, (double) std::fabs(a[v] - b[v]));
+                    }
+                    const int tok = m.sample_multi_pipe(c, i, 0.0f, 1.0f, 0, 0.0f, 0, 0);
+                    if (tok < 0) { err = "sample_multi_pipe failed"; fatal_err = true; break; }
+                    cp[(size_t) gi].push_back(tok);
+                }
+                if (fatal_err) break;
+                if (!m.pipe_multi_release(c, err)) { fatal_err = true; break; }
+                live[c] = false;
+                ++did[(size_t) c];
+                if (did[(size_t) c] < n - 1) {   // (more steps for this cohort: re-launch with the tokens just picked)
+                    for (int i = 0; i < n_c[(size_t) c]; ++i)
+                        tv[(size_t) c][(size_t) i] = cp[(size_t) (r0[(size_t) c] + i)].back();
+                    if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                                          n_c[(size_t) c], err)) {
+                        fatal_err = true;
+                        break;
+                    }
+                    live[c] = true;
+                }
+                c = (c + 1) % K;
+            }
+            const double ms_cp = now_ms() - t0;
+            if (fatal_err) return bail();
+            if (!m.pipe_multi_leave(err)) {
+                std::string gerr;
+                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
+                std::fprintf(stderr, "multi check: %s\n", err.c_str());
+                return 1;
+            }
+            for (int i = 0; i < N; ++i) {
+                size_t d = 0;
+                while (d < alone[(size_t) i].size() && d < cp[(size_t) i].size() &&
+                       alone[(size_t) i][d] == cp[(size_t) i][d]) ++d;
+                const bool same = d == alone[(size_t) i].size() && d == cp[(size_t) i].size();
+                cp_tokens_same = cp_tokens_same && same;
+                if (!same) std::printf("multi check: conversation %d continuous pipe: differs from token %zu on\n", i, d);
+            }
+            std::printf("multi check: %d conversations x %d tokens continuous pipe (K=%d): logits bit for bit in %lld "
+                        "of %lld rows (max |d| %.3g); tokens the same: %s; continuous pipe %.2f tok/s in all (x%.2f)\n",
+                        N, n, K, cp_same_rows, cp_rows, cp_max_d, cp_tokens_same ? "yes" : "NO",
+                        ms_cp > 0 ? 1000.0 * steps * N / ms_cp : 0.0, ms_cp > 0 ? ms_together / ms_cp : 0.0);
+        }
+    }
     // ... then with the drafter, greedy, so the tokens alone are due again - every draft verified, whatever its
     // confidence, so rejected windows are undone often: each conversation alone (draft / verify, one conversation's
     // rounds), then together (step_multi_spec / verify_multi, as the server's rounds, each conversation's drafts its
@@ -3036,7 +3293,7 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                     ms_spec > 0 ? 1000.0 * steps * N / ms_spec : 0.0, ms_spec > 0 ? ms_together / ms_spec : 0.0,
                     ms_spec > 0 ? ms_spec_alone / ms_spec : 0.0);
     }
-    return tokens_same && spec_same && same_rows == rows ? 0 : 1;
+    return tokens_same && spec_same && same_rows == rows && cp_tokens_same && cp_same_rows == cp_rows ? 0 : 1;
 }
 
 }  // namespace

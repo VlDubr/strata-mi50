@@ -233,6 +233,19 @@ public:
                       uint64_t seed, uint64_t counter, int& accepted, int& next, std::string& err);
     int verify_max() const;   // the rows a window or a multi step takes at most
 
+    /// Continuous cross-step multi-GPU pipelined decode (Stage 2B, TP=1, non-spec, up to 4 disjoint cohorts in flight).
+    bool can_pipe_multi() const;
+    bool pipe_multi_enter(std::string& err);
+    bool step_multi_begin(int slot, int r0, const int* seqs, const int* tokens, int n, std::string& err);
+    bool step_multi_finish(int slot, std::string& err);
+    /// sample_multi_pipe() and pipe_multi_logits() share one sampling stream and the penalty / pick buffers: call them
+    /// one at a time from a single thread - never concurrently, and never re-enter before the previous call returns.
+    int sample_multi_pipe(int slot, int i, float temperature, float top_p, int top_k, float min_p,
+                          uint64_t seed, uint64_t counter);
+    bool pipe_multi_logits(int slot, std::vector<float>& out);
+    bool pipe_multi_release(int slot, std::string& err);
+    bool pipe_multi_leave(std::string& err);
+
     void reset();
     /// True when an unrecoverable GPU drain or reset failure left device state unconfirmed; `err` explains why.
     bool gpu_dirty(std::string& err) const;
