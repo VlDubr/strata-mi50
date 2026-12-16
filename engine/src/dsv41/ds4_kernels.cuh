@@ -54,6 +54,12 @@ struct Finish {
     long long dst_stride = 0;
     uint8_t* pdst = nullptr;
     long long pdst_stride = 0;
+    // per-vector overrides (a batch of conversations): use_pos_row takes vector v's rope position from pos_row[v / vpp]
+    // instead of pos + (v / vpp) * pos_step; use_pdst_row packs vector v to pdst_row[v] instead of pdst + v * pdst_stride.
+    int use_pos_row = 0;
+    int pos_row[kWin] = {};
+    int use_pdst_row = 0;
+    uint8_t* pdst_row[kWin] = {};
 };
 void finish(float* x, int n_vec, int len, long long stride, const Finish& f, cudaStream_t s);
 
@@ -115,6 +121,19 @@ void swiglu(const float* g, const float* u, int n, float lim, float* h, cudaStre
 void compress_win(const float* kv, const float* score, float* kv_state, float* score_state, int ratio, int p0, int T,
                   int d, const float* w, float eps, float* latent, cudaStream_t s);
 
+/// The same compressor over T independent conversations at once (a batched decode step): token t is conversation t's
+/// single new token at position cm.pos[t], taking slot cm.pos[t] % ratio of its own kv_state[t] / score_state[t]; a
+/// token that completes a group writes the pooled latent to latent row cm.out_row[t] (out_row[t] < 0: no row written).
+/// Each block is compress_win's arithmetic at T = 1, bit for bit.
+struct CompressMulti {
+    float* kv_state[kWin] = {};
+    float* score_state[kWin] = {};
+    int pos[kWin] = {};
+    int out_row[kWin] = {};   // >= 0: row in latent[] if (pos[t] + 1) % ratio == 0, else -1
+};
+void compress_win_multi(const float* kv, const float* score, const CompressMulti& cm, int ratio, int T, int d,
+                        const float* w, float eps, float* latent, cudaStream_t s);
+
 /// Per-query sizes, by value - or (gen > 0, a chunk of any length) made on the device from the query's position: query
 /// t at position p0 + t has nn = (p0 + t + 1) / R compressed positions and cb = min(ccap, ceil(nn / blk)) candidate
 /// blocks;  gen 1: n = nn, k = min(kcap, nn)  (the indexer's scores and their top-k)
@@ -126,6 +145,10 @@ struct Rows {
     int k[kWin];
     int gen = 0, R = 1, kcap = 0, ccap = 0, blk = 1;
     long long p0 = 0;
+    // use_cand_mask: only the rows whose bit is set in cand_mask take the candidates (the rest score / pick positions
+    // directly) - a mixed batch where some conversations have no candidate list.
+    int use_cand_mask = 0;
+    uint32_t cand_mask = 0;
 };
 
 /// The indexer's scores, row t: out[t][i] = sum_h relu(q[t][h] . k[p]) w[t][h] for i < n (the widest query's), p = i, or
@@ -135,6 +158,17 @@ struct Rows {
 void index_score(const float* q, const float* w, const void* k, int heads, int hd, int T, int n, const int* cand,
                  int cand_stride, int blk, const Rows& lim, float* out, long long out_stride, cudaStream_t s,
                  int kfmt = kKvFp4p);
+
+/// Per-conversation key caches for the batched indexer / attention: conversation t's rows at ptr[t] (null: that
+/// conversation's scores are all -inf, its attention selects nothing).
+struct KvPtrs {
+    const uint8_t* ptr[kWin] = {};
+};
+/// index_score over T conversations at once: query t scores its own cache k.ptr[t] (rows of format kfmt), the same
+/// arithmetic row for row; positions >= lim.n[t] (or past the candidates, or a null cache) -> -inf.
+void index_score_multi(const float* q, const float* w, const KvPtrs& k, int heads, int hd, int T, int n,
+                       const int* cand, int cand_stride, int blk, const Rows& lim, float* out, long long out_stride,
+                       cudaStream_t s, int kfmt = kKvFp4p);
 /// The top r.k[t] of vals[t][0, r.n[t]) (row t at vals + t * stride): their positions (unordered; with candidates
 /// cand[t][i / blk] * blk + i % blk) into out[t][0, k).  r.k[t] >= r.n[t] takes them all.
 void topk(const float* vals, long long stride, int T, const Rows& r, const int* cand, int cand_stride, int blk,
@@ -154,7 +188,7 @@ struct AttnScratch {
     uint16_t* rows = nullptr;   // [max_t * cap][512] BF16
     int max_t = 0, cap = 0;     // queries, rows a query (at least the sel_stride)
 };
-constexpr int kAttnScratchT = 7;   // (the staged kernel wins from 8 queries: V100, Sun)
+constexpr int kAttnScratchT = kWin;   // (the staged kernel wins from 8 queries: V100, Sun)
 struct AttnRows {
     int win0[kWin], nwin[kWin], nsel[kWin];
     // gen: query t is a chunk's row t0 + t at position p0 + t0 + t (the window buffer: the ring's win rows before p0,
@@ -165,6 +199,13 @@ struct AttnRows {
 void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int* sel, int sel_stride,
                  const AttnRows& a, const float* sink, int heads, int d, int T, float scale, float* out, cudaStream_t s,
                  int ckv_fmt = kKvFp4, int heads_per_block = 0, const AttnScratch* scr = nullptr);
+/// sparse_attn over T conversations at once (a.gen must be 0: per-query win0 / nwin / nsel): query t's window rows at
+/// win + t * win_stride + win0[t] (d BF16 each), its compressed rows the kKvFp4 cache ckv.ptr[t].  The selected rows are
+/// decoded once a query into scr (required: scr and scr->rows non-null, T <= scr->max_t, sel_stride <= scr->cap), then
+/// the BF16 rows' kernel.  The prefetch depth is DS4_ATTN_PRE (unset: 8 on CUDA, 0 on HIP).
+void sparse_attn_multi(const float* q, const uint16_t* win, int win_stride, const KvPtrs& ckv, const int* sel,
+                       int sel_stride, const AttnRows& a, const float* sink, int heads, int d, int T, float scale,
+                       float* out, cudaStream_t s, const AttnScratch* scr);
 /// The window buffer: ext[r] = ring[(p0 - n + r) % n] for the n rows before p0 (zeros before position 0); afterwards
 /// ring[(p0 + t) % n] = ext[n + t] for t < T.  The ring's rows kKvFp8 (each group of 32 at the smallest power-of-two
 /// scale its BF16 values fit under: exact for values on the FP8 grid, the window's), the window buffer's BF16 (p0 = n:
@@ -172,6 +213,15 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 void ring_to_ext(const uint8_t* ring, uint16_t* ext, int64_t p0, int n, int d, cudaStream_t s);
 void ext_to_ring(const uint16_t* ext, uint8_t* ring, int64_t p0, int n, int T, int d, cudaStream_t s,
                  uint8_t* backup = nullptr);
+/// The same hand-offs for T conversations at once, each its own ring and position: conversation t's window buffer is
+/// ext[t * (n + 1) .. t * (n + 1) + n] (the n rows before pos[t], zeros before position 0), its new token's row
+/// ext[t * (n + 1) + n]; afterwards ring[t][pos[t] % n] takes that row.  ring_to_ext's / ext_to_ring's arithmetic each.
+struct RingMulti {
+    uint8_t* ring[kWin] = {};
+    int64_t pos[kWin] = {};
+};
+void ring_to_ext_multi(const RingMulti& rm, uint16_t* ext, int n, int T, int d, cudaStream_t s);
+void ext_to_ring_multi(const uint16_t* ext, const RingMulti& rm, int n, int T, int d, cudaStream_t s);
 /// A speculative window's rollback: ring[(p0 + t) % n] = backup[t] for keep <= t < T (the rows ext_to_ring replaced).
 void ring_restore(uint8_t* ring, const uint8_t* backup, int64_t p0, int n, int keep, int T, int d, cudaStream_t s);
 /// The same for up to kMaxRingBatch layers' rings at once (one launch).
@@ -215,7 +265,7 @@ void combine(const float* ed, const float* cpu, const float* sh, const Combine& 
 /// The mailboxes of a small window (decode, a draft's verification, the drafter's block): host-mapped memory, a ring of
 /// kRing.  The device publishes a layer's routing and its FFN inputs for the window's T tokens (seq written last, after
 /// a system fence); the host answers with the CPU lane's weighted part of each token that took a CPU-lane expert.
-constexpr int kRing = 64;
+constexpr int kRing = 256;
 constexpr int kMaxDim = 8192;
 constexpr int kAhead1 = 16, kAhead = kAhead1 + kPicks;   // a token's guesses for the next layer, then the one after
 struct Req {

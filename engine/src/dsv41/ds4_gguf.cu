@@ -777,7 +777,7 @@ __global__ void __launch_bounds__(128) mx_combine_kernel(const CombArgs a) {
 __global__ void mx_wait_kernel(const unsigned* p, unsigned v) {
     if (threadIdx.x != 0) return;
     while (*(volatile const unsigned*) p != v) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+#if (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700) || defined(STRATA_USE_HIP)
         __nanosleep(200);
 #endif
     }
