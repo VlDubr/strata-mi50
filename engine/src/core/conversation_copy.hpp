@@ -1,6 +1,7 @@
 #pragma once
 
 #include "strata/core/conversation_cache.hpp"
+#include "strata/core/host_ranges.hpp"
 #include "strata/core/progress.hpp"
 #include "strata/platform/aux_cpus.hpp"
 #include "strata/platform/home_cpus.hpp"
@@ -184,12 +185,11 @@ inline cudaError_t copy_nonblocking(void* dst, const void* src, size_t bytes, bo
     cudaStream_t s = nullptr;
     cudaError_t e = private_stream(s);
     if (e != cudaSuccess) return e;
-
     bool src_device = false, src_accessible = false, dst_device = false, dst_accessible = false;
     if (endpoint_kind(src, src_device, src_accessible) != cudaSuccess ||
         endpoint_kind(dst, dst_device, dst_accessible) != cudaSuccess) {
-        // An endpoint the runtime refuses to classify: the behaviour before the bounce existed.
-        e = cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, s);
+        // An endpoint the runtime refuses to classify: split across any lazy pinned host ranges.
+        e = core::copy_split_async(dst, src, bytes, s);
         if (e != cudaSuccess || queued) return e;
         e = cudaStreamSynchronize(s);
         if (e == cudaSuccess) core::progress_beat();   // #2049: a parked conversation is many of these
@@ -209,8 +209,9 @@ inline cudaError_t copy_nonblocking(void* dst, const void* src, size_t bytes, bo
         return e;
     }
     if (src_device ? dst_accessible : src_accessible) {
-        // The device blit only touches the endpoint whose mapping is stable for the allocation's lifetime.
-        e = cudaMemcpyAsync(dst, src, bytes, src_device ? cudaMemcpyDeviceToHost : cudaMemcpyHostToDevice, s);
+        // The device blit only touches the endpoint whose mapping is stable for the allocation's lifetime;
+        // split across any lazy KV host copy ranges pinned in pieces.
+        e = core::copy_split_async(dst, src, bytes, s);
         if (e != cudaSuccess || queued) return e;
         e = cudaStreamSynchronize(s);
         if (e == cudaSuccess) core::progress_beat();
