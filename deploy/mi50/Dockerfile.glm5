@@ -48,6 +48,8 @@ RUN set -eu; \
            else echo "STRATA_ENABLE_MFLASHKV=ON: no $t in the build" >&2; exit 1; fi; \
        done \
     && cp -r /tmp/src/terminal/serve/. /opt/strata/terminal/serve/ \
+    && cp -r /tmp/src/terminal/strata_control/. /opt/strata/terminal/strata_control/ \
+    && cp -r /tmp/src/terminal/data/. /opt/strata/terminal/data/ \
     && cp /tmp/src/terminal/tools/strata_tokenizer.py /opt/strata/terminal/tools/ \
     && mkdir -p /opt/strata/terminal/tools/dsv41 \
     && cp /tmp/src/terminal/tools/dsv41/pack_gguf.py /opt/strata/terminal/tools/dsv41/ \
