@@ -529,14 +529,16 @@ __device__ __forceinline__ int route_fallback_pick(const int* pick, int r, int n
 }
 __global__ void __launch_bounds__(512) route_kernel(const float* __restrict__ logits, const float* __restrict__ bias,
                                                     int n, int k, float route_scale, int* idx, float* w,
-                                                    const float* __restrict__ bias_vl, const VlBits vl) {
+                                                    const float* __restrict__ bias_vl, const VlBits vl,
+                                                    const float* __restrict__ bias_bos, const VlBits bos) {
     __shared__ float sc[1024], bs[1024];
     __shared__ float bv[32];
     __shared__ int bi[32];
     __shared__ int pick[16];
     const int t = blockIdx.x;
     logits += (size_t) t * 1024;
-    if (bias_vl != nullptr && ((vl.w[t >> 5] >> (t & 31)) & 1u)) bias = bias_vl;
+    if (bias_bos != nullptr && ((bos.w[t >> 5] >> (t & 31)) & 1u)) bias = bias_bos;
+    else if (bias_vl != nullptr && ((vl.w[t >> 5] >> (t & 31)) & 1u)) bias = bias_vl;
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
         const float l = logits[i];
         const float sp = l > 20.0f ? l : log1pf(expf(l));
@@ -1766,7 +1768,8 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
                                                             float route_scale, const unsigned long long* __restrict__ vram,
                                                             const float* __restrict__ x, int dim, int* idx, float* w,
                                                             unsigned long long* plan_ptr, Req* req,
-                                                            const float* __restrict__ bias_vl, unsigned vl, int sigmoid) {
+                                                            const float* __restrict__ bias_vl, unsigned vl, int sigmoid,
+                                                            const float* __restrict__ bias_bos, unsigned bos) {
     __shared__ float sc[1024], bs[1024];
     __shared__ float bv[32];
     __shared__ int bi[32];
@@ -1774,7 +1777,8 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
     __shared__ int on_cpu;
     const int t = blockIdx.x;
     logits += (size_t) t * 1024;
-    if (bias_vl != nullptr && ((vl >> t) & 1u)) bias = bias_vl;
+    if (bias_bos != nullptr && ((bos >> t) & 1u)) bias = bias_bos;
+    else if (bias_vl != nullptr && ((vl >> t) & 1u)) bias = bias_vl;
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
         const float l = logits[i];
         if (sigmoid) {   // (GLM-5.3: the arithmetic of glm5::route)
@@ -2406,10 +2410,11 @@ attnsplit::AttnSplitScratch split_scratch(cudaStream_t s, int heads) {
 void route_publish(const float* logits, const float* bias, int n, int k, int T, float route_scale,
                    const unsigned long long* vram, const float* x, int dim, int* idx, float* w,
                    unsigned long long* plan_ptr, Req* req, unsigned seq, cudaStream_t s, const float* bias_vl,
-                   unsigned vl, int na0, int na1, int sigmoid) {
+                   unsigned vl, int na0, int na1, int sigmoid, const float* bias_bos, unsigned bos) {
 #if defined(STRATA_METAL)
     // selection only: the prefetch schedule (req) is published by the CUDA kernel, and is turned on separately here
-    if (strata::dsv41::metal_host::route_publish(logits, bias, n, k, T, route_scale, vram, idx, w, plan_ptr,
+    if ((bias_bos == nullptr || bos == 0u) &&
+        strata::dsv41::metal_host::route_publish(logits, bias, n, k, T, route_scale, vram, idx, w, plan_ptr,
             vl != 0 ? bias_vl : nullptr, vl)) {
         // no prefetcher on the Mac path, so publish_kernel has no consumer: the selection is the whole job here
         (void) req; (void) seq; (void) na0; (void) na1; (void) x; (void) dim;
@@ -2421,7 +2426,8 @@ void route_publish(const float* logits, const float* bias, int n, int k, int T, 
         return;
     }
     strata_ds4_launch(route_publish_kernel, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                                           vl != 0 ? bias_vl : nullptr, vl, sigmoid);
+                                           vl != 0 ? bias_vl : nullptr, vl, sigmoid,
+                                           bos != 0 ? bias_bos : nullptr, bos);
     if (req != nullptr) strata_ds4_launch(publish_kernel, 1, 1, 0, s, req, T, seq, na0, na1);
 }
 void gate_f32(const float* W, const float* x, int n, int k, int T, float* y, int ldy, cudaStream_t s) {
@@ -2654,14 +2660,16 @@ void gemv_f32(const float* W, const float* x, int n, int k, int T, float* y, int
 }
 
 void route(const float* logits, const float* bias, int n, int k, int T, float route_scale, int* idx, float* w,
-           cudaStream_t s, const float* bias_vl, const VlBits* vl) {
+           cudaStream_t s, const float* bias_vl, const VlBits* vl, const float* bias_bos, const VlBits* bos) {
     static const VlBits none = {};
 #if defined(STRATA_METAL)
     // route_kernel on the Metal dispatch; the launch below is the fallback
-    if (strata::dsv41::metal_host::route(logits, bias, n, k, T, route_scale, idx, w, bias_vl, vl)) return;
+    if ((bias_bos == nullptr || bos == nullptr) &&
+        strata::dsv41::metal_host::route(logits, bias, n, k, T, route_scale, idx, w, bias_vl, vl)) return;
 #endif
     strata_ds4_launch(route_kernel, T, 512, 0, s, logits, bias, n, k, route_scale, idx, w, vl != nullptr ? bias_vl : nullptr,
-                                   vl != nullptr ? *vl : none);
+                                   vl != nullptr ? *vl : none, bos != nullptr ? bias_bos : nullptr,
+                                   bos != nullptr ? *bos : none);
 }
 
 void swiglu(const float* g, const float* u, int n, float lim, float* h, cudaStream_t s) {

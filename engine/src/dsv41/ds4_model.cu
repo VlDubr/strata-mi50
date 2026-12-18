@@ -930,7 +930,9 @@ struct Layer {
     float *q_norm = nullptr, *kv_norm = nullptr, *attn_norm = nullptr, *ffn_norm = nullptr, *c_norm = nullptr,
           *ik_norm = nullptr, *sink = nullptr, *hca_fn = nullptr, *hca_scale = nullptr, *hca_base = nullptr,
           *hcf_fn = nullptr, *hcf_scale = nullptr, *hcf_base = nullptr, *gate_bias = nullptr, *eg_w = nullptr,
-          *gate_bias_vl = nullptr;   // (the image tokens' routing bias, with the vision tower)
+          *gate_bias_vl = nullptr,   // (the image tokens' routing bias, with the vision tower)
+          *gate_bias_nb = nullptr,   // (SGLang PR #58929: non-BOS masked copy of gate_bias, -10000 on BOS-sink experts)
+          *gate_bias_vl_nb = nullptr;
     uint16_t* i_wproj = nullptr;
     float* gate_w = nullptr;   // the router's weights, F32 (DeepSeek's inference computes the gate in F32)
     uint8_t* win = nullptr;                     // [win] rows of kKvFp8 (kv_row_bytes)
@@ -1103,6 +1105,7 @@ struct WinPlan {
     int snap_t[kSnapN] = {}, snap_ix[kSnapN] = {};
     int eg_slot = -1;       // (a run of chunks, layer-major) the Engram rows' slot (-1: k % 2)
     unsigned vl = 0;        // (a window) bit t: token t is inside a picture's span (routed with the image bias)
+    unsigned bos = 0;       // (a window) bit t: token t == bos_tok (routed with unmasked gate_bias when non_bos_guard is on)
     // (--parallel, Impl::step_multi) rows of nrow conversations instead of a window of one: row t is conversation
     // rseq[t]'s token at position rpos[t] (0: a window of the bound conversation from p0)
     int nrow = 0;
@@ -1129,6 +1132,68 @@ static bool batch_attn_enabled() {
 #endif
     }();
     return on;
+}
+
+// Non-BOS MoE router guard for DeepSeek-V4.1-Flash-1214 (ported from SGLang PR #58929, vl_routing.py).
+// Masks the 22 BOS-spine massive-activation experts (0.143% of 15,360 routed experts across 19 layers in L15..L37;
+// L0..L14, L17, L19, L32, L36, and L38..L39 untouched) for all non-BOS tokens while keeping BOS (token_id == bos_tok)
+// bitwise untouched so attention sinks remain intact.
+static constexpr float kNonBosMaskPenalty = -10000.0f;
+
+static int non_bos_masked_experts(int il, int out[3]) {
+    switch (il) {
+        case 15: out[0] = 355; return 1;
+        case 16: out[0] = 3; return 1;
+        case 18: out[0] = 147; return 1;
+        case 20: out[0] = 180; return 1;
+        case 21: out[0] = 320; return 1;
+        case 22: out[0] = 121; return 1;
+        case 23: out[0] = 268; return 1;
+        case 24: out[0] = 339; return 1;
+        case 25: out[0] = 244; return 1;
+        case 26: out[0] = 170; return 1;
+        case 27: out[0] = 223; return 1;
+        case 28: out[0] = 7; return 1;
+        case 29: out[0] = 18; out[1] = 243; return 2;
+        case 30: out[0] = 50; return 1;
+        case 31: out[0] = 370; return 1;
+        case 33: out[0] = 332; return 1;
+        case 34: out[0] = 344; return 1;
+        case 35: out[0] = 282; out[1] = 316; out[2] = 364; return 3;
+        case 37: out[0] = 290; return 1;
+        default: return 0;
+    }
+}
+
+static bool has_dsv41_1214_tag(const std::string& s) {
+    auto is_dig = [](char ch) { return ch >= '0' && ch <= '9'; };
+    size_t pos = 0;
+    while ((pos = s.find("1214", pos)) != std::string::npos) {
+        const bool left_ok = pos == 0 || !is_dig(s[pos - 1]);
+        const bool right_ok = (pos + 4 >= s.size()) || !is_dig(s[pos + 4]);
+        if (left_ok && right_ok) return true;
+        pos += 4;
+    }
+    return false;
+}
+
+static bool resolve_non_bos_guard(const Geo& g, const std::string& pack_path, const char*& mode_out) {
+    mode_out = "auto";
+    if (g.glm5 || g.nl != 40 || g.n_exp != 384) return false;
+    const char* raw = std::getenv("DS4_NON_BOS_GUARD");
+    if (raw == nullptr || raw[0] == '\0') return has_dsv41_1214_tag(pack_path);
+    std::string m;
+    for (const char* p = raw; *p != '\0'; ++p) {
+        char c = *p;
+        if (c >= 'A' && c <= 'Z') c = (char) (c - 'A' + 'a');
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') m.push_back(c);
+    }
+    if (m == "0" || m == "off" || m == "false") { mode_out = "off"; return false; }
+    if (m == "1" || m == "on" || m == "true") { mode_out = "on"; return true; }
+    if (m == "auto") { mode_out = "auto"; return has_dsv41_1214_tag(pack_path); }
+    std::fprintf(stderr, "ds4: WARNING: unrecognized DS4_NON_BOS_GUARD='%s' (expected auto|on|off); using auto\n", raw);
+    mode_out = "auto";
+    return has_dsv41_1214_tag(pack_path);
 }
 
 }  // namespace
@@ -2807,6 +2872,22 @@ struct Model::Impl {
         }
         freqs_win = rope_freqs(g.rd, 0, g.rope_theta, g.factor, g.beta_fast, g.beta_slow);
         freqs_comp = rope_freqs(g.rd, g.orig_ctx, g.comp_theta, g.factor, g.beta_fast, g.beta_slow);
+        bos_tok = (int) pk.num("bos_token_id", 0);
+        {
+            const char* guard_mode = "auto";
+            non_bos_guard = resolve_non_bos_guard(g, o.pack, guard_mode);
+            if (!g.glm5 && g.nl == 40 && g.n_exp == 384) {
+                if (non_bos_guard)
+                    std::fprintf(stderr,
+                                 "ds4: non-BOS expert guard ON (mode=%s, 22 experts across 19 layers, bos_id=%d; "
+                                 "DS4_NON_BOS_GUARD=0 to disable)\n",
+                                 guard_mode, bos_tok);
+                else
+                    std::fprintf(stderr,
+                                 "ds4: non-BOS expert guard OFF (mode=%s; DS4_NON_BOS_GUARD=1 to force on)\n",
+                                 guard_mode);
+            }
+        }
 
         // devices
         int ndev = 0;
@@ -5396,6 +5477,24 @@ struct Model::Impl {
                       mat(d, P + "ffn.shared_experts.w2", l.s2, err, acct, mi, nm, false, l.il % nm) &&
                       mat(d, P + "ffn.shared_experts.w3", l.s3, err, acct, mi, nm, true, l.il % nm);
             if (!ok) return false;
+            if (non_bos_guard && !l.mtp) {
+                int mask_ids[3] = {};
+                const int nmask = non_bos_masked_experts(l.il, mask_ids);
+                if (nmask > 0) {
+                    auto make_masked = [&](const float* src_bias, float*& dst_bias) -> bool {
+                        if (!dalloc(d, dst_bias, (size_t) l.n_exp, err, acct)) return false;
+                        CK(cudaMemcpy(dst_bias, src_bias, (size_t) l.n_exp * sizeof(float), cudaMemcpyDeviceToDevice));
+                        const float pen = kNonBosMaskPenalty;
+                        for (int k = 0; k < nmask; ++k) {
+                            if (mask_ids[k] >= 0 && mask_ids[k] < l.n_exp)
+                                CK(cudaMemcpy(dst_bias + mask_ids[k], &pen, sizeof(float), cudaMemcpyHostToDevice));
+                        }
+                        return true;
+                    };
+                    if (!make_masked(l.gate_bias, l.gate_bias_nb)) return false;
+                    if (l.gate_bias_vl != nullptr && !make_masked(l.gate_bias_vl, l.gate_bias_vl_nb)) return false;
+                }
+            }
             l.sink += (size_t) l.ah0;
             for (int gi = 0; gi < l.ogn; ++gi)
                 if (!mat(d, A + "wo_a.slice." + std::to_string(l.og0 + gi), l.wo_a[gi], err, acct)) return false;
@@ -8281,6 +8380,8 @@ struct Model::Impl {
     VisionGeo vg;
     Glm5Vision gv;       // GLM-5.3's: its own tower (mmproj, projector glm5v)
     int img_tok = -1;
+    bool non_bos_guard = false;
+    int bos_tok = 0;
     std::string vision_err;              // why the tower did not load (pictures off), or empty
     std::vector<uint16_t> img_mark[3];   // image_start, image_newline, image_end: BF16 [dim]
     std::vector<Image> imgs;             // the pictures of the prompt being fed, by start
@@ -8457,6 +8558,20 @@ struct Model::Impl {
                 b.w[t >> 5] |= 1u << (t & 31);
                 any = true;
             }
+        return any;
+    }
+    // a chunk's BOS rows (route()'s bits when non_bos_guard is active); false: none
+    bool bos_bits(int64_t p0, int T, VlBits& b) const {
+        if (!non_bos_guard) return false;
+        std::memset(&b, 0, sizeof b);
+        bool any = false;
+        for (int t = 0; t < T && t < kVlRows; ++t) {
+            const size_t idx = (size_t) (p0 + t);
+            if (idx < toks.size() && toks[idx] == bos_tok) {
+                b.w[t >> 5] |= 1u << (t & 31);
+                any = true;
+            }
+        }
         return any;
     }
 
@@ -12424,12 +12539,18 @@ struct Model::Impl {
         hc_pre_norm(c.h, c.a_pre, l.ffn_norm, D, H, T, g.eps, c.x, s);
         x3::rows_f16(c.x, D, nullptr, T, D, c.x16, s);
         gemv_f32(l.gate_w, c.x, l.n_exp, D, T, c.glog, 1024, s);   // (F32 x: the token path's bits)
-        for (int r0 = 0; r0 < T; r0 += kVlRows) {   // (route()'s image bits cover kVlRows rows a call)
+        const bool nb_guard = !l.mtp && l.gate_bias_nb != nullptr;
+        const float* b_main = nb_guard ? l.gate_bias_nb : l.gate_bias;
+        const float* b_vl = (nb_guard && l.gate_bias_vl_nb != nullptr) ? l.gate_bias_vl_nb : l.gate_bias_vl;
+        const float* b_bos = nb_guard ? l.gate_bias : nullptr;
+        for (int r0 = 0; r0 < T; r0 += kVlRows) {   // (route()'s image/BOS bits cover kVlRows rows a call)
             const int nr = std::min(kVlRows, T - r0);
-            VlBits vb;
-            const bool vl = l.gate_bias_vl != nullptr && vl_bits(p0 + r0, nr, vb);
-            route(c.glog + (size_t) r0 * 1024, l.gate_bias, l.n_exp, l.k_exp, nr, g.route_scale,
-                  c.ridx + (size_t) r0 * kPicks, c.rw + (size_t) r0 * kPicks, s, l.gate_bias_vl, vl ? &vb : nullptr);
+            VlBits vb, bb;
+            const bool vl = b_vl != nullptr && vl_bits(p0 + r0, nr, vb);
+            const bool has_bos = nb_guard && bos_bits(p0 + r0, nr, bb);
+            route(c.glog + (size_t) r0 * 1024, b_main, l.n_exp, l.k_exp, nr, g.route_scale,
+                  c.ridx + (size_t) r0 * kPicks, c.rw + (size_t) r0 * kPicks, s, b_vl, vl ? &vb : nullptr,
+                  b_bos, has_bos ? &bb : nullptr);
         }
         const int n_vs = L0.pv_n + (int) L0.host_list.size();
         CK(cudaMemcpyAsync(l.vs_dev, l.vs_pin, (size_t) l.n_exp * 4, cudaMemcpyHostToDevice, s));   // (this member's)
@@ -14015,6 +14136,21 @@ struct Model::Impl {
         wp.vl = 0;
         for (int t = 0; t < T && !imgs.empty() && wp.nrow == 0; ++t)
             if (in_image(p0 + t)) wp.vl |= 1u << t;
+        wp.bos = 0;
+        if (non_bos_guard) {
+            for (int t = 0; t < T && t < kWin; ++t) {
+                int tk = -1;
+                if (wp.nrow > 0) {
+                    const SeqState& qs = sqs[(size_t) wp.rseq[t]];
+                    const size_t rp = (size_t) wp.rpos[t];
+                    if (rp < qs.toks.size()) tk = qs.toks[rp];
+                } else {
+                    const size_t idx = (size_t) (p0 + t);
+                    if (idx < toks.size()) tk = toks[idx];
+                }
+                if (tk == bos_tok) wp.bos |= 1u << t;
+            }
+        }
         if (wait_ring && wp.async) wait_ring_room(g.nl);
         // (a multi step's rows: plan-local carries, seeded from the shared cur_* so the rows read what the last window
         //  left but never write it back - the single conversation's window-to-window state stays its own, and pipelined
@@ -15888,12 +16024,17 @@ struct Model::Impl {
                 float* gl = d.glog_a + (size_t) (a - 1) * kWin * 1024;
                 gemv_f32(nx->gate_w, d.x, nx->n_exp, D, T, gl, 1024, s);   // (normed with the next layer's FFN
                                                                          // weights instead: the same hit rate)
-                route_ahead(gl, nx->gate_bias, nx->n_exp, m, T, use_mb ? reqs + slot : nullptr, (a - 1) * kAhead1, s);
+                const float* nx_bias = (!nx->mtp && nx->gate_bias_nb != nullptr && wp.bos == 0u) ? nx->gate_bias_nb : nx->gate_bias;
+                route_ahead(gl, nx_bias, nx->n_exp, m, T, use_mb ? reqs + slot : nullptr, (a - 1) * kAhead1, s);
                 na[a - 1] = m;
             }
-            route_publish(d.glog, l.gate_bias, l.n_exp, l.k_exp, T, g.route_scale, l.vram_tab, d.x, D, d.ridx, d.rw,
-                          d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, l.gate_bias_vl, l.mtp ? 0u : wp.vl, na[0],
-                          na[1], g.glm5 ? 1 : 0);
+            const bool nb_guard = !l.mtp && l.gate_bias_nb != nullptr;
+            const float* b_main = nb_guard ? l.gate_bias_nb : l.gate_bias;
+            const float* b_vl = (nb_guard && l.gate_bias_vl_nb != nullptr) ? l.gate_bias_vl_nb : l.gate_bias_vl;
+            const float* b_bos = nb_guard ? l.gate_bias : nullptr;
+            route_publish(d.glog, b_main, l.n_exp, l.k_exp, T, g.route_scale, l.vram_tab, d.x, D, d.ridx, d.rw,
+                          d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, b_vl, l.mtp ? 0u : wp.vl, na[0],
+                          na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u);
             if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
             swiglu(d.sg, d.su, T * FF, g.lim, d.sh, s);
             if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;
@@ -16013,11 +16154,16 @@ struct Model::Impl {
         static double ph[8] = {0}, ph_prev = 0; static long ph_n = 0;
         const double ph0 = phases ? now_ms() : 0.0;
         gemv_f32(l.gate_w, d.x, l.n_exp, D, T, d.glog, 1024, s);
-        VlBits vb = {};
+        VlBits vb = {}, bb = {};
         vb.w[0] = l.mtp ? 0u : wp.vl;
+        const bool nb_guard = !l.mtp && l.gate_bias_nb != nullptr;
+        bb.w[0] = nb_guard ? wp.bos : 0u;
+        const float* b_main = nb_guard ? l.gate_bias_nb : l.gate_bias;
+        const float* b_vl = (nb_guard && l.gate_bias_vl_nb != nullptr) ? l.gate_bias_vl_nb : l.gate_bias_vl;
+        const float* b_bos = nb_guard ? l.gate_bias : nullptr;
         if (g.glm5) glm5::route(d.glog, 1024, l.gate_bias, l.n_exp, l.k_exp, T, g.route_scale, d.ridx, d.rw, kPicks, s);
-        else route(d.glog, l.gate_bias, l.n_exp, l.k_exp, T, g.route_scale, d.ridx, d.rw, s, l.gate_bias_vl,
-                   vb.w[0] != 0 ? &vb : nullptr);
+        else route(d.glog, b_main, l.n_exp, l.k_exp, T, g.route_scale, d.ridx, d.rw, s, b_vl,
+                   vb.w[0] != 0 ? &vb : nullptr, b_bos, bb.w[0] != 0 ? &bb : nullptr);
         CK(cudaMemcpyAsync(h_idx, d.ridx, (size_t) T * kPicks * 4, cudaMemcpyDeviceToHost, s));
         CK(cudaMemcpyAsync(h_w, d.rw, (size_t) T * kPicks * 4, cudaMemcpyDeviceToHost, s));
         CK(cudaMemcpyAsync(h_x, d.x, (size_t) T * D * 4, cudaMemcpyDeviceToHost, s));

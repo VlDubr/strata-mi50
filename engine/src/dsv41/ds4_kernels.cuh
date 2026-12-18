@@ -110,7 +110,8 @@ struct VlBits {
     uint32_t w[kVlRows / 32];
 };
 void route(const float* logits, const float* bias, int n, int k, int T, float route_scale, int* idx, float* w,
-           cudaStream_t s, const float* bias_vl = nullptr, const VlBits* vl = nullptr);
+           cudaStream_t s, const float* bias_vl = nullptr, const VlBits* vl = nullptr,
+           const float* bias_bos = nullptr, const VlBits* bos = nullptr);
 
 /// h = silu(min(g, lim)) * clamp(u, -lim, lim)  (lim <= 0: no clamp); n values.
 void swiglu(const float* g, const float* u, int n, float lim, float* h, cudaStream_t s);
@@ -288,7 +289,8 @@ struct Resp {
 void route_publish(const float* logits, const float* bias, int n, int k, int T, float route_scale,
                    const unsigned long long* vram, const float* x, int dim, int* idx, float* w,
                    unsigned long long* plan_ptr, Req* req, unsigned seq, cudaStream_t s, const float* bias_vl = nullptr,
-                   unsigned vl = 0, int na0 = 0, int na1 = 0, int sigmoid = 0);
+                   unsigned vl = 0, int na0 = 0, int na1 = 0, int sigmoid = 0,
+                   const float* bias_bos = nullptr, unsigned bos = 0);
 /// gemv_f32 for the router's gate: a block a row (k a multiple of 1024, at most 4096; else gemv_f32).
 void gate_f32(const float* W, const float* x, int n, int k, int T, float* y, int ldy, cudaStream_t s);
 /// Lookahead: the m picks a later layer will likely make (its gate's logits on this layer's FFN input, the routing's
