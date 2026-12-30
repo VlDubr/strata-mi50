@@ -378,7 +378,12 @@ def audit_shared_kv_pool_sources(generate_src: str, *, require_all_sites: bool =
                 and "shared_kv_pick_window_victim(" in generate_src
                 and "pg[(size_t) pipe_skv_blocked]" in generate_src):
             errors.append("PIPE_VICTIM_SCOPE")
-        if not (generate_src.count("G.compact = true;") == 2
+        # Two transitions drop fixed padding. The MI50 path also builds the
+        # initial non-fixed group from active rows only, before the fit check.
+        unpadded = re.findall(r"G\.fixed = false;\s*G\.compact = true;", generate_src)
+        active_rows = generate_src.partition("G.hbase = pick * GS;")[2].partition("// Pre-launch SharedKvArena")[0]
+        if not (len(unpadded) == 2
+                and re.search(r"}\s*else\s*\{\s*G\.compact = true;\s*}", active_rows)
                 and ".batch_launch_selected(G.rows, G.S, G.hbase," in generate_src
                 and "const int b = G.rows[t];" in generate_src.partition("auto finish_group =")[2].partition("if (deferred ?")[0]
                 and "batch_repack_rows(" in generate_src):
@@ -452,6 +457,8 @@ class TestSharedKvPoolContract(unittest.TestCase):
             ("omit_pending_drain", "while (pipe_inflight() || pipe_skv_drain)", "while (pipe_inflight())",
              "PIPE_UPLOAD_LIFETIME"),
             ("omit_compaction", "G.compact = true;", "G.compact = false;", "PIPE_ROW_MAPPING"),
+            ("omit_active_row_compaction", "} else {\n                            G.compact = true;",
+             "} else {\n                            G.compact = false;", "PIPE_ROW_MAPPING"),
             ("lose_verdict_owner", "const int b = G.rows[t];\n                    BSlot& sl = bs[(size_t) b];\n                    if (!sl.active) continue;",
              "const int b = gi * GS + t;", "PIPE_ROW_MAPPING"),
             ("remove_pump_finish_release", "if (!sl.cached) release_slot_shared_kv(b);", "",
