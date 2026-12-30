@@ -139,11 +139,13 @@ size_t align256(size_t n) { return (n + 255) & ~(size_t) 255; }
 // host sees the flag up, so the kernel finds it up and never spins.  A wait kernel spinning on a device while its
 // thread goes on queueing the layer stalled that thread's first cuBLAS call behind it, and with it the other
 // devices' (two H100s, the IQ2_XS pack on a layer split: both threads stopped in cublasSgemm, hc_mix_chunk).
-void host_wait_at_least(const unsigned* flag, unsigned seq) {
+bool host_wait_at_least(const unsigned* flag, unsigned seq, const std::atomic<bool>* failed = nullptr) {
     for (int spin = 0; (int) (*(volatile const unsigned*) flag - seq) < 0; ++spin) {
+        if (failed && failed->load(std::memory_order_acquire)) return false;
         if (spin < 1000) std::this_thread::yield();
         else std::this_thread::sleep_for(std::chrono::microseconds(20));
     }
+    return true;
 }
 
 // part p of np of `whole` (a multiple of 128) in 128-blocks, as even as they go (whole / 128 % np parts a block more:
@@ -831,6 +833,7 @@ struct Chunk {
     cudaEvent_t bounds_ready = nullptr;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool reuse_enabled = false;
+    int reuse_after = 0;    // later chunks in other prompts that can use this stage's resident weights
     bool prompt_direct = false;
     int spec_k = -1, spec_il = -1, n_spec = 0;   // the likely items queued last: (chunk, layer), how many, from where
     size_t spec_begin = 0;
@@ -1109,9 +1112,12 @@ constexpr int kMaxL = 64;   // layers (the trunk's and the drafter's) a window p
 // mailbox seq of each layer (async: the device publishes its routing), the indexer's selection sizes and the candidate
 // blocks as each layer sees them, the window's hand-off seq
 struct WinPlan {
+    int prompt_seq = -1;     // parked host state for this whole prompt
+    int handoff_base = 0;    // previous prompts' chunks in the same pipeline
+    const std::atomic<bool>* failed = nullptr;
     bool par = false, async = false;
     unsigned win = 0;
-    int k = 0;              // (a run of chunks) the chunk's index: its hand-off slot k % 2
+    int k = 0;              // chunk within the current prompt, hand-off slot (handoff_base + k) % 2
     // (a run of chunks) the chunk's rows whose states before them the layers keep: row snap_t[i] into the layers'
     // snapshot set snap_ix[i], in row order
     int snap_n = 0;
@@ -4963,7 +4969,7 @@ struct Model::Impl {
     // original before run_vram. Speculative reads may be in flight already,
     // so only touch items appended by flow_rest, before their first pump.
     bool prompt_plan(Dev& d, Chunk& c, Layer& l, int k, const std::vector<int>& b, std::string& err) {
-        const int remaining = (int) c.fl_T.size() - k - 1;
+        const int remaining = (int) c.fl_T.size() - k - 1 + c.reuse_after;
         std::vector<int> spare, counts((size_t) l.n_exp, 0);
         for (int j = l.prompt_slots - 1; j >= 0; --j) {
             const int v = l.n_main - l.prompt_slots + j;
@@ -4992,22 +4998,26 @@ struct Model::Impl {
         return true;
     }
 
+    bool restore_prompt_stage(size_t di, std::string& err) {
+        if (!chunks[di] || !chunks[di]->fills) return true;
+        auto& c = *chunks[di];
+        Dev& d = devs[di];
+        CK(cudaSetDevice(d.id));
+        CK(cudaStreamSynchronize(c.cs));
+        CK(cudaStreamSynchronize(d.st));
+        for (int il : c.fl_layers) {
+            Layer& l = L[il];
+            for (int j = 0; j < l.prompt_slots; ++j)
+                if (l.reuse.owner(j) >= 0 && !prompt_restore(c, l, j, d.st, err)) return false;
+        }
+        return true;
+    }
+
     // Called after the device workers join, including cancellation, yield
     // and failed runs. No pending ring copy can outlive the restored weights.
     bool prompt_finish(std::string& err) {
-        for (size_t di = 0; di < chunks.size(); ++di) {
-            if (!chunks[di] || !chunks[di]->fills) continue;
-            auto& c = *chunks[di];
-            Dev& d = devs[di];
-            CK(cudaSetDevice(d.id));
-            CK(cudaStreamSynchronize(c.cs));
-            CK(cudaStreamSynchronize(d.st));
-            for (int il : c.fl_layers) {
-                Layer& l = L[il];
-                for (int j = 0; j < l.prompt_slots; ++j)
-                    if (l.reuse.owner(j) >= 0 && !prompt_restore(c, l, j, d.st, err)) return false;
-            }
-        }
+        for (size_t di = 0; di < chunks.size(); ++di)
+            if (!restore_prompt_stage(di, err)) return false;
         for (size_t di = 0; di < chunks.size(); ++di) {
             if (!chunks[di] || !chunks[di]->fills) continue;
             CK(cudaSetDevice(devs[di].id));
@@ -5434,7 +5444,7 @@ struct Model::Impl {
         // The last batch's release follows all direct reads in this layer.
         // Only inactive resident slots remain. Restore them on the copy
         // stream while the compute stream starts the next layer.
-        if (c.reuse_enabled && L0.prompt_slots && k + 1 == (int) c.fl_T.size()) {
+        if (c.reuse_enabled && !c.reuse_after && L0.prompt_slots && k + 1 == (int) c.fl_T.size()) {
             if (c.prompt_direct && le > lb) CK(cudaStreamWaitEvent(c.cs, c.ring_free[(le - 1) % R], 0));
             for (int j = 0; j < L0.prompt_slots; ++j)
                 if (L0.reuse.owner(j) >= 0 && !prompt_restore(c, L0, j, c.cs, err)) return false;
@@ -8792,13 +8802,14 @@ struct Model::Impl {
         return any;
     }
     // a chunk's BOS rows (route()'s bits when non_bos_guard is active); false: none
-    bool bos_bits(int64_t p0, int T, VlBits& b) const {
+    bool bos_bits(int64_t p0, int T, VlBits& b, int seq = -1) const {
         if (!non_bos_guard) return false;
+        const auto& history = seq < 0 ? toks : sqs[(size_t) seq].toks;
         std::memset(&b, 0, sizeof b);
         bool any = false;
         for (int t = 0; t < T && t < kVlRows; ++t) {
             const size_t idx = (size_t) (p0 + t);
-            if (idx < toks.size() && toks[idx] == bos_tok) {
+            if (idx < history.size() && history[idx] == bos_tok) {
                 b.w[t >> 5] |= 1u << (t & 31);
                 any = true;
             }
@@ -8812,7 +8823,7 @@ struct Model::Impl {
     // copies the repeats and keeps the new rows in the cache.  The rows are the file's bytes either way.
     // (rows: a multi step's - row t is conversation rows->rseq[t]'s token at rows->rpos[t], its look-back in that
     //  conversation's tokens, parked in sqs)
-    void eg_issue(int64_t p0, int T, int li, uint8_t* dst, EgBatch& b, const WinPlan* rows = nullptr) {
+    void eg_issue(int64_t p0, int T, int li, uint8_t* dst, EgBatch& b, const WinPlan* rows = nullptr, int seq = -1) {
         const int cols = (pk.eg_ngram - 1) * pk.eg_heads, hd = pk.eg_hd;
         const size_t per = (size_t) cols * (hd + hd / 32);
         b.clear();
@@ -8830,7 +8841,8 @@ struct Model::Impl {
             std::lock_guard<std::mutex> lk(eg_cache_mu);
             for (int t = 0; t < T; ++t) {
                 const int64_t p = rows != nullptr ? rows->rpos[t] : p0 + t;
-                const std::vector<int32_t>& ct = rows != nullptr ? sqs[(size_t) rows->rseq[t]].ctoks : ctoks;
+                const int sq = rows != nullptr ? rows->rseq[t] : seq;
+                const std::vector<int32_t>& ct = sq >= 0 ? sqs[(size_t) sq].ctoks : ctoks;
                 uint8_t* rd0 = dst != nullptr ? dst + (size_t) t * per : h_eg + ((size_t) li * eg_cap + t) * per;
                 uint8_t* scales = rd0 + (size_t) cols * hd;
                 if (ct[(size_t) p] < 0) {   // a picture's token: no rows (zeros: its gate adds nothing)
@@ -8956,9 +8968,9 @@ struct Model::Impl {
         st.eg_cache_cap = (int64_t) eg_cache.capacity();
     }
     // the chunked prompt path: rows of Engram layer `only` into dst, now (a helper thread, a chunk ahead)
-    void engram_rows(int64_t p0, int T, int only, uint8_t* dst) {
+    void engram_rows(int64_t p0, int T, int only, uint8_t* dst, int seq = -1) {
         EgBatch b;
-        eg_issue(p0, T, only, dst, b);
+        eg_issue(p0, T, only, dst, b, nullptr, seq);
         eg_finish(b);
     }
 
@@ -12511,6 +12523,13 @@ struct Model::Impl {
         Chunk& c = *chunks[(size_t) l.dev];
         cudaSetDevice(d.id);
         cudaStream_t s = d.st;
+        // Each stage may be executing a different conversation. Do not
+        // change the globally bound slot or the shared source pointers.
+        const SeqState* qstate = wp.prompt_seq < 0 ? nullptr : &sqs[(size_t) wp.prompt_seq];
+        const size_t qi = qstate ? (size_t) sq_base[(size_t) l.il] + mi : 0;
+        auto* window = qstate ? qstate->win[qi] : l.win;
+        auto* compress_kv = qstate ? qstate->c_kv[qi] : l.c_kv;
+        auto* compress_sc = qstate ? qstate->c_score[qi] : l.c_score;
         prof_mark(d, 0);
         const int nm = L0.nm;
         const int D = g.dim, H = g.hc, HD = g.hd, NHL = l.ahn, HQ = NHL * HD, OG = l.ogn, FF = l.ffn;
@@ -12567,7 +12586,7 @@ struct Model::Impl {
             finish(c.qr, T, g.q_lora, g.q_lora, fq, s);
             x3::rows_f16(c.qr, g.q_lora, nullptr, T, g.q_lora, c.qr16, s);
             // the window rows: the ring's (positions p0 - win ..) then the chunk's
-            ring_to_ext(l.win, c.ext, p0, g.win, HD, s);
+            ring_to_ext(window, c.ext, p0, g.win, HD, s);
             Finish fk;
             fk.w = l.kv_norm;
             fk.eps = g.eps;
@@ -12583,15 +12602,16 @@ struct Model::Impl {
             for (int i = 0; snap && i < wp.snap_n; ++i) {
                 uint8_t* sw = L0.snap_win[wp.snap_ix[i]];
                 if (sw == nullptr) continue;
-                CK(cudaMemcpyAsync(sw, l.win, (size_t) g.win * win_rb(), cudaMemcpyDeviceToDevice, s));
+                CK(cudaMemcpyAsync(sw, window, (size_t) g.win * win_rb(), cudaMemcpyDeviceToDevice, s));
                 if (wp.snap_t[i] > 0) ext_to_ring(c.ext, sw, p0, g.win, wp.snap_t[i], HD, s, nullptr);
             }
-            ext_to_ring(c.ext, l.win, p0, g.win, T, HD, s, nullptr);
+            ext_to_ring(c.ext, window, p0, g.win, T, HD, s, nullptr);
         }
         const uint8_t* ckv = nullptr;
         const long long ss = (long long) o.max_context + 64;
         if (l.ratio > 0) {
             Src& sr = srcs[(size_t) l.src];
+            auto* compressed = (qstate ? qstate->ckv[(size_t) l.src] : sr.ckv)[(size_t) l.dev];
             const int R = l.ratio;
             const int64_t g_first = p0 / R, g_end = (p0 + T) / R;
             const int ng = (int) std::max<int64_t>(0, g_end - g_first);
@@ -12610,18 +12630,19 @@ struct Model::Impl {
                         const int64_t ps = p0 + wp.snap_t[i];
                         for (int sl = 0; sl < R; ++sl) {
                             const int64_t q = ps - 1 - (((ps - 1 - sl) % R) + R) % R;
-                            const float* kv = q >= p0 ? c.ckr + (size_t) (q - p0) * HD : l.c_kv + (size_t) sl * HD;
-                            const float* sc = q >= p0 ? c.cgr + (size_t) (q - p0) * HD : l.c_score + (size_t) sl * HD;
+                            const float* kv = q >= p0 ? c.ckr + (size_t) (q - p0) * HD : compress_kv + (size_t) sl * HD;
+                            const float* sc = q >= p0 ? c.cgr + (size_t) (q - p0) * HD : compress_sc + (size_t) sl * HD;
                             CK(cudaMemcpyAsync(skv + (size_t) sl * HD, kv, (size_t) HD * 4, cudaMemcpyDeviceToDevice, s));
                             CK(cudaMemcpyAsync(ssc + (size_t) sl * HD, sc, (size_t) HD * 4, cudaMemcpyDeviceToDevice, s));
                         }
                     }
-                    compress_win(c.ckr, c.cgr, l.c_kv, l.c_score, R, (int) p0, T, HD, l.c_norm, g.eps, c.latent, s);
+                    compress_win(c.ckr, c.cgr, compress_kv, compress_sc, R, (int) p0, T, HD, l.c_norm, g.eps, c.latent, s);
                 }
             }
             const int clen_max = (int) ((p0 + T) / R);
             if (l.ix_src) {
                 Src& ks = srcs[(size_t) l.ik_src];
+                auto* keys = (qstate ? qstate->ik[(size_t) l.ik_src] : ks.ik)[(size_t) l.dev];
                 if (l.owns_k && ng > 0) {
                     x3::rows_f16(latent, HD, nullptr, ng, HD, c.lat16, s);
                     if (!gemm(d, c, l.i_wk, c.lat16, HD, ng, c.ikr, g.ix_hd, 0.0f, err)) return false;
@@ -12633,7 +12654,7 @@ struct Model::Impl {
                     fi.pos_step = R;
                     fi.freqs = freqs;
                     fi.quant = 3;
-                    fi.pdst = ks.ik[(size_t) l.dev] + (size_t) g_first * ik_rb();
+                    fi.pdst = keys + (size_t) g_first * ik_rb();
                     fi.pdst_stride = (long long) ik_rb();
                     finish(c.ikr, ng, g.ix_hd, g.ix_hd, fi, s);
                 }
@@ -12669,13 +12690,13 @@ struct Model::Impl {
                         if (l.uses_cand && (nlast + g.cand_blk - 1) / g.cand_blk > g.cand_topk) {
                             Rows cl = lim;
                             cl.gen = 2;
-                            index_score(c.iq, iw, ks.ik[(size_t) l.dev], g.ix_heads, g.ix_hd, na, g.cand_topk * g.cand_blk,
+                            index_score(c.iq, iw, keys, g.ix_heads, g.ix_hd, na, g.cand_topk * g.cand_blk,
                                         cd, (int) cand_stride(), g.cand_blk, cl, c.scores, ss, s);
                             Rows tr = lim;
                             tr.gen = 3;
                             topk(c.scores, ss, na, tr, cd, (int) cand_stride(), g.cand_blk, tk, (int) topk_stride(), s);
                         } else {
-                            index_score(c.iq, iw, ks.ik[(size_t) l.dev], g.ix_heads, g.ix_hd, na, nlast, nullptr, 0, 1,
+                            index_score(c.iq, iw, keys, g.ix_heads, g.ix_hd, na, nlast, nullptr, 0, 1,
                                         lim, c.scores, ss, s);
                             if (l.cand_src) {
                                 Rows cr = lim;
@@ -12695,14 +12716,15 @@ struct Model::Impl {
                 fc.pos_step = R;
                 fc.freqs = freqs;
                 fc.quant = 2;
-                fc.pdst = sr.ckv[(size_t) l.dev] + (size_t) g_first * ckv_rb();
+                fc.pdst = compressed + (size_t) g_first * ckv_rb();
                 fc.pdst_stride = (long long) ckv_rb();
                 finish(const_cast<float*>(latent), ng, HD, HD, fc, s);
-                if (mi == 0 && sr.remote) {   // the new rows for the other groups' readers (slot k % 2, once
-                    const int slot = wp.k % 2;  // they took the chunk before last's)
-                    if (wp.k >= 2)
+                if (mi == 0 && sr.remote) {   // the new rows for the other groups' readers
+                    const int slot = (wp.handoff_base + wp.k) % 2;
+                    if (wp.handoff_base + wp.k >= 2)
                         for (int r : sr.readers) {
-                            host_wait_at_least(sr.x_ack + ((size_t) slot * devs.size() + r) * 32, wp.win - 2);
+                            if (!host_wait_at_least(sr.x_ack + ((size_t) slot * devs.size() + r) * 32, wp.win - 2,
+                                                    wp.failed)) return false;
                             wait_flags(sr.x_ack + ((size_t) slot * devs.size() + r) * 32, 1, 32, wp.win - 2, s);
                         }
                     Xfer x;
@@ -12710,8 +12732,11 @@ struct Model::Impl {
                     x.dst[0] = sr.stage(slot);
                     x.bytes[0] = (size_t) ng * ckv_rb();
                     x.n = 1;
-                    if (l.owns_k && srcs[(size_t) l.ik_src].ik[(size_t) l.dev] != nullptr) {
-                        x.src[1] = srcs[(size_t) l.ik_src].ik[(size_t) l.dev] + (size_t) g_first * ik_rb();
+                    const auto* remote_keys = l.owns_k
+                        ? (qstate ? qstate->ik[(size_t) l.ik_src] : srcs[(size_t) l.ik_src].ik)[(size_t) l.dev]
+                        : nullptr;
+                    if (remote_keys != nullptr) {
+                        x.src[1] = remote_keys + (size_t) g_first * ik_rb();
                         x.dst[1] = sr.stage(slot) + x_cap() * ckv_rb();
                         x.bytes[1] = (size_t) ng * ik_rb();
                         x.n = 2;
@@ -12720,7 +12745,7 @@ struct Model::Impl {
                     sr.x_prev[slot] = wp.win;   // (win_seq shared with the windows: their putters wait on this too)
                 }
             }
-            ckv = sr.ckv[(size_t) l.dev];
+            ckv = compressed;
         }
         if (kv_only) return true;
         prof_mark(d, 7);
@@ -12792,7 +12817,7 @@ struct Model::Impl {
             const int nr = std::min(kVlRows, T - r0);
             VlBits vb, bb;
             const bool vl = b_vl != nullptr && vl_bits(p0 + r0, nr, vb);
-            const bool has_bos = nb_guard && bos_bits(p0 + r0, nr, bb);
+            const bool has_bos = nb_guard && bos_bits(p0 + r0, nr, bb, wp.prompt_seq);
             route(c.glog + (size_t) r0 * 1024, b_main, l.n_exp, l.k_exp, nr, g.route_scale,
                   c.ridx + (size_t) r0 * kPicks, c.rw + (size_t) r0 * kPicks, s, b_vl, vl ? &vb : nullptr,
                   b_bos, has_bos ? &bb : nullptr);
@@ -12905,7 +12930,10 @@ struct Model::Impl {
             }
             static const bool ustat = std::getenv("DS4_UNPICKED_STAT") != nullptr;
             if (ustat && !l.mtp) g_unpicked_stat.add(T, n_picked, l.n_exp);
-            st.experts += (int64_t) T * l.k_exp;
+            {
+                std::lock_guard<std::mutex> lk(prof_mu);
+                st.experts += (int64_t) T * l.k_exp;
+            }
             if (c.flow && wp.k + 1 == (int) c.fl_T.size() &&
                 (devs.size() == 1 || std::getenv("DS4_WARM_GB") != nullptr)) {   // see warm_after
                 const int w = std::min(T, kWarmRows);
@@ -12995,6 +13023,12 @@ struct Model::Impl {
     // two deep, each slot reused once its readers acknowledged it), the streamed experts' copies running ahead across
     // layers and chunks
     struct Run {
+        int prompt_seq = -1;
+        int handoff_base = 0, event_base = 0;
+        int reuse_chunks = 0;   // pooled weight cache lifetime, zero for independent runs
+        std::function<bool(int, int)> allow_chunk;   // stop at the same chunk on every device
+        const std::atomic<bool>* failed = nullptr;
+        std::vector<Check> saved;    // workers write disjoint layer ranges, before reusing snapshot scratch
         std::vector<int64_t> p0;
         std::vector<int> T;
         std::vector<unsigned> seq;
@@ -13172,6 +13206,8 @@ struct Model::Impl {
         cudaSetDevice(d.id);
         cudaStream_t s = d.st;
         const int D = g.dim, H = g.hc, nk = (int) run.T.size();
+        const SeqState* qstate = run.prompt_seq < 0 ? nullptr : &sqs[(size_t) run.prompt_seq];
+        const auto& history = qstate ? qstate->toks : toks;
         Streamer S;
         const int B = std::max(1, c.ring_n / Chunk::kParts);
         if (c.flow) {   // (the flow decides its streams as the layers route; nothing planned here)
@@ -13192,9 +13228,14 @@ struct Model::Impl {
             c.spec_k = c.spec_il = -1;
             c.wait_ms = 0;
             c.it_file = c.it_ram = c.it_spec = c.it_spec_unused = c.it_lc = 0;
-            c.wire = c.hits = c.fills = c.restores = c.copies = 0;
-            c.reuse_enabled = !c.lm && run.yoco < 0 && nk >= 4;
-            if (c.reuse_enabled)
+            // All the streams of this stage were drained above. The only
+            // reusable state is the local expert mapping. Never carry token
+            // positions, routing bounds or KV across prompt boundaries.
+            const bool first = run.handoff_base == 0;
+            if (first) c.wire = c.hits = c.fills = c.restores = c.copies = 0;
+            c.reuse_after = run.reuse_chunks ? run.reuse_chunks - run.event_base - nk : 0;
+            c.reuse_enabled = !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
+            if (c.reuse_enabled && (first || !run.reuse_chunks))
                 for (int il : c.fl_layers) {
                     Layer& l = L[il];
                     if (l.prompt_slots) l.reuse.reset(l.n_exp, l.prompt_slots);
@@ -13260,7 +13301,7 @@ struct Model::Impl {
         auto read_eg = [this, &c, &run, &egs, eg_per](int k) {
             if (k >= 2) cudaEventSynchronize(c.eg_ev[k % 2]);
             for (int li : egs)
-                engram_rows(run.p0[(size_t) k], run.T[(size_t) k], li, c.eg_host[k % 2] + (size_t) li * c.C * eg_per);
+                engram_rows(run.p0[(size_t) k], run.T[(size_t) k], li, c.eg_host[k % 2] + (size_t) li * c.C * eg_per, run.prompt_seq);
         };
         std::future<void> eg_next;
         if (!egs.empty()) eg_next = std::async(std::launch::async, read_eg, 0);
@@ -13274,14 +13315,20 @@ struct Model::Impl {
                         std::this_thread::sleep_for(std::chrono::microseconds(100));
                     }
             }
+            if (run.allow_chunk && !run.allow_chunk(di, k)) return halt_end(di, err);
             if (!chunk_go(k)) return halt_end(di, err);   // (a Stop: the chunks every device reaches are done)
             const int64_t p0 = run.p0[(size_t) k];
-            const int T = run.T[(size_t) k], slot = k % 2;
+            const int transport = run.handoff_base + k;
+            const int T = run.T[(size_t) k], slot = transport % 2;
             const bool last_k = k + 1 == nk;
             if (!egs.empty()) {   // chunk k's rows ready, chunk k + 1's on their way
                 const double te = now_ms();
                 eg_next.get();
-                if (d.mi == 0) st.engram_ms += now_ms() - te;
+                if (d.mi == 0) {
+                    const double elapsed = now_ms() - te;
+                    std::lock_guard<std::mutex> lk(prof_mu);
+                    st.engram_ms += elapsed;
+                }
                 if (k + 1 < nk) eg_next = std::async(std::launch::async, read_eg, k + 1);
             }
             WinPlan wp;
@@ -13289,6 +13336,9 @@ struct Model::Impl {
             wp.async = true;
             wp.win = run.seq[(size_t) k];
             wp.k = k;
+            wp.prompt_seq = run.prompt_seq;
+            wp.handoff_base = run.handoff_base;
+            wp.failed = run.failed;
             run.snaps(p0, T, wp);
             bool started = false;
             std::vector<char> got(srcs.size(), 0);
@@ -13304,7 +13354,7 @@ struct Model::Impl {
                     if (il == 0) {
                         if (k >= 2) CK(cudaEventSynchronize(c.emb_ev[slot]));
                         for (int t = 0; t < T; ++t)
-                            std::memcpy(c.emb_host[slot] + (size_t) t * D, emb_row(p0 + t, toks[(size_t) (p0 + t)]),
+                            std::memcpy(c.emb_host[slot] + (size_t) t * D, emb_row(p0 + t, history[(size_t) (p0 + t)]),
                                         (size_t) D * 2);
                         CK(cudaMemcpyAsync(c.emb, c.emb_host[slot], (size_t) T * D * 2, cudaMemcpyHostToDevice, s));
                         CK(cudaEventRecord(c.emb_ev[slot], s));
@@ -13319,7 +13369,7 @@ struct Model::Impl {
                         init_pre(c.pre, T, s);
                     } else {
                         Chunk& a = *chunks[(size_t) L[(size_t) il - 1].dev];
-                        host_wait_at_least(a.hand_flag[slot], wp.win);
+                        if (!host_wait_at_least(a.hand_flag[slot], wp.win, run.failed)) return false;
                         xfer_get(chunk_xfer(a.hand[slot], c, T, false), a.hand_flag[slot], wp.win, s);
                         set_flag(a.hand_ack + ((size_t) slot * 8 + mi) * 32, wp.win, s);
                     }
@@ -13329,21 +13379,23 @@ struct Model::Impl {
                     got[(size_t) sidx] = 1;
                     Src& sr = srcs[(size_t) sidx];
                     if (L[(size_t) sr.layer].grp == L0.grp) continue;
+                    auto* local_kv = (qstate ? qstate->ckv[(size_t) sidx] : sr.ckv)[(size_t) di];
+                    auto* local_ik = (qstate ? qstate->ik[(size_t) sidx] : sr.ik)[(size_t) di];
                     const int64_t g_first = p0 / sr.ratio;
                     const int ng = (int) std::max<int64_t>(0, (p0 + T) / sr.ratio - g_first);
                     Xfer x;
-                    if (ng > 0 && sr.ckv[(size_t) di] != nullptr) {
+                    if (ng > 0 && local_kv != nullptr) {
                         x.src[x.n] = sr.stage(slot);
-                        x.dst[x.n] = sr.ckv[(size_t) di] + (size_t) g_first * ckv_rb();
+                        x.dst[x.n] = local_kv + (size_t) g_first * ckv_rb();
                         x.bytes[x.n++] = (size_t) ng * ckv_rb();
                     }
-                    if (ng > 0 && sr.ik[(size_t) di] != nullptr) {
+                    if (ng > 0 && local_ik != nullptr) {
                         x.src[x.n] = sr.stage(slot) + x_cap() * ckv_rb();
-                        x.dst[x.n] = sr.ik[(size_t) di] + (size_t) g_first * ik_rb();
+                        x.dst[x.n] = local_ik + (size_t) g_first * ik_rb();
                         x.bytes[x.n++] = (size_t) ng * ik_rb();
                     }
                     if (x.n > 0) {
-                        host_wait_at_least(sr.flag(slot), wp.win);
+                        if (!host_wait_at_least(sr.flag(slot), wp.win, run.failed)) return false;
                         xfer_get(x, sr.flag(slot), wp.win, s);
                     }
                     set_flag(sr.x_ack + ((size_t) slot * devs.size() + di) * 32, wp.win, s);   // (taken, or none)
@@ -13364,17 +13416,18 @@ struct Model::Impl {
                 const bool last = il + 1 == g.nl || L[(size_t) il + 1].grp != L0.grp;
                 if (last && mi == 0 && il + 1 < g.nl) {   // the hand-off, once the next group took the chunk before last
                     const int nnext = L[(size_t) il + 1].nm;
-                    if (k >= 2) {
+                    if (transport >= 2) {
                         for (int m = 0; m < nnext; ++m)
-                            host_wait_at_least(c.hand_ack + ((size_t) slot * 8 + m) * 32, wp.win - 2);
+                            if (!host_wait_at_least(c.hand_ack + ((size_t) slot * 8 + m) * 32, wp.win - 2, run.failed)) return false;
                         wait_flags(c.hand_ack + (size_t) slot * 8 * 32, nnext, 32, wp.win - 2, s);
                     }
                     xfer_put(chunk_xfer(c.hand[slot], c, T, true), c.hand_flag[slot], wp.win, d.xcnt, s);
                 }
             }
-            if (di == head_dev && (size_t) k < chunk_done.size()) {
-                CK(cudaEventRecord(chunk_done[(size_t) k], s));
-                chunk_rec[(size_t) k].store(1, std::memory_order_release);
+            const size_t event = (size_t) (run.event_base + k);
+            if (di == head_dev && event < chunk_done.size()) {
+                CK(cudaEventRecord(chunk_done[event], s));
+                chunk_rec[event].store(1, std::memory_order_release);
             }
             if (d.grp == devs[(size_t) head_dev].grp) {   // the head group: each member its share of the logits
                 if (logits_all) {   // every row's logits (tests): the head over the chunk's rows, 16 at a time
@@ -14037,6 +14090,253 @@ struct Model::Impl {
         return yl;
     }
 
+    bool prepare_prompt_events(size_t count, std::string& err) {
+        CK(cudaSetDevice(devs[(size_t) head_dev].id));
+        while (chunk_done.size() < count) {
+            cudaEvent_t e = nullptr;
+            CK(cudaEventCreateWithFlags(&e, cudaEventDisableTiming));
+            chunk_done.push_back(e);
+        }
+        chunk_rec.reset(new std::atomic<int>[chunk_done.size()]);
+        for (size_t i = 0; i < chunk_done.size(); ++i) chunk_rec[i].store(0);
+        return true;
+    }
+
+    bool ensure_prompt_snapshots(size_t count, std::string& err) {
+        for (int il = 0; il < g.nl && count > 0; ++il) {
+            Layer& l = L[(size_t) il];
+            Dev& d = devs[(size_t) l.dev];
+            for (size_t i = 0; i < count; ++i) {
+                if (l.snap_win[i] == nullptr && !dalloc(d, l.snap_win[i], (size_t) g.win * win_rb(), err)) return false;
+                if (l.c_kv == nullptr) continue;
+                if (!l.snap_kv[i] && !dalloc(d, l.snap_kv[i], (size_t) l.ratio * g.hd, err)) return false;
+                if (!l.snap_sc[i] && !dalloc(d, l.snap_sc[i], (size_t) l.ratio * g.hd, err)) return false;
+            }
+        }
+        return true;
+    }
+
+    std::vector<float> batch_logits;
+
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+    // Each device owns its layers' snapshot scratch. Copy it out before
+    // starting another prompt, without waiting for the downstream stages.
+    bool finish_prompt_stage(int di, Run& run, float* row, std::string& err) {
+        Dev& d = devs[(size_t) di];
+        CK(cudaSetDevice(d.id));
+        if (di == head_dev)
+            CK(cudaMemcpyAsync(row, d.logits, (size_t) g.vocab * sizeof(float), cudaMemcpyDeviceToHost, d.st));
+        for (size_t il = 0; il < L.size(); ++il)
+            if (L[il].dev == di)
+                for (size_t j = 0; j < run.saved.size(); ++j)
+                    if (!snap_layer(run.saved[j], il, (int) j, err)) return false;
+        CK(cudaStreamSynchronize(d.st));
+        CK(cudaStreamSynchronize(chunks[(size_t) di]->cs));
+        return true;
+    }
+
+    bool prompt_batch(const std::vector<int>& seq, const std::vector<const int*>& ids,
+                      const std::vector<int>& lengths,
+                      const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
+                      const std::function<bool(int)>& stopped,
+                      const std::function<void(int, int)>& report, std::string& err) {
+        const size_t nr = seq.size();
+        if (nr < 2 || nr > sqs.size() || ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
+            pipe_active || g.glm5 || g.dim != 5120 || g.nl != 40 || g.n_mtp || devs.size() != 4 ||
+            groups.size() != devs.size() || workers.size() != devs.size() || chunks.size() != devs.size() ||
+            o.expert_cache || prof_on || !imgs.empty() || chunk <= 0 || yoco_layer() >= 0 ||
+            L.front().dev != 0 || head_nm() != 1) return false;
+        for (const auto& c : chunks)
+            if (!c || !c->flow || c->borrow || c->lm) return false;
+        for (const Layer& l : L)
+            if (l.nm != 1 || l.pv_n != l.n_slots) return false;
+
+        // Validate the entire group before changing any conversation. Keep
+        // chunk sizes, expert order and restore positions identical to a
+        // standalone feed. Only transfer slots span prompt boundaries.
+        std::vector<Run> runs(nr);
+        std::atomic<bool> failed{false};
+        std::unique_ptr<std::atomic<int>[]> dispatch(new std::atomic<int>[nr]);
+        size_t max_snaps = 0;
+        int events = 0;
+        for (size_t i = 0; i < nr; ++i) {
+            const int n = lengths[i], s = seq[i];
+            if (s < 0 || s >= (int) sqs.size() || seq_pos(s) != 0 || !ids[i] ||
+                std::find(seq.begin(), seq.begin() + i, s) != seq.begin() + i ||
+                n < std::max(2, chunk_min) || n > o.max_context || !pick_path(n) ||
+                inner[i].size() >= (size_t) kSnapN) return false;
+            for (int j = 0; j < n; ++j)
+                if (ids[i][j] < 0 || ids[i][j] >= g.vocab) return false;
+            Run& r = runs[i];
+            dispatch[i].store(0);
+            // Positive values count chunks committed to the pipeline. A
+            // negative value encodes -(count + 1) at a cancellation boundary.
+            // A lagging stage must still consume every committed transfer.
+            r.allow_chunk = [&, i](int di, int k) {
+                if (k == 0) return true;
+                if (di == 0) {
+                    const bool take = !failed.load() && (!stopped || !stopped((int) i));
+                    dispatch[i].store(take ? k + 1 : -k - 1, std::memory_order_release);
+                    return take;
+                }
+                for (;;) {
+                    const int d = dispatch[i].load(std::memory_order_acquire);
+                    if (d < 0) return k < -d - 1;
+                    if (d > k) return true;
+                    if (failed.load()) return false;
+                    std::this_thread::sleep_for(std::chrono::microseconds(100));
+                }
+            };
+            r.prompt_seq = s;
+            r.failed = &failed;
+            r.event_base = events;
+            const int nc = (n + chunk - 1) / chunk, per = (n + nc - 1) / nc;
+            for (int x = 0; x < n; x += per) {
+                r.p0.push_back(x);
+                r.T.push_back(std::min(per, n - x));
+            }
+            events += (int) r.T.size();
+            r.seq.resize(r.T.size());
+            for (const auto& m : inner[i]) {
+                if (m.first <= (r.snap_pos.empty() ? 0 : r.snap_pos.back()) || m.first >= n - 1) return false;
+                r.snap_pos.push_back(m.first);
+            }
+            r.snap_pos.push_back(n - 1);
+            max_snaps = std::max(max_snaps, r.snap_pos.size());
+            r.saved.resize(r.snap_pos.size());
+            for (size_t j = 0; j < r.saved.size(); ++j) {
+                r.saved[j].pos = r.snap_pos[j];
+                r.saved[j].win.resize(L.size());
+                r.saved[j].comp.resize(2 * L.size());
+            }
+        }
+
+        flow_used.store(true);
+        std::lock_guard<std::mutex> warm_lk(warm_mu);
+        warm_end();
+        plan_streams();
+        if (!ensure_prompt_snapshots(max_snaps, err) || !prepare_prompt_events(events, err)) return false;
+        // Mutable expert caches and tensor splits were excluded above.
+        // On cancellation prompt_finish restores even the last skipped row's
+        // outstanding slots after all workers have joined.
+        if (env_tri("DS4_PROMPT_CARRY") == 1)
+            for (Run& r : runs) r.reuse_chunks = events;
+        batch_logits.resize(nr * g.vocab);
+        n_logits = 1;
+        logits_all = prof_chunk = run_yields = halted = false;
+        halt.store(false);
+        yielding.store(false);
+        {
+            std::lock_guard<std::mutex> lk(halt_mu);
+            halt_k = INT_MAX;
+            halt_seen = -1;
+        }
+        const int bound = sq_bound;
+        seq_park();
+        for (size_t i = 0; i < nr; ++i) {
+            SeqState& q = sqs[(size_t) seq[i]];
+            q.toks.assign(ids[i], ids[i] + lengths[i]);
+            q.ctoks.resize(lengths[i]);
+            for (int j = 0; j < lengths[i]; ++j) q.ctoks[j] = ctok(j, q.toks[j]);
+        }
+        const double t0 = now_ms();
+        std::vector<std::string> errors(devs.size());
+        const unsigned base = win_seq;
+        win_seq += events;
+        for (size_t di = 0; di < devs.size(); ++di)
+            workers[di]->submit([&, di] {
+                int next = 0;
+                for (size_t i = 0; i < nr && !failed.load(); ++i) {
+                    Run& r = runs[i];
+                    // Only the first stage allocates the transfer tickets.
+                    // It may reclaim an unissued suffix at a chunk boundary.
+                    if (di == 0) {
+                        if (stopped && stopped((int) i)) {
+                            dispatch[i].store(-1, std::memory_order_release);
+                            continue;
+                        }
+                        r.handoff_base = next;
+                        for (auto& ticket : r.seq) ticket = base + ++next;
+                        dispatch[i].store(1, std::memory_order_release);
+                    } else {
+                        while (!dispatch[i].load(std::memory_order_acquire) && !failed.load())
+                            std::this_thread::sleep_for(std::chrono::microseconds(100));
+                        if (failed.load() || dispatch[i].load() == -1) continue;
+                    }
+                    const bool ok = run_dev_chunks((int) di, r, errors[di]);
+                    if (!ok && errors[di] == kHalted && !failed.load()) {
+                        // halt_end drained speculative reads and both GPU
+                        // streams. Restore this stage before its next row.
+                        if (di == 0) next = r.handoff_base - dispatch[i].load() - 1;
+                        errors[di].clear();
+                        if (restore_prompt_stage(di, errors[di])) continue;
+                    }
+                    if (!ok || !finish_prompt_stage((int) di, r, batch_logits.data() + i * g.vocab, errors[di])) {
+                        failed.store(true);
+                        break;
+                    }
+                }
+            });
+        std::vector<size_t> seen(nr);
+        for (;;) {
+            bool all = true;
+            for (auto& w : workers) all = all && w->idle();
+            if (all) break;
+            for (size_t i = 0; report && i < nr; ++i) {
+                const Run& r = runs[i];
+                while (seen[i] + 1 < r.T.size()) {
+                    const size_t k = seen[i], event = r.event_base + k;
+                    if (!chunk_rec[event].load(std::memory_order_acquire) ||
+                        cudaEventQuery(chunk_done[event]) != cudaSuccess) break;
+                    ++seen[i];
+                    if (!stopped || !stopped((int) i)) report((int) i, (int) r.p0[k] + r.T[k]);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        seq_unpark();
+        if (!prompt_finish(err) || failed.load()) {
+            for (const auto& e : errors) if (err.empty() && !e.empty()) err = e;
+            gpu_reset_err_ = err = "prompt pipeline failed: " + err;
+            return false;
+        }
+        st.layer_ms += now_ms() - t0;
+        eg_stats();
+        for (size_t i = 0; i < nr; ++i) {
+            if (dispatch[i].load() < 0) {
+                if (std::getenv("DS4_CHUNK_LOG"))
+                    std::fprintf(stderr, "ds4 prompt cancelled: %d tokens, %d of %zu chunks dispatched\n",
+                                 lengths[i], -dispatch[i].load() - 1, runs[i].T.size());
+                continue;
+            }
+            seq_bind(seq[i]);
+            pos = lengths[i];
+            st.tokens += lengths[i];
+            cache_tick(lengths[i]);
+            Run& r = runs[i];
+            for (size_t j = 0; j < inner[i].size(); ++j)
+                if (Check* dst = mark_room(inner[i][j].first, inner[i][j].second)) {
+                    r.saved[j].shared = dst->shared;
+                    r.saved[j].used = dst->used;
+                    *dst = std::move(r.saved[j]);
+                }
+            ck[1] = std::move(r.saved.back());
+        }
+        seq_bind(bound);
+        if (std::getenv("DS4_FLOW_STATS")) {
+            for (size_t di = 0; di < chunks.size(); ++di) {
+                const Chunk& c = *chunks[di];
+                std::fprintf(stderr, "ds4 batch transfers, CUDA%d: requests %zu, H2D %llu bytes, %llu copies, "
+                                     "%llu local hits, %llu fills, %llu restores\n",
+                             devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
+                             (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
+            }
+        }
+        cache_settle();
+        return true;
+    }
+#endif
+
     // n tokens at positions pos .. in chunks of equal size (at most `chunk`), pipelined over the groups; the logits of
     // the last min(logits_rows, 16) rows (logits_rows > 16: a run of one chunk, every row's into chunk_logits)
     // after: a piece of a longer prompt, its tokens still to come in later feeds (the skip's kept rows are the prompt's last).
@@ -14110,30 +14410,11 @@ struct Model::Impl {
         if (inner != nullptr)
             for (const auto& m : *inner) run.snap_pos.push_back(m.first);
         if (snap_slot >= 0) run.snap_pos.push_back(pos + n - 1);
-        for (int il = 0; il < g.nl && !run.snap_pos.empty(); ++il) {
-            Layer& l = L[(size_t) il];
-            Dev& d = devs[(size_t) l.dev];
-            for (size_t i = 0; i < run.snap_pos.size(); ++i) {
-                if (l.snap_win[i] == nullptr && !dalloc(d, l.snap_win[i], (size_t) g.win * win_rb(), err)) return false;
-                if (l.c_kv != nullptr && l.snap_kv[i] == nullptr &&
-                    (!dalloc(d, l.snap_kv[i], (size_t) l.ratio * g.hd, err) ||
-                     !dalloc(d, l.snap_sc[i], (size_t) l.ratio * g.hd, err)))
-                    return false;
-            }
-        }
+        if (!ensure_prompt_snapshots(run.snap_pos.size(), err)) return false;
         const int T_last = run.T.back();
         n_logits = logits_all ? 0 : std::min(logits_rows, T_last);
         const double tl = now_ms();
-        {   // each chunk's end on the head device, for the progress reports
-            cudaSetDevice(devs[(size_t) head_dev].id);
-            while (chunk_done.size() < run.T.size()) {
-                cudaEvent_t e = nullptr;
-                CK(cudaEventCreateWithFlags(&e, cudaEventDisableTiming));
-                chunk_done.push_back(e);
-            }
-            chunk_rec.reset(new std::atomic<int>[chunk_done.size()]);
-            for (size_t i = 0; i < chunk_done.size(); ++i) chunk_rec[i].store(0);
-        }
+        if (!prepare_prompt_events(run.T.size(), err)) return false;
         prof_chunk = prof_on && !prof_sync_on;   // (DS4_PROF_SYNC: the decode profile only; the prompt events hang the driver)
         const bool lm = lm_begin(run);
         struct LmEnd {   // (every way out: its host memory freed once the device is done with it)
@@ -14353,29 +14634,33 @@ struct Model::Impl {
         return true;
     }
 
-    // the state before position `at` from the layers' snapshot set ix (the drafter's blocks: as they are - the next
-    // feed seeds them again from its own rows, past this position)
+    // Copy one layer into a pre-sized checkpoint. Each stage writes only
+    // its local layers, on the same stream that recorded the snapshot.
+    bool snap_layer(Check& ckp, size_t i, int ix, std::string& err) {
+        Layer& l = L[i];
+        Dev& dv = devs[(size_t) l.dev];
+        CK(cudaSetDevice(dv.id));
+        const bool kept = !l.mtp && l.snap_win[ix] != nullptr;
+        ckp.win[i].resize((size_t) g.win * win_rb());
+        CK(cudaMemcpyAsync(ckp.win[i].data(), kept ? l.snap_win[ix] : l.win, ckp.win[i].size(),
+                           cudaMemcpyDeviceToHost, dv.st));
+        if (l.c_kv) {
+            ckp.comp[2 * i].resize((size_t) l.ratio * g.hd);
+            ckp.comp[2 * i + 1].resize((size_t) l.ratio * g.hd);
+            CK(cudaMemcpyAsync(ckp.comp[2 * i].data(), kept && l.snap_kv[ix] ? l.snap_kv[ix] : l.c_kv,
+                               ckp.comp[2 * i].size() * 4, cudaMemcpyDeviceToHost, dv.st));
+            CK(cudaMemcpyAsync(ckp.comp[2 * i + 1].data(), kept && l.snap_sc[ix] ? l.snap_sc[ix] : l.c_score,
+                               ckp.comp[2 * i + 1].size() * 4, cudaMemcpyDeviceToHost, dv.st));
+        }
+        return true;
+    }
+
     bool snap_check(Check& ckp, int64_t at, int ix, std::string& err) {
         ckp.pos = at;
         ckp.win.resize(L.size());
         ckp.comp.resize(L.size() * 2);
-        for (size_t i = 0; i < L.size(); ++i) {
-            Layer& l = L[i];
-            Dev& dv = devs[(size_t) l.dev];
-            cudaSetDevice(dv.id);
-            const bool kept = !l.mtp && l.snap_win[ix] != nullptr;
-            ckp.win[i].resize((size_t) g.win * win_rb());
-            CK(cudaMemcpyAsync(ckp.win[i].data(), kept ? l.snap_win[ix] : l.win, ckp.win[i].size(),
-                               cudaMemcpyDeviceToHost, dv.st));
-            if (l.c_kv) {
-                ckp.comp[2 * i].resize((size_t) l.ratio * g.hd);
-                ckp.comp[2 * i + 1].resize((size_t) l.ratio * g.hd);
-                CK(cudaMemcpyAsync(ckp.comp[2 * i].data(), kept && l.snap_kv[ix] ? l.snap_kv[ix] : l.c_kv,
-                                   ckp.comp[2 * i].size() * 4, cudaMemcpyDeviceToHost, dv.st));
-                CK(cudaMemcpyAsync(ckp.comp[2 * i + 1].data(), kept && l.snap_sc[ix] ? l.snap_sc[ix] : l.c_score,
-                                   ckp.comp[2 * i + 1].size() * 4, cudaMemcpyDeviceToHost, dv.st));
-            }
-        }
+        for (size_t i = 0; i < L.size(); ++i)
+            if (!snap_layer(ckp, i, ix, err)) return false;
         for (Dev& dv : devs) {
             cudaSetDevice(dv.id);
             CK(cudaStreamSynchronize(dv.st));
@@ -17504,6 +17789,34 @@ bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::
     if (ok) p.path_done(now_ms() - t0);   // (windows, when pick_path chose them)
     return ok;
 }
+bool Model::feed_prompt_batch(const std::vector<int>& seq, const std::vector<const int*>& ids,
+                              const std::vector<int>& lengths,
+                              const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
+                              const std::function<bool(int)>& stopped,
+                              const std::function<void(int, int)>& progress, std::string& err) {
+    if (p_->gpu_dirty(err)) return false;
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err);
+#else
+    return false;
+#endif
+}
+
+bool Model::select_prompt_row(int row, std::string& err) {
+    Impl& p = *p_;
+    if (p.gpu_dirty(err)) return false;
+    if (row < 0 || (size_t) row >= p.batch_logits.size() / p.g.vocab) {
+        err = "invalid prompt row";
+        return false;
+    }
+    Dev& d = p.devs[(size_t) p.head_dev];
+    CK(cudaSetDevice(d.id));
+    CK(cudaMemcpyAsync(d.logits, p.batch_logits.data() + (size_t) row * p.g.vocab,
+                       (size_t) p.g.vocab * sizeof(float), cudaMemcpyHostToDevice, d.st));
+    p.n_logits = 1;
+    return true;
+}
+
 bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
                        const std::vector<std::pair<int64_t, bool>>& inner, std::string& err) {
     if (p_->gpu_dirty(err)) return false;

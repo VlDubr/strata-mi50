@@ -30,6 +30,7 @@
 #include "ds4_launch.h"   // ds4_dbg
 #include "ds4_evt.hpp"
 #include "ds4_marks.hpp"
+#include "ds4_pick_rule.hpp"
 #include "ds4_model.hpp"
 #include "ds4_experts_rule.hpp"
 #include "ds4_os.hpp"
@@ -1704,6 +1705,39 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         P.continued = continued;
         return true;
     };
+    // Both the single prompt path and each row of a prompt batch finish
+    // here with that conversation bound. A STOP never resets a neighbour.
+    const auto finish_read = [&](const Req& r, const std::string& tag, const Prompt& P, bool ok,
+                                 bool stopped, const std::string& err) {
+        m.set_images({});
+        if (inject_fatal_now()) die_gpu_fatal("injected (DS4_INJECT_FATAL): an illegal memory access was encountered");
+        if (!ok && gpu_fatal_text(err)) die_gpu_fatal(err);
+        if (stopped) {
+            const size_t from = P.from;
+            const bool back = from > 0 && m.restore((int64_t) from) && (size_t) m.pos() == from;
+            if (!back) {
+                check_gpu_clean();
+                reset_or_die();
+                held.clear();
+            }
+            std::fprintf(stderr, "ds4 serve: stopped while reading the prompt of %zu tokens, after %.0f ms%s\n",
+                         r.ids.size(), now_ms() - P.t0, back ? "; the conversation before it is kept" : "");
+            std::printf("DONE%s 0 %zu %.1f 0.0 cancel 0 0 %zu 0 0\n", tag.c_str(), r.ids.size(), now_ms() - P.t0,
+                        back ? from : (size_t) 0);
+            std::fflush(stdout);
+            return false;
+        }
+        if (!ok) {
+            std::fprintf(stderr, "ds4: %s\n", err.c_str());
+            std::printf("ERR%s %s\n", tag.c_str(), err.c_str());
+            std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
+            std::fflush(stdout);
+            reset_or_die();
+            held.clear();
+            return false;
+        }
+        return true;
+    };
     // the prompt's next `piece` tokens (or the rest): PP lines every 64 tokens, restore points kept on the way, the last
     // token with a checkpoint before it.  `yield_fn`: the model ends a run of chunks early at a chunk every stage reaches
     // once it says true (Model::set_yield) and the piece returns with the prompt not all read.  false: the request ended
@@ -1825,33 +1859,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         m.set_cancel(nullptr);
         m.set_progress(nullptr);   // (its lambda reads this call's locals)
         if (ok && !stopped && done < total) return true;   // (a piece: more to read)
-        m.set_images({});
-        if (inject_fatal_now()) die_gpu_fatal("injected (DS4_INJECT_FATAL): an illegal memory access was encountered");
-        if (!ok && gpu_fatal_text(err)) die_gpu_fatal(err);
-        if (stopped || (!ok && m.cancelled())) {
-            const bool back = from > 0 && m.restore((int64_t) from) && (size_t) m.pos() == from;
-            if (!back) {
-                check_gpu_clean();
-                reset_or_die();
-                held.clear();
-            }
-            std::fprintf(stderr, "ds4 serve: stopped while reading the prompt of %zu tokens, after %.0f ms%s\n",
-                         total, now_ms() - t0, back ? "; the conversation before it is kept" : "");
-            std::printf("DONE%s 0 %zu %.1f 0.0 cancel 0 0 %zu 0 0\n", tag.c_str(), r.ids.size(), now_ms() - t0,
-                        back ? from : (size_t) 0);
-            std::fflush(stdout);
-            return false;
-        }
-        if (!ok) {
-            std::fprintf(stderr, "ds4: %s\n", err.c_str());
-            std::printf("ERR%s %s\n", tag.c_str(), err.c_str());
-            std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
-            std::fflush(stdout);
-            reset_or_die();
-            held.clear();
-            return false;
-        }
-        return true;
+        return finish_read(r, tag, P, ok, stopped || (!ok && m.cancelled()), err);
     };
     const auto prompt_end = [&](Prompt& P) {
         held = std::move(P.pics);
@@ -2009,8 +2017,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // STOP <rid> ends that request, a bare STOP every one.  Each request runs in one of the n conversations the model
     // holds (Model::seq_bind): the idle one whose state its prompt reuses the most, else an empty one, else the least
     // recently used (whose conversation is set aside first with STRATA_DS4_SLOT_KEEP, as one conversation's is).  A new
-    // request's prompt - its pictures too - is read while the others wait; then each running request writes a token a
-    // step.  A request alone decodes in its rounds as with one conversation (DSpark's drafts); two or more go through
+    // request's prompt is read on admission unless it can share a run of chunks or it reads in pieces. Then each
+    // running request writes a token a step. A request alone decodes in rounds (DSpark's drafts); two or more go through
     // Model::step_multi - a token of each through the model together, no drafts.
     if (multi) {
         struct Act {
@@ -2056,6 +2064,29 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                                                (size_t) env_count("STRATA_DS4_READ_PIECE", 1)
                                                          : (size_t) m.feed_unit();
         const int read_rounds = env_count("STRATA_DS4_READ_ROUNDS", glm_piece > 0 ? 64 : 1);
+        // Fresh text prompts can share a pipeline run. Keep admission and
+        // checkpoint selection on the engine thread, as for individual reads.
+        const bool prompt_batch = env_count("STRATA_DS4_PROMPT_BATCH", 0) == 1 && !read_pieces && !glm_piece &&
+                                  m.prompt_chunk() > 0 && m.pipeline_stages() == 4 && m.dim() == 5120 &&
+                                  std::getenv("DS4_LAST_WINDOW") == nullptr;
+        const char* wait_ms = std::getenv("STRATA_DS4_PROMPT_BATCH_MS");
+        const int collect_ms = wait_ms ? std::clamp(std::atoi(wait_ms), 0, 250) : 50;
+        // One chunk per prompt can fill the pipeline just as well as many.
+        // Match the ordinary flow threshold, including the operator override.
+        const int batch_min = std::max(2, strata::ds4::prompt_flow_min(std::getenv("DS4_PICK_MIN")));
+        const auto batch_candidate = [&](const Act& a) {
+            if (!prompt_batch || a.P.from || a.P.next_cut || a.r.ids.size() < (size_t) batch_min ||
+                a.r.ids.size() > (size_t) m.feed_unit()) return false;
+            if (a.P.cuts.empty()) return true;
+            // Shared prefixes need prefix_keep at their boundary. Preserve
+            // that path and any explicit choice to split at restore points.
+            std::vector<int64_t> rel;
+            for (const auto& cut : a.P.cuts) {
+                if (cut.shared) return false;
+                rel.push_back(cut.pos);
+            }
+            return m.marks_inside((int) a.r.ids.size(), rel);
+        };
         // the reader's lines posted and taken: one waiting, a prompt read alone yields to it
         std::atomic<long long> lines_posted{0};
         long long lines_taken = 0;
@@ -2063,6 +2094,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         double busy_t1 = 0;
         long long busy_n = 0, busy_io = -1;
         strata::ds4::Stats busy_s;
+        const auto start_monitor = [&] {
+            busy_t1 = now_ms();
+            busy_n = 0;
+            busy_s = m.stats();
+            busy_io = io_read_bytes();
+        };
         std::string err;
         std::fprintf(stderr, "maya ds4 serve: %d conversations at once (--parallel): GEN needs rid=<id>; STOP <rid>\n",
                      nseq);
@@ -2490,7 +2527,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             while (at != read_line.end() && one_piece(*at)) ++at;
             read_line.insert(at, a);
         };
-        // a GEN line into a free conversation: its prompt begun, and read in turn (arrival, or with pictures: whole now)
+        // A GEN line into a free conversation, read now or queued in read_line.
         const auto admit = [&](const std::string& ln) {
             const bool geni = ln.rfind("GENI ", 0) == 0;
             auto a = std::make_unique<Act>();
@@ -2538,7 +2575,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             a->seq = best;
             a->reading = true;
-            if (!read_pieces || !a->P.pics.empty()) {   // (pictures: the prompt whole now)
+            if ((!read_pieces || !a->P.pics.empty()) && (geni || !batch_candidate(*a))) {
                 read_turn(*a, r.ids.size(), false);
                 if (a->ended) {
                     in.forget(rid);
@@ -2546,13 +2583,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 }
             }
             seq_rid[(size_t) best] = rid;
-            if (acts.empty()) {
-                busy_t1 = now_ms();
-                busy_n = 0;
-                busy_s = m.stats();
-                busy_io = io_read_bytes();
+            if (acts.empty()) start_monitor();
+            if (a->reading) {
+                if (prompt_batch) read_line.push_back(a.get());
+                else join_read(a.get());
             }
-            if (a->reading) join_read(a.get());
             acts.push_back(std::move(a));
         };
         // the loop's events (ds4_evt.hpp, Project Maya #587), run one at a time on this thread: the reader's lines, then the
@@ -2581,6 +2616,65 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (!a->done) read_turn(*a, alone ? a->r.ids.size() : read_piece, alone);
             if (a->reading && !a->done) read_line.push_back(a);
         };
+        const auto read_batch = [&] {
+            std::vector<Act*> batch;
+            while (!read_line.empty()) {
+                Act* a = read_line.front();
+                read_line.pop_front();
+                if (in.stopped(a->r.rid)) read_turn(*a, 0, false);
+                else batch.push_back(a);
+            }
+            if (batch.size() < 2) {
+                for (Act* a : batch) read_turn(*a, a->r.ids.size(), false);
+                return;
+            }
+            std::vector<int> seq, lengths;
+            std::vector<const int*> ids;
+            std::vector<std::vector<std::pair<int64_t, bool>>> inner;
+            for (const Act* a : batch) {
+                seq.push_back(a->seq);
+                ids.push_back(a->r.ids.data());
+                lengths.push_back((int) a->r.ids.size());
+                inner.emplace_back();
+                for (const auto& cut : a->P.cuts) inner.back().emplace_back(cut.pos, cut.shared);
+            }
+            const auto stopped = [&](int row) { return in.stopped(batch[(size_t) row]->r.rid); };
+            const auto progress = [&](int row, int done) {
+                const Act& a = *batch[(size_t) row];
+                const double ms = now_ms() - a.P.t0;
+                std::printf("PP %lld %d %zu %.1f %.1f 0\n", a.r.rid, done, a.r.ids.size(), ms,
+                            ms > 0 ? 1000.0 * done / ms : 0.0);
+                std::fflush(stdout);
+            };
+            std::string failure;
+            bind(seq.front());   // set aside any pictures held by a conversation outside this text batch
+            const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure);
+            check_gpu_clean();
+            if (std::getenv("DS4_CHUNK_LOG"))
+                std::fprintf(stderr, "ds4 prompt batch: %zu requests, %lld tokens, %s\n", batch.size(),
+                             std::accumulate(lengths.begin(), lengths.end(), 0LL),
+                             ok ? "completed" : failure.empty() ? "fallback" : "failed");
+            if (!ok && failure.empty()) {   // unsupported layout, no state changed
+                for (Act* a : batch) read_turn(*a, a->r.ids.size(), false);
+                return;
+            }
+            for (size_t i = 0; i < batch.size(); ++i) {
+                Act& a = *batch[i];
+                bind(a.seq);
+                std::string why = failure;
+                const bool cancel = stopped((int) i);
+                const bool ready = ok && !cancel && m.select_prompt_row((int) i, why);
+                if (!ready && !cancel && why.empty()) why = "missing prompt logit row";
+                if (!finish_read(a.r, " " + std::to_string(a.r.rid), a.P, ready, cancel, why)) {
+                    a.ended = a.done = true;
+                    continue;
+                }
+                a.P.done = a.r.ids.size();
+                a.P.next_cut = a.P.cuts.size();
+                progress((int) i, lengths[i]);
+                start_answer(a);
+            }
+        };
         std::function<void()> settle;
         // the next turn: a piece once the rounds since the last one are due while a prompt is being read, else a round
         // while an answer runs
@@ -2588,11 +2682,28 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (turn_queued || acts.empty()) return;
             turn_queued = true;
             eng.add([&] {
+                if (prompt_batch && !read_line.empty()) {
+                    // This turn remains queued while pumping line events.
+                    // Nested settle() cannot enqueue another turn. Use a
+                    // single deadline, even when requests arrive one by one.
+                    const double until = read_line.front()->P.t0 + collect_ms;
+                    while (!quit && !read_line.empty() && read_line.size() == acts.size() &&
+                           acts.size() < (size_t) nseq) {
+                        const double left = until - now_ms();
+                        if (left <= 0 || !eng.pump((int) std::ceil(left))) break;
+                    }
+                }
                 turn_queued = false;
+                if (acts.empty()) return;
                 const bool answering = std::any_of(acts.begin(), acts.end(),
                                                    [](const std::unique_ptr<Act>& a) { return !a->reading; });
                 if (!read_line.empty() && (!answering || rounds >= read_rounds)) {
-                    read_turn_next(answering);
+                    if (prompt_batch) {
+                        read_batch();
+                        // As for a single read on admission, start measuring decode
+                        // after the initial prefill, including a one-request batch.
+                        if (!answering && !busy_n) start_monitor();
+                    } else read_turn_next(answering);
                     rounds = 0;
                 } else if (answering) {
                     round_turn();
