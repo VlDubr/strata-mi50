@@ -28,7 +28,13 @@ __device__ __forceinline__ uint32_t ldu16(const void* p) {
 }
 template <int T>
 __device__ __forceinline__ void stage_load(const uint8_t* __restrict__ row, int s, int hi, SRaw& r) {
-    if constexpr (T == kIQ4_NL) {   // 32-value blocks of 18 bytes: the step is blocks 2 s and 2 s + 1
+    if constexpr (T == kQ1_0) {   // 128-value blocks of 18 bytes: 2 steps of 64 values per block (fp16 d + 16 sign bytes)
+        const uint8_t* b = row + (size_t) (s >> 1) * 18;
+        const uint2 q = ldu64(b + 2 + 8 * (s & 1));
+        r.w[0] = q.x, r.w[1] = q.y;
+        r.w[2] = ldu16(b);
+        (void) hi;
+    } else if constexpr (T == kIQ4_NL) {   // 32-value blocks of 18 bytes: the step is blocks 2 s and 2 s + 1
         const uint8_t* b0 = row + (size_t) (2 * s) * 18;
         const uint2 qa = ldu64(b0 + 2 + 8 * hi), qb = ldu64(b0 + 18 + 2 + 8 * hi);
         r.w[0] = qa.x, r.w[1] = qa.y, r.w[2] = qb.x, r.w[3] = qb.y;
@@ -92,7 +98,14 @@ template <int T, int TT>
 __device__ __forceinline__ void step_dec(const SRaw& r, int s, int hi, const uint32_t* tab, int& c0, int& c1, float& sc) {
     constexpr int sub = TT >> 1, ks = TT & 1;
     const int p = 2 * ks + hi;
-    if constexpr (T == kIQ2_XXS) {
+    if constexpr (T == kQ1_0) {
+        const uint32_t bits8 = (r.w[sub] >> (8 * p)) & 255u;
+        c0 = q10_signs4(bits8);
+        c1 = q10_signs4(bits8 >> 4);
+        sc = hf(r.w[2]);
+        (void) s;
+        (void) tab;
+    } else if constexpr (T == kIQ2_XXS) {
         const uint2 g = ((const uint2*) tab)[(r.w[2 * sub] >> (8 * p)) & 255u];
         const uint32_t a1 = r.w[2 * sub + 1];
         const uint32_t sg = ksigns8(a1 >> (7 * p));

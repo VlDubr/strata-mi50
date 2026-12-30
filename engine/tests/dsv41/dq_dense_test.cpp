@@ -22,10 +22,10 @@
 //   dq_dense_test [--reps N] [--shape KxN,KxN] (repeat path) [--device N] [--type 14,13,...|all] [--kernel new|old|default|all] [--path rows,mv,f16,gguf,gemm] [--quick]
 // Prints one RESULT line per (type, path, kernel) and "SUMMARY ... fails=N"; the exit code is 1 when anything failed.
 // A kernel that dies with a sticky device error ends the process: run one --type and --kernel a process (run_dq_test.sh does).
-#include "../../src/dsv41/ds4_iq.cuh"
+#include "../../src/dsv41_mi50/ds4_iq.cuh"
 #include "strata/dsv41/hip_or_cuda.h"   // HIP names on a HIP build, the CUDA runtime otherwise
 #if defined(DQ_TEST_GGUF) || defined(DQ_TEST_GEMM)
-#include "../../src/dsv41/ds4_gguf.cuh"
+#include "../../src/dsv41_mi50/ds4_gguf.cuh"
 #endif
 #if defined(DQ_TEST_GEMM)
 #if defined(__HIP_PLATFORM_AMD__) || defined(__HIPCC__)

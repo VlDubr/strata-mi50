@@ -759,7 +759,7 @@ __global__ void __launch_bounds__(kCols) win_combine_kernel(const KWin a) {
 __global__ void win_wait_kernel(const unsigned* p, unsigned v) {
     if (threadIdx.x != 0) return;
     while (*(volatile const unsigned*) p != v) {
-#if (defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700) || defined(STRATA_USE_HIP)
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
         __nanosleep(200);
 #endif
     }

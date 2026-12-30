@@ -24,12 +24,16 @@
 namespace strata::ds4 {
 
 struct Options {
-    std::string pack;                 // <model>/maya-ds4
+    std::string pack;                 // <model>/maya-ds4 (optional when --model is used)
+    std::string model;                // Direct-GGUF path: single .gguf, split shard, or directory of .gguf shards
+    std::string engram;               // optional Direct-GGUF Engram path: BF16 safetensors dir/files, Q8_0 GGUF, or IQ4_NL GGUF
+    std::string engram_meta;          // optional GGUF carrying Engram hash metadata
+    std::string dspark_gguf;          // optional Direct-GGUF DSpark-3 file (arch=dflash)
+    std::string mmproj;               // optional Direct-GGUF Vision tower file (deepseek41v)
     int64_t max_context = 32768;
     std::vector<int> gpus;            // empty: every visible GPU
+    std::string gpu_mode = "split";   // "split" (layer-split) or "peer" (GPU 0 dense/KV + GPU 1+ parallel expert tier)
     int64_t reserve_mib = 600;        // VRAM left free on each GPU
-    int prompt_ring = 0;              // --prompt-ring N: GLM-5.3 prompts: VRAM slots a GPU for the CPU lane's experts (needs --ram-stripe); 0: the lane computes them
-    std::string ram_stripe;           // --ram-stripe A,B: where the RAM's regions end, in GiB; the CPU lane's experts striped over them
     bool vram_experts_auto = true;    // (Metal: no --vram-experts given: the share the anonymous-memory cap leaves - metal_expert_cap)
     double vram_experts = 1.0;        // the share of the expert budget to use (tests: less, so the CPU lane works)
     // the CPU lane's threads: 0 a thread a physical core, or where the host offers it the performance cores or one
@@ -67,7 +71,11 @@ struct Options {
     // CPU lane's experts streamed to the GPUs a chunk at a time instead of computed on the host; 0: windows of 16;
     // -1: 2048, or 8192 with the experts read in place (every chunk streams them all from the files)
     int prefill_chunk = -1;
+    // decode windows recorded into CUDA graphs, a few layers a graph, instead of launched kernel by kernel (WindowGraphs,
+    // ds4_model.cu): the same kernels in the same order.  One NVIDIA GPU, one host thread, no streamed experts; else ignored
+    bool decode_graphs = false;
     bool vision = true;               // the vision tower (the checkpoint's vision.* / aligner.*), when it has one
+    std::string vision_mode = "auto"; // "auto" (CPU on discrete <22 GiB, GPU on >=22 GiB/UMA), "gpu", or "cpu"
     bool vision_only = false;         // (tests) load the vision tower alone: encode_image() and nothing else
     // --serve on a discrete GPU (--vision-resident: not): the tower waits in host memory and takes its ~320 MiB of graphics memory
     // for a picture turn only, out of what --reserve-mib keeps free (it stays on the card when the reserve is too small for it)
@@ -221,34 +229,15 @@ public:
     /// The drafter for n conversations (2 or more, distinct) in one pass: draft()'s drafts and confidences for each
     /// conversation seqs[i] after its token ys[i] (the drafter's argmax), the blocks' rows through the DSpark blocks
     /// together.  can_draft_multi: whether these conversations fit one pass (their blocks in a window, each its
-    /// block's room in its context); else each drafts alone with draft().  max_k (optional): conversation i drafts at
-    /// most max_k[i] tokens (its whole block when null); the head, the markov chains and the confidences run for the
-    /// kept rows only.
+    /// block's room in its context); else each drafts alone with draft().
     bool can_draft_multi(const int* seqs, int n) const;
-    int read_piece_rows() const;   // a prompt's rows a stage in a piece when it reads beside answers (0: it does not by default)
-    bool spec_together() const;   // several conversations' rows can be verify windows (GLM-5.3: a conversation alone drafts)
     bool draft_multi(const int* seqs, const int* ys, int n, std::vector<std::vector<int>>& drafts,
-                     std::vector<std::vector<float>>& conf, std::string& err, const int* max_k = nullptr);
+                     std::vector<std::vector<float>>& conf, std::string& err);
     bool verify_multi(int i, const std::vector<int>& drafts, float temperature, float top_p, int top_k, float min_p,
                       uint64_t seed, uint64_t counter, int& accepted, int& next, std::string& err);
     int verify_max() const;   // the rows a window or a multi step takes at most
 
-    /// Continuous cross-step multi-GPU pipelined decode (Stage 2B, TP=1, non-spec, up to 4 disjoint cohorts in flight).
-    bool can_pipe_multi() const;
-    bool pipe_multi_enter(std::string& err);
-    bool step_multi_begin(int slot, int r0, const int* seqs, const int* tokens, int n, std::string& err);
-    bool step_multi_finish(int slot, std::string& err);
-    /// sample_multi_pipe() and pipe_multi_logits() share one sampling stream and the penalty / pick buffers: call them
-    /// one at a time from a single thread - never concurrently, and never re-enter before the previous call returns.
-    int sample_multi_pipe(int slot, int i, float temperature, float top_p, int top_k, float min_p,
-                          uint64_t seed, uint64_t counter);
-    bool pipe_multi_logits(int slot, std::vector<float>& out);
-    bool pipe_multi_release(int slot, std::string& err);
-    bool pipe_multi_leave(std::string& err);
-
     void reset();
-    /// True when an unrecoverable GPU drain or reset failure left device state unconfirmed; `err` explains why.
-    bool gpu_dirty(std::string& err) const;
     /// The post-prompt cache settle run on a thread of its own while the server waits for its next request (WP-8's option 1):
     /// the swap rounds of cache_settle without the store preload, stopped early when `cancel` goes true.  `done` is set when
     /// the thread has nothing left to do.  Only one such run at a time; the caller joins the thread after setting cancel.
@@ -281,7 +270,7 @@ public:
     uint64_t slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at = -1);
     /// `data` (a slot's bytes) back into the model: the state at the slot's position n_pos, as slot_save took it -
     /// what a prompt that continues the slot's tokens reads on from (the caller checked the tokens are a prefix).
-    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr);
+    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err);
     /// What a saved conversation must match: this engine's version, this model's geometry and files and the drafter's
     /// blocks - a slot naming anything else is not this model's state (a file's .meta says so; slot_load refuses).
     std::string slot_identity() const;
@@ -299,6 +288,7 @@ public:
     void vision_idle();
     /// True when the tower holds no graphics memory between picture turns.
     bool vision_lazy() const;
+    bool is_tight_vram() const;   // true on single discrete CUDA GPU <= 17 GiB
 
     void save_profile() const;
     const Stats& stats() const;

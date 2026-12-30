@@ -1,7 +1,7 @@
 // tests/dsv41/glm5_kernels_test.cu - GLM-5.3-Flash's device kernels against plain double-precision references: the KDA
 // conv and recurrence across two windows (the state carried over), the batched Q8_0 product, the pool, the sparse attention
 // with its tail, and the router.  Needs a GPU, no model.
-#include "../../src/dsv41/glm5_kernels.cuh"
+#include "../../src/dsv41_mi50/glm5_kernels.cuh"
 
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>

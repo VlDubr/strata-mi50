@@ -1,14 +1,7 @@
-"""Pictures for DeepSeek-V4.1-Flash through the engine's OWN vision tower (strata-dsv41 --vision on, the default).
+"""Pictures for DeepSeek-V4.1-Flash-1214 through the engine's OWN vision tower (`strata-dsv41 --mmproj ...`).
 
-The Qwen engines get pictures from a separate reader process (strata-vision): it turns a picture into embeddings and the server writes
-those into the file a `GENI` line names.  strata-dsv41 carries its own 319 MiB tower, so the server only has to
-  1. decode each picture to RGB and bring it to a size the tower takes (both sides a multiple of 42 = patch 14 x merge 3, at most
-     `vision.max_image_tokens` image tokens, at least `vision.min_pixels` pixels),
-  2. put one run of image tokens into the prompt where the template wrote its single `<｜deepseek_image｜>` placeholder: the run is
-     n_h * (n_w + 1) + 2 positions long (the picture's rows, a newline marker per row, the start and end markers), and
-  3. write the pictures into the file of a `GENI` line (`DSI1`: int32 count, then per picture int64 start, int32 width, int32 height
-     and its height x width x 3 RGB bytes), which the engine reads and encodes on its own GPU.
-Decoding needs Pillow (the server asks for it by name when it is missing).  Nothing here starts a process or touches a GPU.
+Supports both direct-GGUF `--mmproj` (`mmproj-Q8_0.gguf` / `mmproj-BF16.gguf`) and legacy `--pack` (`ds4.txt`),
+with CPU (0 VRAM) default on < 22 GB discrete cards, GPU default on >= 24 GB / UMA, and explicit `--vision-mode cpu|gpu`.
 """
 from __future__ import annotations
 
@@ -19,11 +12,8 @@ import struct
 import tempfile
 from pathlib import Path
 
-#: The picture formats Pillow is allowed to open (docs/DETAILS.md: JPEG, PNG, WebP, GIF, BMP, TIFF, AVIF; a phone's MPO file
-#: is opened by the JPEG entry).  Pillow picks the decoder from the file's first bytes, never from its name or the client's
-#: Content-Type, so without this list a crafted JPEG 2000 (GHSA-78g4-xqwv-q3g8: OpenJPEG heap overflow in Pillow
-#: 11.1.0 to 12.3.0) or any other rarely used decoder was reachable from a picture request.  Pillow 13 has the fix;
-#: Python 3.10 stays on 12.3.0, and this list keeps that install out of the decoder too.
+from strata_control import dsv41_family as fam
+
 PICTURE_FORMATS = ("JPEG", "PNG", "GIF", "BMP", "WEBP", "TIFF", "AVIF")
 
 PATCH = 14
@@ -61,7 +51,7 @@ def vision_wanted(args) -> bool:
 
 
 def span_length(width: int, height: int, patch: int = PATCH, merge: int = MERGE) -> int:
-    """The image tokens one picture takes in the prompt: n_h * (n_w + 1) + 2 (the engine's own count, ds4_model.cu encode)."""
+    """The image tokens one picture takes in the prompt: n_h * (n_w + 1) + 2."""
     gh, gw = height // patch, width // patch
     n_h, n_w = -(-gh // merge), -(-gw // merge)
     return n_h * (n_w + 1) + 2
@@ -69,8 +59,7 @@ def span_length(width: int, height: int, patch: int = PATCH, merge: int = MERGE)
 
 def fit_size(width: int, height: int, max_tokens: int = MAX_TOKENS, min_pixels: int = MIN_PIXELS,
              patch: int = PATCH, merge: int = MERGE) -> tuple[int, int]:
-    """The size to resize a width x height picture to: its own shape, both sides a multiple of patch * merge, scaled down until its
-    span is within `max_tokens` and up until it has `min_pixels` (when that fits the budget).  Never smaller than one cell."""
+    """The size to resize a width x height picture to: both sides a multiple of patch * merge, within max_tokens."""
     cell = patch * merge
     if width <= 0 or height <= 0:
         raise ValueError("the picture has no size")
@@ -82,7 +71,7 @@ def fit_size(width: int, height: int, max_tokens: int = MAX_TOKENS, min_pixels: 
     if width * height < min_pixels:
         scale = (min_pixels / (width * height)) ** 0.5
     w, h = snap(scale)
-    while span_length(w, h, patch, merge) > max_tokens:       # shrink in small steps until the span fits the engine's limit
+    while span_length(w, h, patch, merge) > max_tokens:
         scale *= 0.95
         w, h = snap(scale)
         if w == cell and h == cell:
@@ -120,14 +109,13 @@ def glm5_canvas(width: int, height: int, factor: int, min_px: int, max_px: int) 
 
 
 class DsPictures:
-    """What the Service holds as `vision` for a DeepSeek-V4.1 engine that reads pictures itself.  It has the few members the
-    Service asks of a picture encoder (alive, elastic, restart, unload, dir) and does the DeepSeek-specific work in build()."""
+    """What the Service holds as `vision` for a DeepSeek-V4.1 engine that reads pictures itself."""
 
     elastic = False
     elastic_mib = 0
 
-    def __init__(self, image_token: int, max_tokens: int = MAX_TOKENS, min_pixels: int = MIN_PIXELS, tmp_dir=None,
-                 patch: int = PATCH, merge: int = MERGE):
+    def __init__(self, image_token: int = fam.IMAGE_TOKEN_ID, max_tokens: int = MAX_TOKENS, min_pixels: int = MIN_PIXELS,
+                 tmp_dir=None, patch: int = PATCH, merge: int = MERGE):
         self.image_token = int(image_token)
         self.max_tokens = int(max_tokens)
         self.min_pixels = int(min_pixels)
@@ -135,11 +123,17 @@ class DsPictures:
         self.dir = Path(tmp_dir) if tmp_dir else Path(tempfile.gettempdir())
 
     @classmethod
-    def from_config(cls, cfg: dict, tmp_dir=None):
-        """-> DsPictures, or None: pictures are off (`--vision off`), or the pack has no vision tower (no vision.* keys / image token)."""
+    def from_config(cls, cfg: dict, tmp_dir=None, image_token: int | None = None):
+        """-> DsPictures, or None: pictures are off (`--vision off` or ui_vision_enabled=False), or no mmproj/pack tower."""
+        if not isinstance(cfg, dict) or cfg.get("ui_vision_enabled") is False:
+            return None
         args = cfg.get("args") or []
         if not vision_wanted(args):
             return None
+        mmproj = cfg.get(fam.VISION_CONFIG_KEY) or args_after(args, "--mmproj")
+        if mmproj:
+            tok = int(image_token) if image_token is not None else fam.IMAGE_TOKEN_ID
+            return cls(tok, MAX_TOKENS, MIN_PIXELS, tmp_dir, PATCH, MERGE)
         pack = args_after(args, "--pack")
         if not pack:
             return None
@@ -155,7 +149,6 @@ class DsPictures:
         except ValueError:
             return None
 
-    # ---- the members the Service asks of any picture encoder
     def alive(self) -> bool:
         return True
 
@@ -168,7 +161,6 @@ class DsPictures:
     def stop(self) -> None:
         pass
 
-    # ---- the work
     @staticmethod
     def decode(data: bytes):
         """-> a Pillow RGB image (upright by its EXIF tag; transparency over white)."""
@@ -193,26 +185,27 @@ class DsPictures:
         """The image tokens a picture of this size takes."""
         return span_length(width, height, self.patch, self.merge)
 
+    def _fitted_size(self, im) -> tuple[int, int]:
+        return fit_size(im.width, im.height, self.max_tokens, self.min_pixels, self.patch, self.merge)
+
     def prepare(self, data: bytes) -> tuple[int, int, bytes]:
         """-> (width, height, RGB bytes) of the picture at the size the tower takes."""
         im = self.decode(data)
-        w, h = fit_size(im.width, im.height, self.max_tokens, self.min_pixels, self.patch, self.merge)
+        w, h = self._fitted_size(im)
         if (w, h) != im.size:
             from PIL import Image
             im = im.resize((w, h), Image.LANCZOS)
         return w, h, im.tobytes()
 
     def encode(self, source) -> None:
-        """Checks that a picture can be read and sized (the Service's pre-check of tool pictures); nothing is stored."""
         data = source if isinstance(source, bytes) else None
         if data is None:
             from serve.server import Vision
             data = Vision.load(source)
         self.prepare(data)
 
-    def build(self, ids: list[int], pictures: list[bytes]) -> tuple[list[int], str]:
-        """The prompt ids with each placeholder expanded to its picture's span, and the path of the DSI1 file for the GENI line.
-        `pictures`: the bytes of every image of the request, in prompt order."""
+    def build(self, ids: list[int], pictures: list[bytes], *, count_only: bool = False) -> tuple[list[int], str | None]:
+        """Expand each placeholder to its span. Only generation needs the pixels in a DSI1 file."""
         marks = [i for i, t in enumerate(ids) if t == self.image_token]
         if len(marks) != len(pictures):
             raise ValueError("the prompt and its images do not match")
@@ -220,12 +213,17 @@ class DsPictures:
         entries = []
         last = 0
         for pos, data in zip(marks, pictures):
-            w, h, rgb = self.prepare(data)
             out += ids[last:pos]
-            entries.append((len(out), w, h, rgb))
+            if count_only:
+                w, h = self._fitted_size(self.decode(data))
+            else:
+                w, h, rgb = self.prepare(data)
+                entries.append((len(out), w, h, rgb))
             out += [self.image_token] * self.span(w, h)
             last = pos + 1
         out += ids[last:]
+        if count_only:
+            return out, None
         self.dir.mkdir(parents=True, exist_ok=True)
         fd, path = tempfile.mkstemp(prefix="strata-ds-pics-", suffix=".dsi", dir=str(self.dir))
         try:
@@ -248,6 +246,10 @@ class Glm5Pictures(DsPictures):
     def span(self, width: int, height: int) -> int:
         cell = self.patch * self.merge
         return (width // cell) * (height // cell)
+
+    def _fitted_size(self, im) -> tuple[int, int]:
+        cell = self.patch * self.merge
+        return glm5_canvas(im.width, im.height, cell, self.min_pixels, self.max_tokens * cell * cell)[:2]
 
     def prepare(self, data: bytes) -> tuple[int, int, bytes]:
         from PIL import Image

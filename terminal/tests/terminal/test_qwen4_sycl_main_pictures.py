@@ -83,10 +83,11 @@ class RuleWithAnInstalledEngine(unittest.TestCase):
         self.assertEqual(F.MAIN_ROUTE_PICTURES_NEEDS_FLAG, ("sycl",))
         self.assertEqual(F.ENGINE_CAPABILITY_FLAGS["main_pictures"], "strata_vision")
 
-    def test_the_reader_of_the_main_route_runs_on_the_cpu_on_intel(self):
-        self.assertEqual(F.main_reader_kind("sycl"), "cpu")
+    def test_the_reader_of_the_main_route_defaults_to_gpu_on_all_backends(self):
+        self.assertEqual(F.main_reader_kind("sycl"), "gpu")
         self.assertEqual(F.main_reader_kind("cuda"), "gpu")
-        self.assertEqual(F.main_reader_kind("hip"), "cpu")              # 0.2.34 X3: AMD reads on the CPU on the main route (test_amd_main_cpu_reader)
+        self.assertEqual(F.main_reader_kind("hip", vram_gb=32.0), "gpu")
+        self.assertEqual(F.main_reader_kind("hip", vram_gb=16.0), "gpu")
         self.assertEqual(F.main_reader_kind(None), "gpu")
 
     def test_the_update_hint_is_for_amd_only(self):

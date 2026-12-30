@@ -30,9 +30,12 @@
 #define cudaErrorMemoryAllocation hipErrorOutOfMemory
 #define cudaErrorStreamCaptureUnsupported hipErrorStreamCaptureUnsupported
 #define cudaErrorStreamCaptureInvalidated hipErrorStreamCaptureInvalidated   // MFlashKV launch_status
-#define cudaErrorNotSupported hipErrorNotSupported                           // MFlashKV cuda_error
-#define cudaErrorInvalidDevice hipErrorInvalidDevice                         // MFlashKV cuda_error
+#define cudaErrorInvalidConfiguration hipErrorInvalidConfiguration
+#define cudaErrorInvalidDevice hipErrorInvalidDevice
 #define cudaErrorInvalidValue hipErrorInvalidValue
+#define cudaErrorNoDevice hipErrorNoDevice
+#define cudaErrorNoKernelImageForDevice hipErrorNoKernelImageForDevice
+#define cudaErrorNotSupported hipErrorNotSupported
 #define cudaErrorUnknown hipErrorUnknown
 #define cudaErrorPeerAccessAlreadyEnabled hipErrorPeerAccessAlreadyEnabled
 #define cudaStream_t hipStream_t
@@ -85,8 +88,17 @@
 #define cudaDevAttrComputeCapabilityMinor hipDeviceAttributeComputeCapabilityMinor
 #define cudaDevAttrMaxSharedMemoryPerBlockOptin hipDeviceAttributeSharedMemPerBlockOptin
 #define cudaDevAttrMemoryClockRate hipDeviceAttributeMemoryClockRate
-#define cudaDevAttrGlobalMemoryBusWidth hipDeviceAttributeMemoryBusWidth
+#define cudaDevAttrCanMapHostMemory hipDeviceAttributeCanMapHostMemory
+#define cudaDevAttrCanUseHostPointerForRegisteredMem hipDeviceAttributeCanUseHostPointerForRegisteredMem
 #define cudaDevAttrIntegrated hipDeviceAttributeIntegrated
+#define cudaDevAttrKernelExecTimeout hipDeviceAttributeKernelExecTimeout
+#define cudaDevAttrL2CacheSize hipDeviceAttributeL2CacheSize
+#define cudaDevAttrMaxAccessPolicyWindowSize hipDeviceAttributeAccessPolicyMaxWindowSize
+#define cudaDevAttrMaxPersistingL2CacheSize hipDeviceAttributePersistingL2CacheMaxSize
+#define cudaDevAttrMaxSharedMemoryPerBlock hipDeviceAttributeMaxSharedMemoryPerBlock
+#define cudaDevAttrMaxSharedMemoryPerMultiprocessor hipDeviceAttributeMaxSharedMemoryPerMultiprocessor
+#define cudaDevAttrReservedSharedMemoryPerBlock hipDeviceAttributeReservedSharedMemoryPerBlock
+#define cudaDevAttrGlobalMemoryBusWidth hipDeviceAttributeMemoryBusWidth
 
 // ---- runtime: functions ----------------------------------------------------------------------------------
 #define cudaGetErrorString hipGetErrorString
@@ -146,11 +158,7 @@ template <typename T> inline hipError_t strata_host_alloc(T** p, size_t bytes, u
 #define cudaHostGetDevicePointer hipHostGetDevicePointer
 #define cudaStreamCreate hipStreamCreate
 #define cudaStreamCreateWithFlags hipStreamCreateWithFlags
-// v0.1.40 mtp.cpp uses these two for the high-priority verify stream; HIP has the same calls.
-// cudaDeviceGetStreamPriorityRange is also defined in the device section above (upstream placement);
-// the identical redefinition here is harmless and keeps the fork's mtp.cpp contract self-contained.
 #define cudaStreamCreateWithPriority hipStreamCreateWithPriority
-#define cudaDeviceGetStreamPriorityRange hipDeviceGetStreamPriorityRange
 #define cudaStreamDestroy hipStreamDestroy
 #define cudaStreamSynchronize hipStreamSynchronize
 #define cudaStreamQuery hipStreamQuery
@@ -225,15 +233,16 @@ inline hipError_t cudaInitDevice(int device, unsigned int device_flags, unsigned
 #define STRATA_SHFL_W_I(d, a, b, ...) b
 #define STRATA_SHFL_W_GIVEN(w) (w)
 #define STRATA_SHFL_W_DEFAULT(...) 32
-#define __all_sync(mask, pred) __all(pred)
-#define __any_sync(mask, pred) __any(pred)
-
-static __device__ __forceinline__ unsigned int strata_ballot32(int pred) {
-    const unsigned long long b = __ballot(pred);
-    return (unsigned int) (b >> (__lane_id() & 32u));
-}
-#define __ballot_sync(mask, pred) strata_ballot32(pred)
-#define __activemask() ((unsigned int) (__ballot(1) >> (__lane_id() & 32u)))
+// Keep the gfx906 runtime's overloaded dot products and shuffles, and share the
+// wave64 vote implementation with the native HIP path. Each half votes separately.
+#define STRATA_HIP_INTRINSICS_NO_MACROS
+#include "../../hip_compat/intrinsics.hpp"
+#undef STRATA_HIP_INTRINSICS_NO_MACROS
+#define __ballot_sync(mask, pred) (::strata::hip_compat::ballot_sync(0xffffffffu, (pred)) & (unsigned)(mask))
+#define __activemask() (::strata::hip_compat::ballot_sync(0xffffffffu, 1))
+#define __all_sync(mask, pred) (__ballot_sync((mask), !(pred)) == 0u)
+#define __any_sync(mask, pred) (__ballot_sync((mask), (pred)) != 0u)
+#define __match_any_sync(mask, value) (::strata::hip_compat::match_any_sync((mask), (value)))
 
 static __device__ __forceinline__ void strata_syncwarp() {
     __builtin_amdgcn_fence(__ATOMIC_RELEASE, "wavefront");

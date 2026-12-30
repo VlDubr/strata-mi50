@@ -114,7 +114,7 @@ class Args(unittest.TestCase):
 
 
 class Engine(unittest.TestCase):
-    def start(self, n):
+    def start(self, n, *, pack=False):
         self.tmp = tempfile.TemporaryDirectory()
         script = Path(self.tmp.name) / "fake_ds.py"
         script.write_text(FAKE_DS, encoding="utf-8")
@@ -123,9 +123,11 @@ class Engine(unittest.TestCase):
         self._script = script
         self._real_popen = real
         extra = ["--parallel", str(n), "--log", str(self.log)]
+        if pack:
+            extra += ["--pack", self.tmp.name]
         with mock.patch.object(server.subprocess, "Popen",
                                lambda cmd, **kw: real([sys.executable, str(script), *cmd[1:]], **kw)):
-            self.engine = StrataEngine("strata", extra)
+            self.engine = StrataEngine("strata-dsv41" if pack else "strata", extra)
 
     def restart_engine(self):
         real, script = self._real_popen, self._script
@@ -173,7 +175,9 @@ class Engine(unittest.TestCase):
         self.assertEqual(self.engine.batch, 0)
 
     def test_requests_at_once_each_their_own_tokens(self):
-        self.start(3)
+        self.start(3, pack=True)
+        self.assertTrue(self.engine.dsv41_pack)
+        self.assertEqual((self.engine.multi, self.engine.dsv41_multi), (3, 0))
         outs = [[], [], []]
         ths = [threading.Thread(target=self.run_one, args=([65 + i, 66, 67], outs[i])) for i in range(3)]
         t0 = time.monotonic()

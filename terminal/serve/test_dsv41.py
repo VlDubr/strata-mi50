@@ -47,6 +47,8 @@ def mini_tokenizer() -> ST.Tokenizer:
 class DsEngine(MockEngine):
     """Replays scripted completions as ids, then DeepSeek's end token; keeps what it was asked."""
 
+    dsv41_pack = True
+
     def __init__(self, tok, script, max_context=8192):
         super().__init__(tok, script, max_context=max_context)
         self.scripts = [tok.encode(x, parse_special=True) + [EOS] for x in ([script] if isinstance(script, str) else script)]
@@ -414,8 +416,8 @@ class Api(ApiBase):
 
     def test_model_name_and_card_sampling(self):
         self.start("ok")
-        self.assertEqual(FAMILY_MODEL_NAMES["deepseek41"], "deepseek-v4.1-flash")
-        self.assertEqual(default_model_name({"arch": "deepseek41"}), "deepseek-v4.1-flash")
+        self.assertEqual(FAMILY_MODEL_NAMES["deepseek41"], "deepseek-v4.1-flash-1214")
+        self.assertEqual(default_model_name({"arch": "deepseek41"}), "deepseek-v4.1-flash-1214")
         self.assertEqual(model_card_sampling("deepseek41", True), {"temperature": 1.0, "top_p": 1.0})
         self.chat()
         self.assertEqual(self.engine.last_sampling.get("temperature"), 1.0)
@@ -440,6 +442,13 @@ class Api(ApiBase):
                                                "messages": [{"role": "user", "content": "hi"}]})
         self.assertEqual(status, 200, r)
         self.assertIn("Reasoning Effort: 50 ", self.prompt())
+
+    def test_direct_gguf_keeps_the_1214_medium_effort(self):
+        self.start("ok")
+        self.svc.dsv41_pack = False
+        status, response = self.chat(reasoning_effort="medium")
+        self.assertEqual(status, 200, response)
+        self.assertIn("Reasoning Effort: 75 ", self.prompt())
 
     # -- tool calls -------------------------------------------------------------------------------
     def test_openai_tool_call(self):
@@ -790,7 +799,7 @@ class ArchFromTokenizer(unittest.TestCase):
 
 
 class AllowDsv41ConfigTests(unittest.TestCase):
-    """Fork strata-dsv41 opt-in via STRATA_ALLOW_DSV41=1 without breaking upstream retired-DeepSeek defaults."""
+    """Only the fork's --pack protocol requires STRATA_ALLOW_DSV41=1."""
 
     DS_CFG = {
         "exe": "/opt/strata/engine/strata-dsv41",
@@ -801,7 +810,7 @@ class AllowDsv41ConfigTests(unittest.TestCase):
         "backend": "hip",
     }
 
-    def test_retired_gate_blocks_by_default_and_allows_when_opted_in(self):
+    def test_opt_in_gate_only_applies_to_pack(self):
         import tempfile
         from unittest import mock
 
@@ -816,12 +825,15 @@ class AllowDsv41ConfigTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env_off, clear=True):
                 self.assertEqual(server._main(["--engine", "strata", "--config", str(cfg_path)]), 2)
 
-            with mock.patch.dict(os.environ, {"STRATA_ALLOW_DSV41": "1"}), \
-                 mock.patch.object(server, "apply_saved_tuning", side_effect=AssertionError("must not apply Flash-Next tuning")), \
-                 mock.patch.object(server.ready_file, "preflight", side_effect=_PassedGate):
-                with self.assertRaises(_PassedGate):
-                    server._main(["--engine", "strata", "--config", str(cfg_path),
-                                  "--ready-file", str(Path(d) / "ready.txt"), "--port", "0"])
+            for args, env in ((self.DS_CFG["args"], {**env_off, "STRATA_ALLOW_DSV41": "1"}),
+                              (["--model", "m.gguf"], env_off)):
+                cfg_path.write_text(json.dumps({**self.DS_CFG, "args": args}), encoding="utf-8")
+                with self.subTest(args=args), mock.patch.dict(os.environ, env, clear=True), \
+                     mock.patch.object(server, "apply_saved_tuning", side_effect=AssertionError("must not apply Flash-Next tuning")), \
+                     mock.patch.object(server.ready_file, "preflight", side_effect=_PassedGate):
+                    with self.assertRaises(_PassedGate):
+                        server._main(["--engine", "strata", "--config", str(cfg_path),
+                                      "--ready-file", str(Path(d) / "ready.txt"), "--port", "0"])
 
     def test_engine_args_keeps_dsv41_args_without_flash_next_flags(self):
         args = server.engine_args(self.DS_CFG, exe="/opt/strata/engine/strata-dsv41", announce=False)

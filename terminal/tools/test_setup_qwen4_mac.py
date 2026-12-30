@@ -378,7 +378,8 @@ class Install(unittest.TestCase):
                            write_setup_config=lambda path, cfg, *x, **y: written.update(path=path, cfg=cfg), write_run_script=lambda *x, **y: Path("run.sh"),
                            engine_exe=lambda e: "component:strata-q4-lite", run_tag=lambda a, family, fam, model: fam["tag"] + model.lower(),
                            qwen4_fetch=fake_fetch, qwen4_optional=fake_optional, qwen4_tokenizer_raw=lambda *x, **y: toks, qwen4_backend=lambda *x, **y: "metal",
-                           hy4_pc=lambda g, r: (None, float(r), True), explicit_args=lambda a: [], run=fake_tools(ran, fail))
+                           hy4_pc=lambda g, r: (None, float(r), True), explicit_args=lambda a: [],
+                           free_gb=lambda _folder: 500.0, run=fake_tools(ran, fail))
             with mock.patch.multiple(setup, **patches):
                 rc = setup.install_qwen4(a, "qwen4-35b-a3b", gpu, False, [], None, False, 8080, ram, None)
             return rc, written, says, fetched, ran, root
@@ -411,7 +412,7 @@ class Install(unittest.TestCase):
         paths = F.metal_paths(folder, "Compact")
         self.assertEqual(sorted(fetched), sorted([F.build_file("Compact"), F.ple_file("Q4"), F.MTP_FILE, F.VISION_FILE]))        # the tier, the PLE table (Q4: it is read from the disk), the drafter's and the picture reader's files
         self.assertEqual(cfg["exe"], F.exe_reference("Compact", "metal"))                                         # the component's own program `strata`
-        self.assertEqual((cfg["arch"], cfg["model_name"], cfg["backend"], cfg["drafting"]), (F.ARCH, "qwen4-35b-a3b-compact", "metal", "off"))
+        self.assertEqual((cfg["arch"], cfg["model_name"], cfg["backend"], cfg["drafting"]), (F.ARCH, "qwen4-35b-a3b-compact", "metal", "auto"))
         self.assertEqual(cfg["args"], F.metal_engine_args(paths, folder / F.ple_file("Q4"), 65536, True))
         self.assertEqual(cfg["env"], {"STRATA_METAL_STREAM": "0", "STRATA_HC_Q8": "0", "STRATA_PREFILL_CPU_SHARE": "0"})
         self.assertEqual(cfg["tokenizer"], str(paths["pack"] / "tokenizer"))

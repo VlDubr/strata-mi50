@@ -11,9 +11,9 @@ EXTRA=${EXTRA:-}
 JOBS=${JOBS:-3}
 mkdir -p "$OUT"
 DEFS="-DSTRATA_Q6K_EXPERTS=1"
-FILES="src/dsv41/ds4_iq.cu src/dsv41/ds4_tq.cu"
-case " $EXTRA " in *" gguf "*) DEFS="$DEFS -DDQ_TEST_GGUF=1"; FILES="$FILES src/dsv41/ds4_gguf.cu";; esac
-case " $EXTRA " in *" gemm "*) DEFS="$DEFS -DDQ_TEST_GEMM=1"; case " $EXTRA " in *" gguf "*) ;; *) FILES="$FILES src/dsv41/ds4_gguf.cu";; esac;; esac
+FILES="src/dsv41_mi50/ds4_iq.cu src/dsv41_mi50/ds4_tq.cu"
+case " $EXTRA " in *" gguf "*) DEFS="$DEFS -DDQ_TEST_GGUF=1"; FILES="$FILES src/dsv41_mi50/ds4_gguf.cu";; esac
+case " $EXTRA " in *" gemm "*) DEFS="$DEFS -DDQ_TEST_GEMM=1"; case " $EXTRA " in *" gguf "*) ;; *) FILES="$FILES src/dsv41_mi50/ds4_gguf.cu";; esac;; esac
 INC="-I$SRC/include -I$SRC/third_party/ggml -I$SRC/src/dsv41 -I$SRC/src/prefill"
 : > "$OUT/build.status"
 

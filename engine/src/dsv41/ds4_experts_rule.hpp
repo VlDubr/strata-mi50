@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace strata::ds4 {
 
@@ -163,7 +165,12 @@ inline int staging_ring_mb(double share, double room_bytes, int n_dev, bool inte
     if (v026) return share >= 1.0 / 1.3 ? 16 : 400;   // 0.2.6: 16 MB where the cards hold the experts, a fixed 400 MB otherwise
     const double GB = 1e9;
     const double per_dev = n_dev > 0 ? room_bytes / (double) n_dev : 0.0;
-    const double streamed = std::min(1200.0, std::max(400.0, room_bytes / GB * 64.0));
+    // On tight-VRAM discrete CUDA cards (<= 16 GiB total, room_bytes <= 15.5 GB), cap staging ring to 384 MB
+    // so ~500+ MB stays available for hot routed experts in VRAM (+100 hot experts on 12-16 GB cards).
+    const bool tight_cuda = !integrated && !hip && n_dev == 1 && room_bytes > 0.0 && room_bytes <= 15.5 * GB;
+    const double cap_mb = tight_cuda ? 384.0 : 1200.0;
+    const double min_mb = tight_cuda ? 256.0 : 400.0;
+    const double streamed = std::min(cap_mb, std::max(min_mb, room_bytes / GB * 64.0));
     if (integrated || !hip) return share >= 1.0 / 1.3 ? 16 : (int) streamed;
     if (share >= 0.82) return 16;
     if (share >= 0.5) return (int) std::min(512.0, std::max(128.0, per_dev / GB * 8.0));
@@ -203,11 +210,11 @@ inline bool copy_hugetlb_default(int env, double pool_free_bytes, double copy_by
 }
 
 // DS4_FAST_ATTN (the chunked prompt's attention on the matrix cores): env -1 unset, else 0 / 1; 0.2.6: opt-in; 0.2.7: on for
-// gfx1200 / gfx1201, and (this change) on for gfx1151 on Windows, where it measured +43.6% on a 32K prompt (101.6 -> 70.8 s,
-// sparse attention 38.3 -> 7.0 s), the same greedy first token and a first-token KL far under the 0.0228 bar.
-inline bool fast_attn_default(int env, bool gfx12, bool gfx1151win = false, bool v026 = false) {
+// gfx1200 / gfx1201, gfx1151 on Windows (+43.6% on 32K prompt), and gfx1100 (RX 7900 XT, measured +28.0% on 8K prompt
+// 415.8 -> 532.3 tok/s and +12.5% on 4K prompt 246.9 -> 277.7 tok/s with identical greedy first token).
+inline bool fast_attn_default(int env, bool gfx12, bool gfx1151win = false, bool v026 = false, bool gfx1100 = false) {
     if (env >= 0) return env != 0;
-    return !v026 && (gfx12 || gfx1151win);
+    return !v026 && (gfx12 || gfx1151win || gfx1100);
 }
 
 // The drafter's cumulative confidence cut (STRATA_DS4_DSPARK_CUM, a request's dspark_cum): the variable when set; 0.2.6: 0; 0.2.7: 0.5 on gfx1200 / gfx1201.
@@ -245,6 +252,216 @@ inline bool gate_up_x16_default(bool v026 = false) { return !v026; }
 inline bool dense_pfgemm_default(int env, bool v026 = false) {
     if (env >= 0) return env != 0;
     return !v026;
+}
+
+
+// Strict per-architecture tight-VRAM tuning profile (single discrete CUDA GPU <= 17 GiB).
+// Keeps BW_SMALL (sm_120 12/16 GB), ADA (sm_89 12/16 GB), and AMPERE (sm_86 12/16 GB) strictly separated,
+// enforces C1-only (--parallel 1) for 32K/64K/128K/256K context decode, reclaims staging/indexer VRAM for extra
+// hot Q1_0 experts, and leaves >= 20-24 GB discrete, UMA, HIP, and Metal completely untouched.
+struct TightVramProfile {
+    bool active = false;
+    const char* name = "default";
+    bool c1_only = false;          // clamp --parallel to 1 (C1-only) so 100% of VRAM serves hot experts + 32K-256K KV
+    int prefill_chunk_cap = 32768;
+    int staging_ring_mb = 0;       // 0: use default rule (tight C1 uses 128 MB on 12 GB / 192 MB on 16 GB)
+    int indexer_scores_mb = 64;    // indexer slab score cap (tight C1 uses 16 MB -> +48 MB for hot experts)
+    int recent_slots = 32;         // LRU recent hot-expert VRAM slots per layer (enabled by default on tight C1)
+    bool force_recent = false;     // enable recent_slots even without DS4_STREAM=1 (zero staging-slot cost)
+    int cache_inflight = 8;        // concurrent H2D expert promotions
+    int cache_threads = 1;         // background promotion threads
+    float cache_margin = 1.25f;    // heat ratio required to promote a CPU expert into VRAM
+    float cache_bonus = 1.0f;      // additive heat margin required to promote
+    bool dspark_cpu_experts = false;
+    int dspark_hot_experts = 0;    // tiny per-MTP-layer VRAM hot cache when --dspark is loaded (0 when no --dspark)
+    bool suffix_lookahead = false;
+    int suffix_max_drafts = 4;
+};
+
+inline TightVramProfile tight_vram_profile(int sm_major, int sm_minor, uint64_t vram_bytes,
+                                           int n_dev, bool integrated, bool hip) {
+    TightVramProfile p;
+    if (integrated || hip || n_dev != 1 || vram_bytes == 0 || vram_bytes > (17ull << 30)) return p;
+    const bool is_12g = vram_bytes <= (13ull << 30);
+    p.active = true;
+    p.c1_only = true;
+    p.indexer_scores_mb = 16;
+    p.force_recent = true;
+    p.cache_inflight = 16;
+    p.cache_threads = 2;
+    p.cache_margin = 1.05f;
+    p.cache_bonus = 0.0f;
+    p.dspark_cpu_experts = true;
+    p.dspark_hot_experts = is_12g ? 4 : 8;
+    p.suffix_lookahead = true;
+    p.suffix_max_drafts = 4;
+    if (sm_major == 12 && sm_minor == 0) {
+        // BW_SMALL (RTX 5070 Ti 16 GB, RTX 5060 Ti 16 GB, sm_120)
+        p.name = is_12g ? "BW_SMALL_12G_C1" : "BW_SMALL_16G_C1";
+        p.prefill_chunk_cap = is_12g ? 4096 : 8192;
+        p.staging_ring_mb = is_12g ? 128 : 192;
+        p.recent_slots = is_12g ? 4 : 8;
+    } else if (sm_major == 8 && sm_minor == 9) {
+        // ADA (RTX 4060 Ti 16 GB, RTX 4070 / 4070 Ti 12 GB, RTX 4080 16 GB, sm_89)
+        p.name = is_12g ? "ADA_12G_C1" : "ADA_16G_C1";
+        p.prefill_chunk_cap = is_12g ? 4096 : 8192;
+        p.staging_ring_mb = is_12g ? 128 : 192;
+        p.recent_slots = is_12g ? 4 : 8;
+    } else if (sm_major == 8 && sm_minor == 6) {
+        // AMPERE (RTX 3060 12 GB, RTX 3080 Ti 12 GB, RTX A4000 16 GB, sm_86)
+        p.name = is_12g ? "AMPERE_12G_C1" : "AMPERE_16G_C1";
+        p.prefill_chunk_cap = is_12g ? 4096 : 8192;
+        p.staging_ring_mb = is_12g ? 128 : 192;
+        p.recent_slots = is_12g ? 4 : 8;
+    } else if (sm_major == 6) {
+        // PASCAL (GTX 1080 Ti 11 GB / TITAN Xp 12 GB / Tesla P100 16 GB, sm_60/61)
+        p.name = is_12g ? "PASCAL_11G_C1" : "PASCAL_16G_C1";
+        p.prefill_chunk_cap = 4096;
+        p.staging_ring_mb = is_12g ? 128 : 192;
+        p.recent_slots = 4;
+    } else {
+        // Generic tight discrete CUDA (<= 17 GiB: Turing / Volta)
+        p.name = is_12g ? "CUDA_TIGHT_12G_C1" : "CUDA_TIGHT_16G_C1";
+        p.prefill_chunk_cap = is_12g ? 4096 : 8192;
+        p.staging_ring_mb = is_12g ? 128 : 192;
+        p.recent_slots = is_12g ? 4 : 8;
+    }
+    return p;
+}
+
+// Order-independent CLI state for --dspark and --dspark-gguf (#11479):
+// Supplying a sidecar path via --dspark-gguf requests loading when no explicit --dspark policy
+// (auto / on / off / none) was given, but NEVER clobbers an explicit policy passed earlier or later.
+struct DsparkCliState {
+    std::string dspark_gguf;
+    bool dspark = true;
+    bool dspark_auto = false;
+    bool spec = true;
+    bool explicit_policy = false;
+
+    void apply_dspark_gguf(const std::string& path) {
+        dspark_gguf = path;
+        if (!explicit_policy) {
+            dspark = true;
+            dspark_auto = false;
+            spec = true;
+        }
+    }
+
+    void apply_dspark_flag(const std::string& v) {
+        if (v == "on" || v == "off" || v == "none" || v == "auto") {
+            explicit_policy = true;
+            spec = (v != "off");
+            dspark = (v != "none");
+            dspark_auto = (v == "auto");
+        } else {
+            // Legacy file shorthand (--dspark <path>) explicitly loads that sidecar file.
+            dspark_gguf = v;
+            dspark = true;
+            dspark_auto = false;
+            spec = true;
+            explicit_policy = false;
+        }
+    }
+};
+
+// Host + cgroup memory budget snapshot used for automatic RAM-store sizing and #11375 diagnostics.
+struct RamBudgetInfo {
+    uint64_t host_avail = ~uint64_t{0};
+    uint64_t effective_avail = ~uint64_t{0};
+    bool cgroup_limited = false;
+    uint64_t cgroup_limit = ~uint64_t{0};
+    const char* cgroup_source = "";
+};
+
+inline void apply_cgroup_limit(RamBudgetInfo& info, uint64_t lim, uint64_t cur, uint64_t reclaimable,
+                               const char* source) {
+    const uint64_t used = cur > reclaimable ? cur - reclaimable : 0ull;
+    const uint64_t rem = lim > used ? lim - used : 0ull;
+    if (rem < info.effective_avail) {
+        info.effective_avail = rem;
+        info.cgroup_limited = true;
+        info.cgroup_limit = lim;
+        info.cgroup_source = source != nullptr ? source : "cgroup memory limit";
+    }
+}
+
+// Combined auto RAM-store sizing accounting for physical RAM, Linux cgroup ceilings (#11375),
+// and Windows commit headroom (#11373). `commit_room_bytes` is >= 1e299 on non-commit-limited OSes.
+struct AutoStoreSizing {
+    double gb = 0.0;
+    double ram_room_gb = 0.0;
+    double host_room_gb = 0.0;
+    double commit_room_gb = 1e300;
+    bool cgroup_disabled = false;
+    bool cgroup_shrank = false;
+    bool commit_clamped = false;
+};
+
+inline AutoStoreSizing compute_auto_store_gb(const RamBudgetInfo& ram, double cap_gb, double ctx_gb,
+                                             double commit_room_bytes) {
+    AutoStoreSizing s;
+    s.ram_room_gb = ram.effective_avail == ~uint64_t{0} ? 0.0 : (double) ram.effective_avail / 1e9 - 12.0 - ctx_gb;
+    s.host_room_gb = ram.host_avail == ~uint64_t{0} ? s.ram_room_gb : (double) ram.host_avail / 1e9 - 12.0 - ctx_gb;
+    const bool has_commit_cap = commit_room_bytes < 1e299;
+    s.commit_room_gb = has_commit_cap ? std::max(0.0, commit_room_bytes / 1e9) : 1e300;
+
+    const double room = std::min(s.ram_room_gb, s.commit_room_gb);
+    s.gb = room >= 4.0 ? std::min(cap_gb, room) : 0.0;
+
+    const double host_room = std::min(s.host_room_gb, s.commit_room_gb);
+    const double host_gb = host_room >= 4.0 ? std::min(cap_gb, host_room) : 0.0;
+    s.cgroup_disabled = ram.cgroup_limited && s.gb <= 0.0 && host_gb >= 4.0;
+    s.cgroup_shrank = ram.cgroup_limited && s.gb > 0.0 && host_gb > s.gb + 1.0;
+
+    const double ram_only_gb = s.ram_room_gb >= 4.0 ? std::min(cap_gb, s.ram_room_gb) : 0.0;
+    s.commit_clamped = has_commit_cap && s.commit_room_gb < s.ram_room_gb && (s.gb + 0.5 < ram_only_gb);
+    return s;
+}
+
+// Auto CPU-lane probe selection (#11284):
+// - Non-half alternatives (pcores / node / smt) replace `cores` when faster by > 5% (kLaneGain).
+// - Discarding half of the machine's physical cores (`half`) requires a clear > 12% win (kHalfLaneGain)
+//   so single-socket high-core EPYC hosts do not drop from 48 to 24 threads on minor 1-token barrier
+//   jitter (which costs 9-14% real decode throughput under multi-token DSpark verify windows).
+constexpr double kLaneGainDefault = 0.05;
+constexpr double kHalfLaneGain = 0.12;
+
+inline size_t pick_lane_cfg_index(size_t cur, const std::vector<std::string>& names,
+                                  const std::vector<double>& scores) {
+    if (names.empty() || names.size() != scores.size() || cur >= names.size()) return cur;
+    size_t best_i = cur;
+    for (size_t i = 0; i < scores.size(); ++i) {
+        if (i == cur) continue;
+        const double gain = (names[i] == "half") ? kHalfLaneGain : kLaneGainDefault;
+        if (scores[i] < scores[cur] * (1.0 - gain) && scores[i] < scores[best_i]) {
+            best_i = i;
+        }
+    }
+    return best_i;
+}
+
+// Number of tokens per expert probed in tune_lane(): 1 without DSpark; multi-token verify window
+// (up to 4, clamped to ent_cap) when DSpark is enabled so the probe reflects real speculative decode.
+inline int tune_lane_probe_tokens(bool dspark_active, int max_drafts, int ent_cap) {
+    if (!dspark_active || ent_cap <= 1) return 1;
+    const int target = std::max(2, std::min(4, max_drafts));
+    return std::min(target, ent_cap);
+}
+
+// High-VRAM Ampere sm_86 cards (>= 20 GiB: RTX 3090 / 3090 Ti / A5000 / A40 / A6000) benefit from
+// fat_rows=64 (+9-13% 16K-64K prefill, 0 decode regression, +74 MiB VRAM; #11284); keep <20 GiB at 0.
+inline int sm86_fat_rows_default(uint64_t total_vram_bytes) {
+    return total_vram_bytes >= (20ull << 30) ? 64 : 0;
+}
+
+// #11365: Lightweight CPU-vs-PCIe pre-probe decision before allocating streaming staging VRAM or
+// shrinking hot VRAM expert slots for recent landing slots when DS4_STREAM=1 is opted in.
+// Returns true when even a single PCIe H2D blob transfer takes longer than reading all `k_exp`
+// picks from host RAM (with 1.15x safety margin so borderline hosts proceed to full lane_setup()).
+inline bool stream_preprobe_loses(double pcie_h2d_ms, double cpu_ram_read_ms, int k_exp) noexcept {
+    if (pcie_h2d_ms <= 0.0 || cpu_ram_read_ms <= 0.0 || k_exp <= 0) return false;
+    return pcie_h2d_ms > (double) k_exp * cpu_ram_read_ms * 1.15;
 }
 
 }  // namespace strata::ds4

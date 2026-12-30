@@ -20,14 +20,14 @@
 <p align="center"><a href="README.md">English</a> · <b>Русский</b></p>
 
 <p align="center">
-  <a href="https://github.com/Niko1221/Strata/releases/tag/v0.2.29"><img src="https://img.shields.io/badge/upstream-Strata_v0.2.29-0ab887" alt="Upstream Strata v0.2.29"></a>
+  <a href="https://github.com/Niko1221/Strata/releases/tag/v0.2.47"><img src="https://img.shields.io/badge/upstream-Strata_v0.2.47-0ab887" alt="Upstream Strata v0.2.47"></a>
   <img src="https://img.shields.io/badge/GPU-MI50_%2F_MI60_(gfx906)-ED1C24?logo=amd&logoColor=white" alt="AMD Instinct MI50 / MI60, gfx906">
   <img src="https://img.shields.io/badge/ROCm-10.0-475569" alt="ROCm 10.0">
   <img src="https://img.shields.io/badge/Qwen-262K_context-6f42c1" alt="Контекст 262K токенов">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="Лицензия MIT"></a>
 </p>
 
-**Базовая версия Strata · v0.2.29 / `7db50583b`** · движок 0.1.78 · llama.cpp / ggml `3cf03257` ·
+**Базовая версия Strata · v0.2.47 / `03bfd7fa6`** · движок 0.1.99 · llama.cpp / ggml `3cf03257` ·
 ветка [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 
 [Strata](https://github.com/Niko1221/Strata) запускает модели с архитектурой Mixture of Experts. Основной проект ориентирован на AMD RDNA. В этом форке движок `STRATA_HIP_GFX906` собирается под gfx906. В комплект входят [скрипты развёртывания](deploy/mi50/).
@@ -552,7 +552,7 @@ flowchart LR
 - **`main`**: зеркало основного проекта Strata.
 - **Слияния с основным проектом** — это проверенные merge-коммиты, никогда не rebase. При конфликте побеждает поведение форка для
   gfx906, которое пересобирается на новой структуре основного проекта; каждый конфликт и проверки после слияния записаны в
-  [docs/GFX906.md](docs/GFX906.md). Влиты: от v0.1.30 (исходный порт) до v0.2.0-beta+, v0.2.3.1, v0.2.6, v0.2.10, v0.2.12, v0.2.19, v0.2.24 и v0.2.29.
+  [docs/GFX906.md](docs/GFX906.md). Влиты: от v0.1.30 (исходный порт) до v0.2.0-beta+, v0.2.3.1, v0.2.6, v0.2.10, v0.2.12, v0.2.19, v0.2.24, v0.2.29, v0.2.34 и v0.2.47.
 
 ### Статус и ограничения
 

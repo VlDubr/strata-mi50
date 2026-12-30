@@ -1,8 +1,8 @@
 #pragma once
 
 // CUDA-shaped intrinsics for RDNA2 / RDNA3 / RDNA4 wave32 and this fork's MI50 / MI60 logical-wave32-on-wave64 path.
-// This header is included only from the HIP cuda_runtime compatibility shim.
-#if defined(__HIPCC__)
+// Both HIP runtime shims use the same logical 32-lane vote operations.
+#if defined(__HIPCC__) || defined(__HIP_DEVICE_COMPILE__)
 #include <hip/hip_version.h>
 
 #include <cstdint>
@@ -19,7 +19,7 @@ __device__ __forceinline__ int signed_byte(uint32_t word, int lane) {
 // CUDA's signed __dp4a: four signed byte products accumulated modulo 2^32.
 __device__ __forceinline__ int dp4a(int a, int b, int c) {
 #if (defined(__gfx1100__) || defined(__gfx1101__) || defined(__gfx1102__) || defined(__gfx1103__) || defined(__gfx1150__) || \
-     defined(__gfx1151__) || defined(__gfx1200__) || \
+     defined(__gfx1151__) || defined(__gfx1152__) || defined(__gfx1200__) || \
      defined(__gfx1201__)) && __has_builtin(__builtin_amdgcn_sudot4)
     // RDNA3 and RDNA4 expose the signed/unsigned dot4 form (v_dot4_i32_iu8). Mark
     // both packed operands signed to preserve CUDA __dp4a semantics; keep the
@@ -137,19 +137,54 @@ __device__ __forceinline__ T shfl_sync(uint32_t mask, T value, int source_lane, 
 
 __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
     require_full_wave_mask(mask);
-#if defined(__gfx906__)
+#if defined(__gfx906__) || (defined(__AMDGCN_WAVEFRONT_SIZE) && __AMDGCN_WAVEFRONT_SIZE == 64)
     // One physical wave64 contains two independent CUDA-shaped logical warps.
     // HIP ballot returns 64 bits: the upper half must not reuse the lower half's votes.
     // Use the linear workgroup index, not threadIdx.x (kernels also launch 2D/3D blocks).
     const unsigned linear = threadIdx.x + blockDim.x * (threadIdx.y + blockDim.y * threadIdx.z);
-    return static_cast<unsigned>(__ballot(predicate) >> (linear & 32u));
+    const unsigned long long votes = __ballot(predicate);
+    return static_cast<unsigned>(votes >> (linear & 32u));
 #else
     return static_cast<unsigned>(__ballot(predicate));
 #endif
 }
 
+__device__ __forceinline__ int any_sync(uint32_t mask, int predicate) {
+    require_full_wave_mask(mask);
+#if defined(__gfx906__) || (defined(__AMDGCN_WAVEFRONT_SIZE) && __AMDGCN_WAVEFRONT_SIZE == 64)
+    return ballot_sync(mask, predicate) != 0u ? 1 : 0;
+#else
+    return __any(predicate);
+#endif
+}
+
+// Exact wave32 emulation of CUDA's __match_any_sync(0xffffffffu, value).
+// Fast 9-bit ballot path covers [-256, 255] (including 0..255 expert IDs and -2..-33 sentinels)
+// with zero shared memory and zero barriers; arbitrary 32-bit ints fall back to 32-bit ballot.
+__device__ __forceinline__ unsigned match_any_sync(uint32_t mask, int value) {
+    require_full_wave_mask(mask);
+    const unsigned u = static_cast<unsigned>(value);
+    unsigned m = ballot_sync(mask, 1);
+    if (!any_sync(mask, (value < -256) | (value > 255))) {
+#pragma unroll
+        for (int b = 0; b < 9; ++b) {
+            const unsigned bit = (u >> b) & 1u;
+            const unsigned bal = ballot_sync(mask, static_cast<int>(bit));
+            m &= bit ? bal : ~bal;
+        }
+        return m;
+    }
+    for (int b = 0; b < 32; ++b) {
+        const unsigned bit = (u >> b) & 1u;
+        const unsigned bal = ballot_sync(mask, static_cast<int>(bit));
+        m &= bit ? bal : ~bal;
+    }
+    return m;
+}
+
 }  // namespace strata::hip_compat
 
+#ifndef STRATA_HIP_INTRINSICS_NO_MACROS
 #define __dp4a(a, b, c) (::strata::hip_compat::dp4a((a), (b), (c)))
 #define __byte_perm(x, y, s) (::strata::hip_compat::byte_perm((x), (y), (s)))
 #define __vsub4(a, b) (::strata::hip_compat::vsub4((a), (b)))
@@ -160,6 +195,8 @@ __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
 #define __shfl_up_sync(...) (::strata::hip_compat::shfl_up_sync(__VA_ARGS__))
 #define __shfl_sync(...) (::strata::hip_compat::shfl_sync(__VA_ARGS__))
 #define __ballot_sync(mask, predicate) (::strata::hip_compat::ballot_sync((mask), (predicate)))
+#define __any_sync(mask, predicate) (::strata::hip_compat::any_sync((mask), (predicate)))
+#define __match_any_sync(mask, value) (::strata::hip_compat::match_any_sync((mask), (value)))
 #if HIP_VERSION_MAJOR < 7
 #define __syncwarp(...) (::strata::hip_compat::syncwarp(__VA_ARGS__))
 #endif
@@ -167,4 +204,5 @@ __device__ __forceinline__ unsigned ballot_sync(uint32_t mask, int predicate) {
 // backoff hint, so use its smallest portable delay independently of CUDA cycle counts.
 #define __nanosleep(cycles) __builtin_amdgcn_s_sleep(1)
 
-#endif  // defined(__HIPCC__)
+#endif  // STRATA_HIP_INTRINSICS_NO_MACROS
+#endif  // HIP compilation

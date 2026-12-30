@@ -9,6 +9,13 @@
 
 namespace strata::kernels {
 
+#ifdef STRATA_Q4_LITE
+// The Qwen4 verifier must use the same GDN output quantizer for
+// single-row state commits and for multi-row verification.
+bool b70_wave2_enabled();
+bool b70_esimd_quantize_q8_1(const float* x, void* x_q8_1, int n_total, void* stream);
+#endif
+
 inline constexpr int kVerifyMaxT = kWindowMaxT;
 inline constexpr int kVerifyLongT = kVerifyMaxT > kVerifyNarrowT ? kVerifyMaxT : 2 * kVerifyMaxT;
 inline constexpr int kGdnGroupsMax = kVerifyMaxT > 16 ? 16 : kVerifyMaxT;
@@ -170,5 +177,11 @@ void dense_steps(const int32_t* cells, int n, int32_t* steps, void* stream);
 void window_ids(int32_t* steps, int n, int window, int32_t* ids, int64_t ids_stride, void* stream);
 void window_ids_floor(int32_t* steps, int n, int window, int32_t* ids, int64_t ids_stride, const int32_t* floor_cell,
                       void* stream);
+
+/// Qwen4 Battlemage read-only verification. When xq_out is present, also emit the
+/// standalone quantizer's Q8_1 image. Returns false if the path is unavailable.
+bool gdn_try_qwen4_readonly_norm(const float* state, const float* h, int conv_channels, const float* gate,
+                                 const float* beta, const float* z, const float* gamma, float eps,
+                                 float* y, int h_k, int h_v, int n_tok, void* stream, void* xq_out);
 
 }  // namespace strata::kernels

@@ -11,9 +11,11 @@
 #endif
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -65,6 +67,19 @@ inline std::wstring wide(const std::string& s) {   // UTF-8 -> UTF-16 (a path wi
     if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, &w[0], n);
     return w;
 }
+namespace detail {
+/// Per-thread manual-reset event for single overlapped reads (closed when the thread exits).
+inline HANDLE thread_overlapped_event() {
+    struct Ev {
+        HANDLE h = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        ~Ev() {
+            if (h != nullptr) CloseHandle(h);
+        }
+    };
+    static thread_local Ev ev;
+    return ev.h;
+}
+}  // namespace detail
 #endif
 
 /// A file opened for reading (kBadFd: it could not be).
@@ -191,28 +206,67 @@ inline bool pread_direct(fd_t f, void* dst, uint64_t n, uint64_t off) {
     return got >= want;
 #endif
 }
-/// Windows: the file opened for unbuffered reads (FILE_FLAG_NO_BUFFERING), for a file no view of this process maps -
-/// unbuffered reads of a mapped file take a slow path there (open_direct); kBadFd elsewhere
+/// Windows: the file opened for overlapped unbuffered random reads (FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED |
+/// FILE_FLAG_RANDOM_ACCESS), for a file no view of this process maps - unbuffered reads of a mapped file take a slow
+/// path there (open_direct); kBadFd elsewhere.
 inline fd_t open_unbuffered(const std::string& path) {
 #if defined(_WIN32)
-    HANDLE h = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_NO_BUFFERING, nullptr);
+    HANDLE h = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS,
+                           nullptr);
     return h == INVALID_HANDLE_VALUE ? kBadFd : (fd_t) h;
 #else
     (void) path;
     return kBadFd;
 #endif
 }
-/// [off, off + n) through open_unbuffered's handle (one thread's) into buf, kDirectAlign-aligned and at least
-/// direct_span(off, n) bytes: the bytes land at buf + off % kDirectAlign
+/// File opened for overlapped random buffered reads (Windows: FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS so
+/// arbitrary Engram batches fly to the drive in parallel without sequential read-ahead thrashing; POSIX: O_RDONLY).
+inline fd_t open_overlapped_random(const std::string& path) {
+#if defined(_WIN32)
+    HANDLE h = CreateFileW(wide(path).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED | FILE_FLAG_RANDOM_ACCESS, nullptr);
+    return h == INVALID_HANDLE_VALUE ? kBadFd : (fd_t) h;
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY);
+    return fd < 0 ? kBadFd : (fd_t) fd;
+#endif
+}
+/// [off, off + n) through open_unbuffered's handle into buf, kDirectAlign-aligned and at least direct_span(off, n)
+/// bytes: the bytes land at buf + off % kDirectAlign.  Safe on overlapped handles (including handles bound to an IOCP).
 inline bool pread_unbuffered(fd_t f, void* buf, uint64_t n, uint64_t off) {
 #if defined(_WIN32)
-    const uint64_t a0 = off & ~(kDirectAlign - 1), span = direct_span(off, n);
-    OVERLAPPED ov{};
-    ov.Offset = (DWORD) a0;
-    ov.OffsetHigh = (DWORD) (a0 >> 32);
-    DWORD got = 0;
-    return ReadFile((HANDLE) f, buf, (DWORD) span, &got, &ov) && got >= (off - a0) + n;
+    if (f == kBadFd) return false;
+    if (n == 0) return true;
+    HANDLE ev = detail::thread_overlapped_event();
+    if (ev == nullptr) return false;
+    const uint64_t a0 = off & ~(kDirectAlign - 1), span = direct_span(off, n), want = (off - a0) + n;
+    uint8_t* p = (uint8_t*) buf;
+    uint64_t got_total = 0;
+    while (got_total < span) {
+        const DWORD ask = (DWORD) std::min<uint64_t>(span - got_total, 1ull << 30);
+        const uint64_t at = a0 + got_total;
+        OVERLAPPED ov{};
+        ov.Offset = (DWORD) (at & 0xffffffffu);
+        ov.OffsetHigh = (DWORD) (at >> 32);
+        // Low bit set: prevents posting a stray packet if `f` is bound to an IOCP.
+        ov.hEvent = (HANDLE) ((uintptr_t) ev | 1u);
+        ResetEvent(ev);
+        DWORD r = 0;
+        if (!ReadFile((HANDLE) f, p + got_total, ask, &r, &ov)) {
+            const DWORD e = GetLastError();
+            if (e == ERROR_HANDLE_EOF) break;
+            if (e != ERROR_IO_PENDING) return false;
+            if (!GetOverlappedResult((HANDLE) f, &ov, &r, TRUE)) {
+                if (GetLastError() == ERROR_HANDLE_EOF) break;
+                return false;
+            }
+        }
+        if (r == 0) break;
+        got_total += r;
+        if (r % kDirectAlign != 0) break;
+    }
+    return got_total >= want;
 #else
     (void) f, (void) buf, (void) n, (void) off;
     return false;
@@ -292,16 +346,30 @@ inline uint64_t file_size(fd_t f) {
 #endif
 }
 /// n bytes at offset off into dst (any thread, concurrently); false if the file ends first or a read fails.
+/// On Windows, safe on both synchronous and FILE_FLAG_OVERLAPPED handles (including handles bound to an IOCP).
 inline bool pread_full(fd_t f, void* dst, uint64_t n, uint64_t off) {
+    if (f == kBadFd) return false;
+    if (n == 0) return true;
     uint8_t* p = (uint8_t*) dst;
+#if defined(_WIN32)
+    HANDLE ev = detail::thread_overlapped_event();
+    if (ev == nullptr) return false;
+#endif
     while (n > 0) {
         const uint64_t want = std::min<uint64_t>(n, 1ull << 30);
 #if defined(_WIN32)
         OVERLAPPED ov{};
         ov.Offset = (DWORD) (off & 0xffffffffu);
         ov.OffsetHigh = (DWORD) (off >> 32);
+        ov.hEvent = (HANDLE) ((uintptr_t) ev | 1u);
+        ResetEvent(ev);
         DWORD got = 0;
-        if (!ReadFile((HANDLE) f, p, (DWORD) want, &got, &ov) || got == 0) return false;
+        if (!ReadFile((HANDLE) f, p, (DWORD) want, &got, &ov)) {
+            const DWORD e = GetLastError();
+            if (e != ERROR_IO_PENDING) return false;
+            if (!GetOverlappedResult((HANDLE) f, &ov, &got, TRUE)) return false;
+        }
+        if (got == 0) return false;
         const uint64_t r = got;
 #else
         const ssize_t rr = ::pread((int) f, p, (size_t) want, (off_t) off);
@@ -311,6 +379,377 @@ inline bool pread_full(fd_t f, void* dst, uint64_t n, uint64_t off) {
         p += r, off += r, n -= r;
     }
     return true;
+}
+
+/// One read request inside a parallel overlapped batch (`OverlappedBatchIO::execute` / `pread_batch_overlapped`).
+struct BatchReadReq {
+    fd_t fd = kBadFd;         // handle opened with open_overlapped_random / open_unbuffered (Windows) or open_ro
+    uint64_t off = 0;         // byte offset in file
+    uint32_t len = 0;         // exact bytes to read into dst
+    void* dst = nullptr;      // destination buffer
+    bool unbuffered = false;  // true if fd has FILE_FLAG_NO_BUFFERING (reads via 4 KiB-aligned slab)
+    uint32_t tag = 0;         // caller-owned metadata, untouched by the engine
+    uint8_t ok = 0;           // output: 1 if all `len` bytes were read, 0 on failure
+};
+
+/// Zero-allocation reusable parallel overlapped batch reader backed by a Windows I/O Completion Port (IOCP).
+/// Supports arbitrary batch sizes (including > MAXIMUM_WAIT_OBJECTS = 64) via sliding-window pipelining and
+/// batched `GetQueuedCompletionStatusEx` reaping, handling both buffered and 4 KiB-aligned unbuffered reads.
+/// Not thread-safe per instance: keep one instance per worker thread alongside that thread's file handles.
+class OverlappedBatchIO {
+public:
+    static constexpr uint32_t kDefaultMaxInFlight = 128;
+    static constexpr uint32_t kSlabBytes = 4 * (uint32_t) kDirectAlign;   // 16 KiB per in-flight slot
+
+    explicit OverlappedBatchIO(uint32_t max_in_flight = kDefaultMaxInFlight) {
+#if defined(_WIN32)
+        max_in_flight_ = std::max<uint32_t>(1u, std::min<uint32_t>(max_in_flight, 512u));
+        slots_.resize(max_in_flight_);
+        free_slots_.reserve(max_in_flight_);
+        entries_.resize(max_in_flight_);
+#else
+        (void) max_in_flight;
+#endif
+    }
+    ~OverlappedBatchIO() {
+#if defined(_WIN32)
+        if (iocp_ != nullptr) CloseHandle(iocp_);
+        if (slab_arena_ != nullptr) VirtualFree(slab_arena_, 0, MEM_RELEASE);
+#endif
+    }
+    OverlappedBatchIO(const OverlappedBatchIO&) = delete;
+    OverlappedBatchIO& operator=(const OverlappedBatchIO&) = delete;
+
+    /// Call before closing an `fd` that was passed to `execute()` so OS handle-value reuse cannot confuse tracking.
+    void unbind(fd_t fd) {
+#if defined(_WIN32)
+        for (size_t i = 0; i < bound_.size(); ++i) {
+            if (bound_[i].fd == fd) {
+                bound_[i] = bound_.back();
+                bound_.pop_back();
+                return;
+            }
+        }
+#else
+        (void) fd;
+#endif
+    }
+    /// Clear all tracked handles (call before closing a worker's handles).
+    void reset_handles() {
+#if defined(_WIN32)
+        bound_.clear();
+#endif
+    }
+
+    /// Execute `count` read requests in parallel. Sets `reqs[i].ok` to 1 on full read, 0 on failure.
+    /// Returns the number of requests that succeeded.
+    size_t execute(BatchReadReq* reqs, size_t count) {
+        if (count == 0) return 0;
+        for (size_t i = 0; i < count; ++i) reqs[i].ok = 0;
+#if defined(_WIN32)
+        if (iocp_ == nullptr) {
+            iocp_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0);
+            if (iocp_ == nullptr) return execute_fallback(reqs, count);
+        }
+
+        free_slots_.clear();
+        for (uint32_t i = 0; i < max_in_flight_; ++i) {
+            slots_[i].active = false;
+            free_slots_.push_back(max_in_flight_ - 1u - i);
+        }
+
+        size_t next = 0, in_flight = 0, ok_count = 0;
+        while (next < count || in_flight > 0) {
+            while (next < count && !free_slots_.empty()) {
+                const uint32_t ri = (uint32_t) next++;
+                BatchReadReq& req = reqs[ri];
+                if (req.len == 0) {
+                    req.ok = 1;
+                    ++ok_count;
+                    continue;
+                }
+                if (req.fd == kBadFd || req.dst == nullptr) continue;
+
+                const bool use_unbuf = req.unbuffered;
+                if (use_unbuf) {
+                    const uint64_t sp = direct_span(req.off, req.len);
+                    if (sp > kSlabBytes || !ensure_slabs()) {
+                        if (pread_unbuffered_alloc(req.fd, req.dst, req.len, req.off)) {
+                            req.ok = 1;
+                            ++ok_count;
+                        }
+                        continue;
+                    }
+                }
+
+                const BoundFd bf = bind_handle(req.fd);
+                if (!bf.iocp_ok) {
+                    const bool ok = use_unbuf ? pread_unbuffered_alloc(req.fd, req.dst, req.len, req.off)
+                                              : pread_full(req.fd, req.dst, req.len, req.off);
+                    if (ok) {
+                        req.ok = 1;
+                        ++ok_count;
+                    }
+                    continue;
+                }
+
+                const uint32_t si = free_slots_.back();
+                free_slots_.pop_back();
+                Slot& s = slots_[si];
+                s.req_idx = ri;
+                s.fd = req.fd;
+                s.slab = use_unbuf ? (slab_arena_ + (size_t) si * kSlabBytes) : nullptr;
+                s.unbuffered = use_unbuf;
+                s.skip_on_success = bf.skip_on_success;
+                if (use_unbuf) {
+                    s.a0 = req.off & ~(kDirectAlign - 1);
+                    s.span = direct_span(req.off, req.len);
+                    s.lead = (uint32_t) (req.off - s.a0);
+                    s.want = (uint64_t) s.lead + req.len;
+                } else {
+                    s.a0 = req.off;
+                    s.span = req.len;
+                    s.lead = 0;
+                    s.want = req.len;
+                }
+                s.got = 0;
+                s.active = false;
+
+                const IssueRes ir = issue_slot_io(s, req);
+                if (ir == IssueRes::Pending) {
+                    s.active = true;
+                    ++in_flight;
+                } else {
+                    if (ir == IssueRes::DoneOk) {
+                        req.ok = 1;
+                        ++ok_count;
+                    }
+                    free_slots_.push_back(si);
+                }
+            }
+
+            if (in_flight == 0) break;
+
+            ULONG removed = 0;
+            const ULONG want_max = (ULONG) std::min<size_t>(in_flight, entries_.size());
+            if (!GetQueuedCompletionStatusEx(iocp_, entries_.data(), want_max, &removed, INFINITE, FALSE)) {
+                // Cancel and drain any in-flight kernel IRPs before returning so OVERLAPPED/dst memory stays valid.
+                for (Slot& s : slots_) {
+                    if (!s.active) continue;
+                    CancelIoEx((HANDLE) s.fd, &s.ov);
+                    DWORD dummy = 0;
+                    GetOverlappedResult((HANDLE) s.fd, &s.ov, &dummy, TRUE);
+                    s.active = false;
+                }
+                break;
+            }
+
+            for (ULONG k = 0; k < removed; ++k) {
+                Slot* sp = reinterpret_cast<Slot*>(entries_[k].lpOverlapped);
+                if (sp == nullptr) continue;
+                const uint32_t si = (uint32_t) (sp - slots_.data());
+                BatchReadReq& req = reqs[sp->req_idx];
+                sp->active = false;
+                --in_flight;
+
+                DWORD got_now = 0;
+                const BOOL gor = GetOverlappedResult((HANDLE) sp->fd, &sp->ov, &got_now, FALSE);
+                if (!gor) {
+                    if (GetLastError() == ERROR_HANDLE_EOF && sp->got >= sp->want) {
+                        if (sp->unbuffered) std::memcpy(req.dst, sp->slab + sp->lead, req.len);
+                        req.ok = 1;
+                        ++ok_count;
+                    }
+                    free_slots_.push_back(si);
+                    continue;
+                }
+                if (got_now == 0) {
+                    if (sp->got >= sp->want) {
+                        if (sp->unbuffered) std::memcpy(req.dst, sp->slab + sp->lead, req.len);
+                        req.ok = 1;
+                        ++ok_count;
+                    }
+                    free_slots_.push_back(si);
+                    continue;
+                }
+
+                sp->got += got_now;
+                if (sp->got >= sp->want) {
+                    if (sp->unbuffered) std::memcpy(req.dst, sp->slab + sp->lead, req.len);
+                    req.ok = 1;
+                    ++ok_count;
+                    free_slots_.push_back(si);
+                    continue;
+                }
+                if (sp->unbuffered && (got_now % kDirectAlign != 0)) {
+                    // Unbuffered partial sector indicates EOF before reaching `want`.
+                    free_slots_.push_back(si);
+                    continue;
+                }
+
+                // Short read before EOF: re-issue remaining bytes in the same slot.
+                const IssueRes ir = issue_slot_io(*sp, req);
+                if (ir == IssueRes::Pending) {
+                    sp->active = true;
+                    ++in_flight;
+                } else {
+                    if (ir == IssueRes::DoneOk) {
+                        req.ok = 1;
+                        ++ok_count;
+                    }
+                    free_slots_.push_back(si);
+                }
+            }
+        }
+        return ok_count;
+#else
+        return execute_fallback(reqs, count);
+#endif
+    }
+
+private:
+    static size_t execute_fallback(BatchReadReq* reqs, size_t count) {
+        size_t ok_count = 0;
+        for (size_t i = 0; i < count; ++i) {
+            BatchReadReq& r = reqs[i];
+            if (r.len == 0) {
+                r.ok = 1;
+                ++ok_count;
+                continue;
+            }
+            if (r.fd == kBadFd || r.dst == nullptr) continue;
+#if defined(_WIN32)
+            const bool ok = r.unbuffered ? pread_unbuffered_alloc(r.fd, r.dst, r.len, r.off)
+                                         : pread_full(r.fd, r.dst, r.len, r.off);
+#else
+            const bool ok = pread_full(r.fd, r.dst, r.len, r.off);
+#endif
+            if (ok) {
+                r.ok = 1;
+                ++ok_count;
+            }
+        }
+        return ok_count;
+    }
+
+#if defined(_WIN32)
+    struct Slot {
+        OVERLAPPED ov{};          // must stay first so reinterpret_cast<Slot*>(lpOverlapped) is exact
+        uint32_t req_idx = 0;
+        fd_t fd = kBadFd;
+        uint8_t* slab = nullptr;
+        uint64_t a0 = 0;
+        uint64_t span = 0;
+        uint64_t want = 0;
+        uint64_t got = 0;
+        uint32_t lead = 0;
+        bool unbuffered = false;
+        bool skip_on_success = false;
+        bool active = false;
+    };
+    static_assert(offsetof(Slot, ov) == 0, "OVERLAPPED must be at offset 0 of Slot");
+
+    struct BoundFd {
+        fd_t fd = kBadFd;
+        bool skip_on_success = false;
+        bool iocp_ok = false;
+    };
+
+    enum class IssueRes { Pending, DoneOk, DoneFail };
+
+    static bool pread_unbuffered_alloc(fd_t fd, void* dst, uint32_t len, uint64_t off) {
+        const uint64_t sp = direct_span(off, len);
+        uint8_t* tmp = (uint8_t*) VirtualAlloc(nullptr, (SIZE_T) sp, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (tmp == nullptr) return false;
+        const bool ok = pread_unbuffered(fd, tmp, len, off);
+        if (ok) std::memcpy(dst, tmp + (off & (kDirectAlign - 1)), len);
+        VirtualFree(tmp, 0, MEM_RELEASE);
+        return ok;
+    }
+
+    bool ensure_slabs() {
+        if (slab_arena_ != nullptr) return true;
+        const size_t bytes = (size_t) max_in_flight_ * kSlabBytes;
+        slab_arena_ = (uint8_t*) VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        return slab_arena_ != nullptr;
+    }
+
+    BoundFd bind_handle(fd_t fd) {
+        for (const BoundFd& b : bound_) {
+            if (b.fd == fd) return b;
+        }
+        BoundFd b;
+        b.fd = fd;
+        if (CreateIoCompletionPort((HANDLE) fd, iocp_, (ULONG_PTR) fd, 0) != nullptr) {
+            b.iocp_ok = true;
+            b.skip_on_success = (SetFileCompletionNotificationModes((HANDLE) fd, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS) != 0);
+        }
+        bound_.push_back(b);
+        return b;
+    }
+
+    static IssueRes issue_slot_io(Slot& s, BatchReadReq& req) {
+        while (s.got < s.span) {
+            const uint64_t at = s.a0 + s.got;
+            const DWORD ask = (DWORD) std::min<uint64_t>(s.span - s.got, 1ull << 30);
+            uint8_t* buf = s.unbuffered ? (s.slab + s.got) : ((uint8_t*) req.dst + s.got);
+            s.ov = OVERLAPPED{};
+            s.ov.Offset = (DWORD) (at & 0xffffffffu);
+            s.ov.OffsetHigh = (DWORD) (at >> 32);
+            const BOOL ok = ReadFile((HANDLE) s.fd, buf, ask, nullptr, &s.ov);
+            if (ok) {
+                if (!s.skip_on_success) return IssueRes::Pending;
+                DWORD got_now = 0;
+                if (!GetOverlappedResult((HANDLE) s.fd, &s.ov, &got_now, FALSE)) {
+                    if (GetLastError() == ERROR_HANDLE_EOF && s.got >= s.want) {
+                        if (s.unbuffered) std::memcpy(req.dst, s.slab + s.lead, req.len);
+                        return IssueRes::DoneOk;
+                    }
+                    return IssueRes::DoneFail;
+                }
+                if (got_now == 0) {
+                    if (s.got >= s.want) {
+                        if (s.unbuffered) std::memcpy(req.dst, s.slab + s.lead, req.len);
+                        return IssueRes::DoneOk;
+                    }
+                    return IssueRes::DoneFail;
+                }
+                s.got += got_now;
+                if (s.got >= s.want) {
+                    if (s.unbuffered) std::memcpy(req.dst, s.slab + s.lead, req.len);
+                    return IssueRes::DoneOk;
+                }
+                if (s.unbuffered && (got_now % kDirectAlign != 0)) return IssueRes::DoneFail;
+                continue;
+            }
+            const DWORD err = GetLastError();
+            if (err == ERROR_IO_PENDING) return IssueRes::Pending;
+            if (err == ERROR_HANDLE_EOF) {
+                if (s.got >= s.want) {
+                    if (s.unbuffered) std::memcpy(req.dst, s.slab + s.lead, req.len);
+                    return IssueRes::DoneOk;
+                }
+                return IssueRes::DoneFail;
+            }
+            return IssueRes::DoneFail;
+        }
+        if (s.unbuffered) std::memcpy(req.dst, s.slab + s.lead, req.len);
+        return IssueRes::DoneOk;
+    }
+
+    HANDLE iocp_ = nullptr;
+    uint32_t max_in_flight_ = kDefaultMaxInFlight;
+    std::vector<Slot> slots_;
+    std::vector<uint32_t> free_slots_;
+    std::vector<OVERLAPPED_ENTRY> entries_;
+    uint8_t* slab_arena_ = nullptr;
+    std::vector<BoundFd> bound_;
+#endif
+};
+
+/// Execute a batch of overlapped reads through a reusable `OverlappedBatchIO` engine.
+inline size_t pread_batch_overlapped(OverlappedBatchIO& io, BatchReadReq* reqs, size_t count) {
+    return io.execute(reqs, count);
 }
 /// The whole file mapped read-only (nullptr: it could not be).
 inline void* map_ro(fd_t f, uint64_t bytes) {
@@ -506,7 +945,25 @@ inline void* anon_alloc(size_t bytes, int node, int nodes) {
 #else
     void* m = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m == MAP_FAILED) return nullptr;
+#if defined(__linux__) && defined(MADV_HUGEPAGE)
+    // Skip MADV_HUGEPAGE when Linux THP defrag is [madvise]/[always]/[defer+madvise]: on long-uptime servers
+    // with fragmented RAM, MADV_HUGEPAGE triggers synchronous kernel compaction across all copy threads
+    // (dropping 80 GB load from ~5 GB/s down to ~40 MB/s). Allow opt-in via STRATA_DS4_THP=1.
+    static const bool thp_madvise_ok = [] {
+        if (const char* e = std::getenv("STRATA_DS4_THP")) return std::atoi(e) != 0;
+        std::FILE* f = std::fopen("/sys/kernel/mm/transparent_hugepage/defrag", "r");
+        if (!f) return true;
+        char buf[128] = {};
+        const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+        std::fclose(f);
+        const std::string s(buf, n);
+        return s.find("[madvise]") == std::string::npos && s.find("[always]") == std::string::npos &&
+               s.find("[defer+madvise]") == std::string::npos;
+    }();
+    if (thp_madvise_ok) madvise(m, bytes, MADV_HUGEPAGE);
+#elif defined(MADV_HUGEPAGE)
     madvise(m, bytes, MADV_HUGEPAGE);
+#endif
     if (node >= 0 && nodes > 1) {
         unsigned long mask[4] = {0, 0, 0, 0};
         mask[node / 64] = 1ul << (node % 64);

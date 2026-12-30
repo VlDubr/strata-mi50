@@ -51,6 +51,12 @@ def quiet(fn, *args, **kw):
 
 
 class HuggingFacePins(unittest.TestCase):
+    def setUp(self):
+        # A previous network test may have marked the real host unreachable before our mocked 404.
+        hosts = mock.patch.object(setup.netpolicy, "HOSTS", setup.netpolicy.HostMemory())
+        hosts.start()
+        self.addCleanup(hosts.stop)
+
     def test_every_model_url_is_pinned(self):
         for name, fam in setup.FAMILIES.items():
             if fam.get("ready"):                       # ready-made packs: pinned per file (test_ready_packs_pinned)
@@ -102,7 +108,9 @@ class HuggingFacePins(unittest.TestCase):
             raise not_found(req.full_url)
 
         # the pinned Hugging Face path itself (setup's --source huggingface; auto may pick ModelScope)
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(setup.netpolicy, "urlopen", urlopen),                 mock.patch.dict(setup.os.environ, {"STRATA_SOURCE": "huggingface", "STRATA_ALLOW_UNPINNED": "1"}),                 mock.patch.object(setup, "_unpinned_said", []):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(setup.netpolicy, "urlopen", urlopen), \
+                mock.patch.dict(setup.os.environ, {"STRATA_SOURCE": "huggingface", "STRATA_ALLOW_UNPINNED": "1"}), \
+                mock.patch.object(setup, "_unpinned_said", []):
             dst = Path(d) / "m.gguf"
             part = dst.with_name(dst.name + ".part")
             part.write_bytes(b"existing pinned partial")
@@ -328,6 +336,16 @@ class Engine(unittest.TestCase):
             eng, out = quiet(setup.get_prebuilt, setup.PREBUILT_URL, {"arch": 89}, "gpu")
         self.assertEqual(eng, self.root / "engine")
         self.assertEqual((self.root / "engine" / setup.EXE).read_bytes(), b"old")
+
+    def test_an_installed_engine_needs_no_acquisition(self):
+        """get_prebuilt returns an installed engine without acquiring: the update's refresh child (STRATA_NO_ACQUIRE=1) keeps it."""
+        from strata_control import acquisition
+        (self.root / "engine" / "BUILD.json").write_text(json.dumps(
+            {"version": ".".join(map(str, setup.MIN_ENGINE)), "archs": [89]}))
+        (self.root / "engine" / setup.EXE).write_bytes(b"old")
+        with mock.patch.dict(setup.os.environ, {acquisition.ENV: "1"}):
+            eng, _ = quiet(setup.get_prebuilt, setup.PREBUILT_URL, {"arch": 89}, "gpu")
+        self.assertEqual(eng, self.root / "engine")
 
 
 class Requirements(unittest.TestCase):

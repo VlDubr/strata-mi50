@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <cstdlib>
 #include <mutex>
@@ -23,7 +24,7 @@
 #endif
 
 namespace strata::core {
-void conversation_checkpoint_join(const void* only);
+bool conversation_checkpoint_join(const void* only);
 /// Tests only (#6075): `hook(point)` runs at fixed points of an asynchronous checkpoint save (STRATA_CKPT_ASYNC), so a
 /// test can force two savers on two threads into one order: 1 = the save is about to take the staging buffer, 2 = a
 /// background copy is about to read it, 3 = the save has filled it and is about to start that copy.  nullptr (the
@@ -43,6 +44,7 @@ struct CopyHandlePool {
     std::mutex mu;
     std::vector<std::vector<cudaStream_t>> streams;   // free ones, by device
     std::vector<std::vector<cudaEvent_t>> events;
+    std::vector<void*> bounces;   // pooled pinned buffers for pageable host <-> GPU copies (#10402)
     long streams_created = 0, events_created = 0;
 };
 inline CopyHandlePool& copy_handle_pool() {
@@ -64,6 +66,7 @@ inline long copy_events_created() {
 struct ThreadCopyHandles {
     std::vector<cudaStream_t> streams;   // by device, nullptr = none yet
     std::vector<cudaEvent_t> events;
+    void* bounce = nullptr;
     ThreadCopyHandles() = default;
     ThreadCopyHandles(const ThreadCopyHandles&) = delete;
     ThreadCopyHandles& operator=(const ThreadCopyHandles&) = delete;
@@ -76,6 +79,7 @@ struct ThreadCopyHandles {
             if (streams[d]) p.streams[d].push_back(streams[d]);
         for (size_t d = 0; d < events.size(); ++d)
             if (events[d]) p.events[d].push_back(events[d]);
+        if (bounce) p.bounces.push_back(bounce);
     }
 };
 inline ThreadCopyHandles& thread_copy_handles() {
@@ -97,9 +101,10 @@ inline ThreadCopyHandles& thread_copy_handles() {
 /// endpoints therefore stage through pinned bounce scratch the driver maps for the process lifetime; no blit
 /// ever touches pages a free could take away.  Pinned or registered host buffers (the pool aliases, the pack
 /// arena) and device allocations keep the direct copy.  An endpoint the runtime cannot classify keeps the old
-/// cudaMemcpyDefault behaviour.
+/// cudaMemcpyDefault behaviour unless the other endpoint is known to be a device allocation.
 
-inline constexpr size_t kCopyBounceBytes = 4 << 20;   // pinned staging per thread, sized for one segment visit
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_SYCL)
+inline constexpr size_t kCopyBounceBytes = 2u << 20;   // one VMM chunk
 
 /// A device allocation is `device`; `accessible` also covers every host buffer the device can address for the
 /// allocation's lifetime (pinned staging, the registered pack arena, the mapped pool aliases) - a blit may
@@ -113,8 +118,12 @@ inline cudaError_t endpoint_kind(const void* p, bool& device, bool& accessible) 
     }
     device = a.type == cudaMemoryTypeDevice;
     accessible = device || a.devicePointer != nullptr;
+#if defined(STRATA_USE_HIP) || defined(STRATA_HIP_GFX906)
+    if (a.type == hipMemoryTypeUnregistered) accessible = false;
+#endif
     return cudaSuccess;
 }
+#endif
 
 /// private_stream: this thread's stream on the current device: one a finished thread handed back, else a new one on
 /// first use.
@@ -127,13 +136,17 @@ inline cudaError_t private_stream(cudaStream_t& s) {
     if ((size_t) dev >= streams.size()) streams.resize((size_t) dev + 1, nullptr);
     if (!streams[(size_t) dev]) {
         CopyHandlePool& p = copy_handle_pool();
-        std::lock_guard<std::mutex> lk(p.mu);
+        std::unique_lock<std::mutex> lk(p.mu);
         if ((size_t) dev < p.streams.size() && !p.streams[(size_t) dev].empty()) {
             streams[(size_t) dev] = p.streams[(size_t) dev].back();
             p.streams[(size_t) dev].pop_back();
         } else {
+            // #9114 / #11313: create the handle with the pool's lock released: on HIP under Windows a create can wait
+            // for other threads' queued copies while those threads wait for this lock, deadlocking the pool.
+            lk.unlock();
             e = cudaStreamCreateWithFlags(&streams[(size_t) dev], cudaStreamNonBlocking);
             if (e != cudaSuccess) { streams[(size_t) dev] = nullptr; return e; }
+            lk.lock();
             ++p.streams_created;
         }
     }
@@ -172,6 +185,30 @@ inline void background_thread_placement() {
 #endif
 }
 
+#if !defined(STRATA_GPU_METAL) && !defined(STRATA_USE_SYCL)
+/// #10402: ROCm 7.x multi-GPU SDMA1 faults (PERMISSION_FAULTS: 0x3) when hipMemcpyAsync(..., hipMemcpyDefault)
+/// copies directly between unregistered pageable host memory (e.g. parked ConversationBuffer mmap/heap) and a
+/// non-zero GPU (or across 2 MiB VMM elastic KV chunks). Stage pageable host <-> device transfers through a
+/// pooled 2 MiB pinned bounce buffer split at 2 MiB device boundaries.
+inline cudaError_t copy_bounce_buffer(void*& out) {
+    void*& slot = thread_copy_handles().bounce;
+    if (!slot) {
+        CopyHandlePool& p = copy_handle_pool();
+        std::unique_lock<std::mutex> lk(p.mu);
+        if (!p.bounces.empty()) {
+            slot = p.bounces.back();
+            p.bounces.pop_back();
+        } else {
+            lk.unlock();   // allocate outside the pool's lock, as stream/event creation (#9114 / #11313)
+            const cudaError_t e = cudaHostAlloc(&slot, kCopyBounceBytes, cudaHostAllocPortable);
+            if (e != cudaSuccess) { slot = nullptr; return e; }
+        }
+    }
+    out = slot;
+    return cudaSuccess;
+}
+#endif
+
 /// `queued`: the copy is only queued on the private stream, and the caller synchronizes the device (or orders a
 /// later launch after it with order_after_queued) before anything reads the target or writes the source.
 /// A leg that stages through bounce scratch ignores `queued` and waits for the slice it queued: the scratch is
@@ -185,9 +222,17 @@ inline cudaError_t copy_nonblocking(void* dst, const void* src, size_t bytes, bo
     cudaStream_t s = nullptr;
     cudaError_t e = private_stream(s);
     if (e != cudaSuccess) return e;
+#if defined(STRATA_GPU_METAL) || defined(STRATA_USE_SYCL)
+    e = core::copy_split_async(dst, src, bytes, s);   // a lazy KV host copy is pinned in pieces
+    if (e != cudaSuccess || queued) return e;
+    e = cudaStreamSynchronize(s);
+    core::progress_beat();   // #2049: a parked conversation is many of these; each one that lands is progress
+    return e;
+#else
     bool src_device = false, src_accessible = false, dst_device = false, dst_accessible = false;
-    if (endpoint_kind(src, src_device, src_accessible) != cudaSuccess ||
-        endpoint_kind(dst, dst_device, dst_accessible) != cudaSuccess) {
+    const auto src_rc = endpoint_kind(src, src_device, src_accessible);
+    const auto dst_rc = endpoint_kind(dst, dst_device, dst_accessible);
+    if ((src_rc != cudaSuccess || dst_rc != cudaSuccess) && !src_device && !dst_device) {
         // An endpoint the runtime refuses to classify: split across any lazy pinned host ranges.
         e = core::copy_split_async(dst, src, bytes, s);
         if (e != cudaSuccess || queued) return e;
@@ -219,30 +264,29 @@ inline cudaError_t copy_nonblocking(void* dst, const void* src, size_t bytes, bo
     }
     // One endpoint is plain (not device-accessible) host memory: stage the plain leg through pinned bounce
     // scratch so no blit ever writes or reads pages a free could take away while it runs.
-    struct Bounce { uint8_t* p; };
-    thread_local Bounce* bounce = nullptr;   // never freed: process lifetime, like the streams
-    if (bounce == nullptr) {
-        void* p = nullptr;
-        const cudaError_t e0 = cudaHostAlloc(&p, kCopyBounceBytes, cudaHostAllocDefault);
-        if (e0 != cudaSuccess) return e0;
-        bounce = new Bounce{static_cast<uint8_t*>(p)};
-    }
+    void* bounce = nullptr;
+    e = copy_bounce_buffer(bounce);
+    if (e != cudaSuccess) return e;
     const bool to_host = src_device;   // device to plain host; the other plain case is plain host to device
-    for (size_t off = 0; off < bytes; off += kCopyBounceBytes) {
-        const size_t n = std::min(kCopyBounceBytes, bytes - off);
+    for (size_t off = 0; off < bytes;) {
+        const uintptr_t dev_addr = reinterpret_cast<uintptr_t>(to_host ? src : dst) + off;
+        const size_t room = kCopyBounceBytes - (dev_addr & (kCopyBounceBytes - 1));
+        const size_t n = (std::min)(room, bytes - off);
         if (to_host) {
-            e = cudaMemcpyAsync(bounce->p, static_cast<const uint8_t*>(src) + off, n, cudaMemcpyDeviceToHost, s);
+            e = cudaMemcpyAsync(bounce, static_cast<const uint8_t*>(src) + off, n, cudaMemcpyDeviceToHost, s);
             if (e == cudaSuccess) e = cudaStreamSynchronize(s);
-            if (e == cudaSuccess) std::memcpy(static_cast<uint8_t*>(dst) + off, bounce->p, n);
+            if (e == cudaSuccess) std::memcpy(static_cast<uint8_t*>(dst) + off, bounce, n);
         } else {
-            std::memcpy(bounce->p, static_cast<const uint8_t*>(src) + off, n);
-            e = cudaMemcpyAsync(static_cast<uint8_t*>(dst) + off, bounce->p, n, cudaMemcpyHostToDevice, s);
+            std::memcpy(bounce, static_cast<const uint8_t*>(src) + off, n);
+            e = cudaMemcpyAsync(static_cast<uint8_t*>(dst) + off, bounce, n, cudaMemcpyHostToDevice, s);
             if (e == cudaSuccess) e = cudaStreamSynchronize(s);
         }
         if (e != cudaSuccess) return e;
+        off += n;
         core::progress_beat();   // #2049: each slice that lands is progress, as upstream's plain copy reports
     }
     return cudaSuccess;
+#endif
 }
 
 /// #2049 #2065 #1971: a host-to-host copy that tells the watchdog it is moving.  Parked state (the running
@@ -275,12 +319,16 @@ inline ConversationCheckpoint copy_checkpoint_beating(const ConversationCheckpoi
     ConversationCheckpoint o;
     o.ids = copy_beating(c.ids);
     o.imgs = copy_beating(c.imgs);
-    o.gdn = copy_beating(c.gdn);
+    if (c.shared_payload) {
+        o.shared_payload = c.shared_payload;
+    } else {
+        o.gdn = copy_beating(c.gdn);
+        o.ple = copy_beating(c.ple);
+        o.tails = copy_beating(c.tails);
+        o.dead = copy_beating(c.dead);
+        o.block_pos = copy_beating(c.block_pos);
+    }
     o.dev_tag = c.dev_tag;   // the same bytes
-    o.ple = copy_beating(c.ple);
-    o.tails = copy_beating(c.tails);
-    o.dead = copy_beating(c.dead);
-    o.block_pos = copy_beating(c.block_pos);
     o.used = c.used;
     o.pinned = c.pinned;
     o.plan = c.plan;
@@ -307,12 +355,22 @@ inline void assign_beating(V& out, const V& src) {
 inline void copy_checkpoint_into(ConversationCheckpoint& o, const ConversationCheckpoint& c) {
     assign_beating(o.ids, c.ids);
     assign_beating(o.imgs, c.imgs);
-    assign_beating(o.gdn, c.gdn);
+    if (c.shared_payload) {
+        o.shared_payload = c.shared_payload;
+        o.gdn = {};
+        o.ple = {};
+        o.tails = {};
+        o.dead = {};
+        o.block_pos = {};
+    } else {
+        o.shared_payload.reset();
+        assign_beating(o.gdn, c.gdn);
+        assign_beating(o.ple, c.ple);
+        assign_beating(o.tails, c.tails);
+        assign_beating(o.dead, c.dead);
+        assign_beating(o.block_pos, c.block_pos);
+    }
     o.dev_tag = c.dev_tag;
-    assign_beating(o.ple, c.ple);
-    assign_beating(o.tails, c.tails);
-    assign_beating(o.dead, c.dead);
-    assign_beating(o.block_pos, c.block_pos);
     o.used = c.used;
     o.pinned = c.pinned;
     o.plan = c.plan;
@@ -323,7 +381,7 @@ inline void copy_checkpoint_into(ConversationCheckpoint& o, const ConversationCh
 /// `storage` (optional): dropped checkpoints whose vectors the copies go into, taken from its back while it lasts
 inline std::vector<ConversationCheckpoint> copy_checkpoints_beating(const std::vector<ConversationCheckpoint>& cs,
                                                                     std::vector<ConversationCheckpoint>* storage = nullptr) {
-    for (const auto& c : cs) core::conversation_checkpoint_join(c.gdn.data());
+    for (const auto& c : cs) core::conversation_checkpoint_join(core::ckpt_gdn(c).data());
     std::vector<ConversationCheckpoint> out;
     out.reserve(cs.size());
     for (const auto& c : cs) {
@@ -352,13 +410,15 @@ inline cudaError_t order_after_queued() {
     if ((size_t) dev >= events.size()) events.resize((size_t) dev + 1, nullptr);
     if (!events[(size_t) dev]) {
         CopyHandlePool& p = copy_handle_pool();
-        std::lock_guard<std::mutex> lk(p.mu);
+        std::unique_lock<std::mutex> lk(p.mu);
         if ((size_t) dev < p.events.size() && !p.events[(size_t) dev].empty()) {
             events[(size_t) dev] = p.events[(size_t) dev].back();
             p.events[(size_t) dev].pop_back();
         } else {
+            lk.unlock();   // created outside the pool's lock, as the stream above (#9114 / #11313)
             e = cudaEventCreateWithFlags(&events[(size_t) dev], cudaEventDisableTiming);
             if (e != cudaSuccess) { events[(size_t) dev] = nullptr; return e; }
+            lk.lock();
             ++p.events_created;
         }
     }

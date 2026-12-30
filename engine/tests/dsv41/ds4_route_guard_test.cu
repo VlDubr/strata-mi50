@@ -10,7 +10,7 @@
 #include <cstring>
 #include <vector>
 
-#include "../../src/dsv41/ds4_kernels.cuh"
+#include "../../src/dsv41_mi50/ds4_kernels.cuh"
 
 using namespace strata::ds4;
 

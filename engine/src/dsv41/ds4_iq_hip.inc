@@ -19,8 +19,8 @@ using hv8 = _Float16 __attribute__((ext_vector_type(8)));
 using fv8 = float __attribute__((ext_vector_type(8)));
 
 template <int T>
-constexpr bool kTypes = T == kIQ2_XXS || T == kIQ2_XS || T == kIQ2_S || T == kIQ3_XXS || T == kIQ3_S || T == kIQ4_XS ||
-                        T == kIQ1_S || T == kIQ1_M || T == kIQ4_NL;
+constexpr bool kTypes = T == kQ1_0 || T == kIQ2_XXS || T == kIQ2_XS || T == kIQ2_S || T == kIQ3_XXS || T == kIQ3_S ||
+                        T == kIQ4_XS || T == kIQ1_S || T == kIQ1_M || T == kIQ4_NL;
 
 __device__ __forceinline__ fv8 wmma16(hv8 a, hv8 b, fv8 c) {
 #if defined(__gfx1200__) || defined(__gfx1201__)
@@ -173,7 +173,7 @@ __global__ void __launch_bounds__(256) set_kernel(const SetArgs a, int dbg) {
             const int it = tid + ii * 256;
             if (it < NM * BN * 2) {
                 const int col = (it >> 1) % BN, mat = it / (2 * BN);
-                const uint8_t* p = blob + a.tr[GU ? mat : 2] + (size_t) (c0 + col) * rb + (size_t) ((s * 2) >> 3) * Ty<T>::B;
+                const uint8_t* p = blob + a.tr[GU ? mat : 2] + (size_t) (c0 + col) * rb + (size_t) ((s * 2) / kSB<T>) * Ty<T>::B;
                 touched += p[0] + p[Ty<T>::B - 1];
             }
         }
@@ -234,53 +234,57 @@ __global__ void __launch_bounds__(256) set_kernel(const SetArgs a, int dbg) {
 
 #include "ds4_iq_hip_r.inc"
 
-inline bool ok_device() {   // gfx12 unless STRATA_DS4_HIPK=0
-    static std::atomic<int> state[16];
-    static std::atomic<int> capable[16];   // 1: gfx11 / gfx12
+// Strict per-architecture classification: RDNA4 (gfx120x) != RDNA3.5 (gfx115x) != RDNA3 (gfx110x) != RDNA2 (gfx103x).
+enum class HipArch : int { Unknown = 0, Other = 1, Rdna2 = 2, Rdna3 = 3, Rdna35 = 4, Rdna4 = 5 };
+
+inline HipArch device_arch() {
+    static std::atomic<int> cache[16];
     int dev = 0;
     cudaGetDevice(&dev);
-    if (dev < 0 || dev >= 16) return false;
-    if (const int f = force_mode().load(std::memory_order_relaxed); f >= 0) {
-        if (f == 0) return false;
-        int c = capable[dev].load(std::memory_order_relaxed);
-        if (c == 0) {
-            cudaDeviceProp pr{};
-            const bool g = cudaGetDeviceProperties(&pr, dev) == cudaSuccess && (std::strncmp(pr.gcnArchName, "gfx12", 5) == 0 || std::strncmp(pr.gcnArchName, "gfx11", 5) == 0);
-            c = g ? 1 : 2;
-            capable[dev].store(c, std::memory_order_relaxed);
-        }
-        return c == 1;
-    }
-    int v = state[dev].load(std::memory_order_relaxed);
+    if (dev < 0 || dev >= 16) return HipArch::Other;
+    int v = cache[dev].load(std::memory_order_relaxed);
     if (v == 0) {
         cudaDeviceProp prop{};
-        const bool ok = cudaGetDeviceProperties(&prop, dev) == cudaSuccess;
-        const bool gfx12 = ok && std::strncmp(prop.gcnArchName, "gfx12", 5) == 0;
-        const bool gfx11 = ok && std::strncmp(prop.gcnArchName, "gfx11", 5) == 0;
-        const char* e = std::getenv("STRATA_DS4_HIPK");
-        v = gfx12 && !(e != nullptr && e[0] == '0') ? 1 : 2;   // (on by default on gfx12; STRATA_DS4_HIPK=0 off)
-        // gfx11: the register-weights tiles only.  On by default on gfx1151 (Strix Halo: prompts +22..29% at the same KL, measured), opt-in
-        // (STRATA_DS4_HIPK=1) on the other gfx11 parts, which were not measured; STRATA_DS4_HIPK=0 turns it off everywhere
-        if (gfx11) {
-            const bool halo = std::strncmp(prop.gcnArchName, "gfx1151", 7) == 0;
-            v = (e != nullptr ? e[0] == '1' : halo) ? 3 : 2;
+        HipArch a = HipArch::Other;
+        if (cudaGetDeviceProperties(&prop, dev) == cudaSuccess) {
+            const char* n = prop.gcnArchName;
+            if (std::strncmp(n, "gfx1200", 7) == 0 || std::strncmp(n, "gfx1201", 7) == 0) a = HipArch::Rdna4;
+            else if (std::strncmp(n, "gfx1150", 7) == 0 || std::strncmp(n, "gfx1151", 7) == 0 || std::strncmp(n, "gfx1152", 7) == 0)
+                a = HipArch::Rdna35;
+            else if (std::strncmp(n, "gfx1100", 7) == 0 || std::strncmp(n, "gfx1101", 7) == 0 ||
+                     std::strncmp(n, "gfx1102", 7) == 0 || std::strncmp(n, "gfx1103", 7) == 0)
+                a = HipArch::Rdna3;
+            else if (std::strncmp(n, "gfx103", 6) == 0)
+                a = HipArch::Rdna2;
         }
-        state[dev].store(v, std::memory_order_relaxed);
+        v = (int) a;
+        cache[dev].store(v, std::memory_order_relaxed);
     }
-    return v == 1 || v == 3;
+    return (HipArch) v;
+}
+
+inline bool ok_device() {   // per-arch WMMA enable: RDNA4, RDNA3.5, RDNA3 ON by default; RDNA2 always OFF (no WMMA)
+    const HipArch arch = device_arch();
+    const bool wmma_capable = (arch == HipArch::Rdna4 || arch == HipArch::Rdna35 || arch == HipArch::Rdna3);
+    if (!wmma_capable) return false;
+    if (const int f = force_mode().load(std::memory_order_relaxed); f >= 0) {
+        return f != 0;
+    }
+    static const int env = [] {
+        const char* e = std::getenv("STRATA_DS4_HIPK");
+        if (e == nullptr || e[0] == '\0') return -1;
+        return e[0] == '0' ? 0 : 1;
+    }();
+    if (env >= 0) return env != 0;
+    // Separate per-arch policy (never collapsed):
+    if (arch == HipArch::Rdna4) return true;    // gfx1200 / gfx1201: v_wmma_f32_16x16x16_f16_w32_gfx12
+    if (arch == HipArch::Rdna35) return true;   // gfx1150 / gfx1151 / gfx1152 (Strix Halo / Point): register-weights WMMA
+    if (arch == HipArch::Rdna3) return true;    // gfx1100 / gfx1101 / gfx1102 / gfx1103 (RX 7900 XT): register-weights WMMA
+    return false;
 }
 inline bool is_g11() {
-    int dev = 0;
-    cudaGetDevice(&dev);
-    cudaDeviceProp prop{};
-    static std::atomic<int> g[16];
-    if (dev < 0 || dev >= 16) return false;
-    int v = g[dev].load(std::memory_order_relaxed);
-    if (v == 0) {
-        v = cudaGetDeviceProperties(&prop, dev) == cudaSuccess && std::strncmp(prop.gcnArchName, "gfx11", 5) == 0 ? 1 : 2;
-        g[dev].store(v, std::memory_order_relaxed);
-    }
-    return v == 1;
+    const HipArch arch = device_arch();
+    return arch == HipArch::Rdna3 || arch == HipArch::Rdna35;
 }
 
 template <int T, bool GU, int BM, int BN, int WM, int WN>
@@ -324,6 +328,36 @@ inline bool launch(const SetArgs& a, cudaStream_t s) {
             }
             // (64 rows x 256 columns a block: half the activation re-reads of 128 x 128 at the same accumulator count)
             if (cfg == 11) return runr<T, GU, 64, 8, 2>(a, s);
+            // Strict per-architecture tuned dispatch (never collapsed across generations):
+            //   RDNA4 (gfx1201, R9700 64 CU):   Q1_0 sweep winners: R<=32 -> (64,8,1), R<=64 -> (32,8,1) [+81.6%], R>64 -> GU(128,8,1)/DN(128,8,2) [112.8 TF]
+            //   RDNA3 (gfx1100, 7900 XT 84 CU): Q1_0 sweep winners: R<=32 -> (32,8,1) [+25.3%], R>32 -> (64,8,1) [+53.6% at R=64, 63.3 TF at R=256]
+            //   RDNA3.5 (gfx1151, Strix 40 CU): Q1_0 sweep winners: R<=32 -> GU(128,8,1)/DN(128,8,2) [+13.6%], R<=64 -> (64,8,1) [+49.1%], R>64 -> GU(128,8,1)/DN(128,8,2) [33.4 TF]
+            const HipArch arch = device_arch();
+            if (arch == HipArch::Rdna4) {
+                if constexpr (T == kQ1_0) {
+                    if (a.max_rows <= 32) return runr<T, GU, 64, 8, 1>(a, s);
+                    if (a.max_rows <= 64) return runr<T, GU, 32, 8, 1>(a, s);
+                    if constexpr (GU) return runr<T, GU, 128, 8, 1>(a, s);
+                    else return runr<T, GU, 128, 8, 2>(a, s);
+                } else {
+                    if (a.max_rows <= 32) return runr<T, GU, 32, 4, 2>(a, s);
+                    if (a.max_rows <= 64) return runr<T, GU, 64, 4, 2>(a, s);
+                    return runr<T, GU, 128, 8, 1>(a, s);
+                }
+            }
+            if (arch == HipArch::Rdna3) {
+                if (a.max_rows <= 32) return runr<T, GU, 32, 8, 1>(a, s);
+                return runr<T, GU, 64, 8, 1>(a, s);
+            }
+            if (arch == HipArch::Rdna35) {
+                if (a.max_rows <= 32) {
+                    if constexpr (GU) return runr<T, GU, 128, 8, 1>(a, s);
+                    else return runr<T, GU, 128, 8, 2>(a, s);
+                }
+                if (a.max_rows <= 64) return runr<T, GU, 64, 8, 1>(a, s);
+                if constexpr (GU) return runr<T, GU, 128, 8, 1>(a, s);
+                else return runr<T, GU, 128, 8, 2>(a, s);
+            }
             if (a.max_rows <= 32) return runr<T, GU, 32, 4, 2>(a, s);
             if (a.max_rows <= 64) return runr<T, GU, 64, 4, 2>(a, s);
             return runr<T, GU, 128, 8, 1>(a, s);

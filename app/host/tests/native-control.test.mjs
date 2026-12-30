@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,mkdirSync,writeFileSync} from 'node:fs';
+import {createServer} from 'node:net';
 import {join} from 'node:path';
 import {nativeFixture,finishJob} from './helpers/native-fixture.mjs';
 test('native instances isolate devices, ports, IDs and private keys; default loading switches one model',async()=>{
@@ -13,6 +14,14 @@ test('native instances isolate devices, ports, IDs and private keys; default loa
   await f.control.unload(b.id);const c=await load({model:'iq2_xs',gpus:[1],multiple:true});assert.equal(c.apiModelId,'iq2_xs--2');const same=await load({model:'iq2_xs',gpus:[1],multiple:true});assert.equal(same.id,c.id);const beforeCount=f.control.state().instances.length;const reloaded=await load({model:'iq2_xs',gpus:[1],multiple:true,values:{parallel:2}});assert.equal(reloaded.id,c.id);assert.equal(reloaded.apiModelId,c.apiModelId);assert.equal(f.control.state().instances.length,beforeCount);assert.deepEqual(f.control.resolveInstance(a.apiModelId).gpus,[0]);
   await load({model:'iq3_s',gpus:[0]});assert.equal(f.control.state().instances.length,1);assert.equal(readdirSync(join(f.directory,'native-instances')).length,1);
  }finally{await f.cleanup();}
+});
+test('the same model loaded again keeps its id, port and key; a new port in Settings wins; a port of another program is refused before the unload',async()=>{
+ const f=nativeFixture(),taken=createServer();try{
+  await f.control.refresh(true);const load=async args=>{const job=await finishJob(f.control,f.control.operation('load',{model:'iq2_xs',...args}).id);const i=job.state==='done'?f.control.resolveInstance(job.result.instanceId):null;return i?{id:i.id,port:i.port,key:i.key}:job.state;};
+  const first=await load({});assert.deepEqual(await load({values:{parallel:2}}),first);assert.deepEqual(await load({values:{parallel:3},port:first.port}),first);
+  await new Promise(r=>taken.listen(0,'127.0.0.1',r));assert.equal(await load({values:{parallel:4},port:taken.address().port}),'error');assert.deepEqual(f.control.state().instances.map(i=>[i.id,i.port,i.status]),[[first.id,first.port,'ready']]);
+  const free=await new Promise(r=>{const s=createServer();s.listen(0,'127.0.0.1',()=>{const {port}=s.address();s.close(()=>r(port));});});f.control.saveModelPort(free);assert.deepEqual(await load({values:{parallel:1}}),{...first,port:free});
+ }finally{taken.close();await f.cleanup();}
 });
 test('native save preserves unknown fields, credentials and a backup; null restores native defaults',async()=>{
  const f=nativeFixture();try{await f.control.refresh();const original=f.control.settings('iq2_xs');assert.equal(original.values.env.STRATA_TOKEN,'••••••••');f.control.save('iq2_xs',{values:{...original.values,parallel:2,reasoning_budget_tokens:null},mcp:{files:{command:'node',args:['file-server.mjs'],env:{TOKEN:'secret'}}}});
@@ -87,6 +96,24 @@ test('re-preparing a custom model keeps the selected file and run id when labels
  }finally{await f.cleanup();}
 });
 
+test('#10210: a custom build whose run config names its folder only as own_gguf_dir is re-prepared from that folder, never as the official model',async()=>{
+ const f=nativeFixture();try{
+  const folder=join(f.directory,'D-AI_Models');mkdirSync(folder,{recursive:true});writeFileSync(join(folder,'Qwen4-35B-A3B-Uncensored-00001-of-00002.gguf'),'fixture');
+  const id='qwen4-35b-a3b-custom-uncensored';
+  const config=addCustomQwen(f,id,undefined,{label:'Qwen4 Uncensored',baseModel:'UD-IQ4_XS',own_gguf_dir:folder});
+  const saved=JSON.parse(readFileSync(config,'utf8'));delete saved.custom_source;writeFileSync(config,JSON.stringify(saved));
+  await f.control.refresh(true);
+  const args={family:'qwen4-35b-a3b',model:'UD-IQ4_XS',customModelId:id,context:131072,contextChosen:true};
+  await f.control.plan(args);
+  const request=f.rpcCalls.find(c=>c.name==='strata_install').arguments;
+  assert.equal(request.gguf_dir,folder,'the person\'s folder reaches Control, so no official shard is planned');
+  assert.equal(request.custom_label,'Qwen4 Uncensored');
+  const job=await finishJob(f.control,f.control.operation('install',args).id);
+  assert.equal(job.state,'done',job.error);
+  assert.ok(f.rpcCalls.filter(c=>c.name==='strata_install'&&c.arguments?.confirm===true).every(c=>c.arguments.gguf_dir===folder),'the confirmed install is from the same folder');
+ }finally{await f.cleanup();}
+});
+
 test('re-preparing a missing custom model leaves the active instance running',async()=>{
  const f=nativeFixture();try{
   const selected='qwen4-35b-a3b-custom-qwen4-custom-compact';
@@ -140,4 +167,52 @@ test('re-preparing custom Qwen3.6 models keeps the local folder, label, and 8192
    }
   }
  }finally{await f.cleanup();}
+});
+
+test('configured serving.apiKey and existing cfg.api_key are preserved across native reloads (#5893)', async () => {
+ const f = nativeFixture({ apiKey: () => 'sk-strata-fixed' });
+ try {
+  await f.control.refresh(true);
+  const load = async () => {
+   const job = f.control.operation('load', { model: 'iq2_xs', gpus: [0] });
+   const done = await finishJob(f.control, job.id);
+   assert.equal(done.state, 'done', done.error);
+   return f.control.resolveInstance(done.result.instanceId);
+  };
+  const first = await load();
+  assert.equal(first.key, 'sk-strata-fixed');
+  assert.equal(JSON.parse(readFileSync(first.configPath, 'utf8')).api_key, 'sk-strata-fixed');
+  await f.control.unload(first.id);
+  const second = await load();
+  assert.equal(second.key, 'sk-strata-fixed');
+  assert.equal(JSON.parse(readFileSync(second.configPath, 'utf8')).api_key, 'sk-strata-fixed');
+ } finally { await f.cleanup(); }
+
+ const fCfg = nativeFixture();
+ try {
+  const cfgPath = join(fCfg.repo, 'strata-iq2_xs.json');
+  const saved = JSON.parse(readFileSync(cfgPath, 'utf8'));
+  saved.api_key = 'sk-from-run-config';
+  writeFileSync(cfgPath, JSON.stringify(saved));
+  await fCfg.control.refresh(true);
+  const load = async () => {
+   const done = await finishJob(fCfg.control, fCfg.control.operation('load', { model: 'iq2_xs', gpus: [0] }).id);
+   assert.equal(done.state, 'done', done.error);
+   return fCfg.control.resolveInstance(done.result.instanceId);
+  };
+  const first = await load();
+  assert.equal(first.key, 'sk-from-run-config');
+  await fCfg.control.unload(first.id);
+  const second = await load();
+  assert.equal(second.key, 'sk-from-run-config');
+ } finally { await fCfg.cleanup(); }
+
+ const fRand = nativeFixture();
+ try {
+  await fRand.control.refresh(true);
+  const done = await finishJob(fRand.control, fRand.control.operation('load', { model: 'iq2_xs', gpus: [0] }).id);
+  assert.equal(done.state, 'done', done.error);
+  const inst = fRand.control.resolveInstance(done.result.instanceId);
+  assert.match(inst.key, /^[0-9a-f]{64}$/);
+ } finally { await fRand.cleanup(); }
 });

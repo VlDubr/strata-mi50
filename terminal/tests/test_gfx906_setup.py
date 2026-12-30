@@ -31,7 +31,12 @@ mtp = module("gfx906_mtp_for_test", ROOT / "tools/mtp_fetch.py")
 CARDS = [dict(index=i, arch="gfx906", name=f"MI50 {i}", vram_gb=31.984, vendor="amd") for i in (0, 1)]
 
 
+@patch.object(setup, "WIN", False)  # Simulate the Linux deployment even on a Windows build host.
 class Selection(unittest.TestCase):
+    def test_windows_rejects_gfx906_even_with_opt_in(self):
+        with patch.object(setup, "WIN", True):
+            self.assertIn("requires Linux", setup.amd_problem(CARDS[0], True))
+
     def test_opt_in_default_off(self):
         self.assertIsNotNone(setup.amd_problem(CARDS[0]))
         self.assertIsNone(setup.amd_problem(CARDS[0], True))

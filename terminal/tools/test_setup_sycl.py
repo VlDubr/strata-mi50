@@ -307,14 +307,15 @@ class ToSycl(unittest.TestCase):
         self.assertFalse(m.small_card(32.0, "xe"))
 
     def test_pictures_follow_the_one_reader_rule_and_the_vision_section_survives(self):
-        """Intel Arc: pictures on gives the CPU reader (strata-vision) on the host under 24 GB and, until a 24 GB+ Arc has run the SYCL reader,
-        also from 24 GB; only --vision gpu asks for the SYCL reader (strata_control/vision_reader.py is the one place for the rule)."""
+        """Flash-Next uses the CPU reader by default. Engines with elastic vision default to the GPU."""
         m = self.mod()
         for asked in (None, "yes", "cpu", "on"):
             self.assertEqual(m.intel_vision(asked, 8.0), "cpu")
             self.assertEqual(m.intel_vision(asked, 32.0), "cpu")
         self.assertEqual(m.intel_vision("gpu", 8.0), "gpu")
         self.assertEqual(m.intel_vision("gpu", 32.0), "gpu")
+        self.assertEqual(m.intel_vision(None, 8.0, flash_next=False), "gpu")
+        self.assertEqual(m.intel_vision("cpu", 8.0, flash_next=False), "cpu")
         for asked in ("no", "none", "off"):
             self.assertEqual(m.intel_vision(asked, 32.0), "none")
         section = {"exe": "/h/engine-sycl/strata-vision", "mmproj": "/h/models/mmproj.gguf", "model": "/h/models/m.gguf", "gpu": False,

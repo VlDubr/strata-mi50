@@ -18,10 +18,10 @@
 
 namespace strata::ds4::gguf::iq {
 
-// ggml type ids
+// GGUF block quant type ids
 constexpr int kQ5_K = 13, kQ6_K = 14;   // (the dense matrices' K-quants, GEMV only)
 constexpr int kQ2_K = 10, kQ3_K = 11, kQ4_K = 12, kIQ2_XXS = 16, kIQ2_XS = 17, kIQ3_XXS = 18, kIQ1_S = 19,
-              kIQ4_NL = 20, kIQ3_S = 21, kIQ2_S = 22, kIQ4_XS = 23, kIQ1_M = 29;
+              kIQ4_NL = 20, kIQ3_S = 21, kIQ2_S = 22, kIQ4_XS = 23, kIQ1_M = 29, kQ1_0 = 41;
 
 /// The trellis types (Strata's, ds4_tq.cu): ggml's TQK6 / TQK7 (145 / 146, the table codebook) and the experimental
 /// TQK5X / TQK4X (224 / 225, computed codebook) and TQK5T / TQK4T (226 / 227, table): a block of 128 values is
@@ -131,7 +131,6 @@ struct MvJob {
     int type = 0, k = 0, n = 0, ncol = 1;
     const int8_t* xq = nullptr;
     const float* xd = nullptr;
-    const int16_t* xs = nullptr;   // optional precomputed [ncol][k/32][2] (lo16, hi16) int8 sums for Ty<T>::MIN
     float* y = nullptr;
     size_t ycs = 0;
     const float* bias = nullptr;
@@ -142,6 +141,18 @@ bool mv(const MvJob* jobs, int n, cudaStream_t s);
 /// n rows of k values of a matrix of the type (ld bytes a row) as BF16 (bf16) or F16 bits, dst[n][k]: the chunked prompt path's
 /// dense GEMM operand.  false: a type not covered.
 bool dequant_rows(int type, const void* raw, size_t ld, int k, int n, uint16_t* dst, bool bf16, cudaStream_t s);
+
+/// Cleanroom FP16->FP32 WMMA Tensor Core GEMM: y[r][c] = x16[r] . w16[c] (+ beta * y[r][c]), r < rows, c < nc, K = k.
+/// Used on GB10 (sm_121) under CUDA 12.x where libcublas has no native sm_121 Tensor Core kernels (3.7x+ faster than cuBLAS).
+bool use_wmma_dense_gemm();
+/// True on Pascal (sm_60/61/62, cc_major < 7) where Tensor Cores and fast FP16 GEMM are unavailable:
+/// dense prefill GEMMs use FP32 cublasSgemm via f16_to_f32 instead of cublasGemmEx Tensor Op.
+bool use_fp32_dense_gemm();
+void f16_to_f32(const uint16_t* src, int lds, float* dst, int ldd, int rows, int cols, cudaStream_t s);
+int default_fat_rows();
+bool device_is_gb10();
+bool gemm_f16_f32_wmma(const uint16_t* w16, int ldw, const uint16_t* x16, int ldx,
+                       float* y, int ldy, int rows, int nc, int k, float beta, cudaStream_t s);
 
 /// The trellis types' kernels (ds4_tq.cu), reached from the entry points above for those types: arithmetic as the CPU lane's
 /// (ds4_tq_cpu.cpp: int8 activations with an F32 scale a 32, exact weights), on the tensor cores of gfx12 (WMMA) or in FMAs.

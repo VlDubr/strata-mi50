@@ -7,9 +7,9 @@
 // picks in RAM, how many it streams) - for a PC whose GPU cannot run the engine, what its CPU side would give.
 //
 //   ds4_lane_bench [--threads N] [--formats mxfp4,iq2_xxs,iq2_s] [--experts 24] [--link 12] [--gpu-ms 0.03]
-#include "../../src/dsv41/ds4_gguf_cpu.hpp"
-#include "../../src/dsv41/ds4_pcie.hpp"
-#include "../../src/dsv41/ds4_pool.hpp"
+#include "../../src/dsv41_mi50/ds4_gguf_cpu.hpp"
+#include "../../src/dsv41_mi50/ds4_pcie.hpp"
+#include "../../src/dsv41_mi50/ds4_pool.hpp"
 
 #include <algorithm>
 #include <chrono>

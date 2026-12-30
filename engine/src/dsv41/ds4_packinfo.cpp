@@ -22,14 +22,13 @@
 namespace strata::ds4 {
 namespace {
 
-// The ggml block types the device kernels take (ds4_iq.cu's Ty<> / DS4_IQ_SWITCH + ds4_gguf.cu's MXFP4).  A name here
-// and not in the pack's tensor list is fine; a tensor whose type is not here is the CPU lane's (ggml-cpu's row dots).
-// It was a copy of the supported() switch and fell behind when IQ1_S, IQ1_M and IQ4_NL got kernels (2026-10-23), so it is
-// now the switch itself, by type name.
+// The quantized block types the device kernels take (ds4_iq.cu's Ty<> / DS4_IQ_SWITCH + ds4_gguf.cu's MXFP4).  A name here
+// and not in the pack's tensor list is fine; a tensor whose type is not here is the CPU lane's (Strata quant row dots).
+// Derived directly from gguf::iq::supported() + MXFP4 so every added GPU type (including Q1_0) shows up automatically.
 
 bool device_type(const std::string& t) {
     static const std::set<std::string> ok = [] {
-        std::set<std::string> s = {"MXFP4", "TQK6", "TQK7", "TQK5X", "TQK4X", "TQK5T", "TQK4T"};   // ds4_gguf.cu / trellis
+        std::set<std::string> s = {"MXFP4"};   // ds4_gguf.cu
         for (int ty = 0; ty < 64; ++ty) {
             const char* n = gguf::iq::name(ty);
             if (n && std::strcmp(n, "?") != 0 && gguf::iq::supported(ty)) s.insert(n);

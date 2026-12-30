@@ -39,11 +39,16 @@ public:
     ~VisionTower();
     /// lazy_reserve_mib >= 0: the tower lives in host memory and takes its graphics memory only while it encodes, if
     /// that much (the device side's size plus kLazyMargin) is what the caller keeps free; otherwise (or -1) it stays on the device.
-    bool load(const VisionGeo& g, int device, const Reader& read, std::string& err, int64_t lazy_reserve_mib = -1);
+    /// cpu_mode = true: run the entire ViT + aligner on multi-threaded CPU with 0 bytes of GPU VRAM.
+    bool load(const VisionGeo& g, int device, const Reader& read, std::string& err, int64_t lazy_reserve_mib = -1,
+              bool cpu_mode = false);
     /// Frees everything load took (a load that failed half way too); loaded() is false after it.
     void release();
-    bool loaded() const { return dev_ >= 0; }
-    int device() const { return dev_; }
+    bool loaded() const { return cpu_mode_ ? !host_cpu_.empty() : dev_ >= 0; }
+    bool cpu_mode() const { return cpu_mode_; }
+    bool use_fp16() const { return use_fp16_; }
+    bool use_fp32() const { return use_fp32_; }
+    int device() const { return cpu_mode_ ? -1 : dev_; }
     /// The device side's size: what it holds now, or (lazy, between encodes) what an encode takes.
     size_t device_bytes() const { return dev_bytes_; }
     bool lazy() const { return lazy_; }
@@ -75,8 +80,14 @@ private:
     };
     bool acquire(std::string& err);       // the device side (no-op when it is there)
     void free_device();                   // ... and its undoing, the host side stays
+    bool encode_cpu(const uint8_t* rgb, int width, int height, std::vector<uint16_t>& rows, int& n_h, int& n_w,
+                    std::string& err);
     VisionGeo g_;
+    bool cpu_mode_ = false, use_fp16_ = false, use_fp32_ = false;
     bool lazy_ = false, ready_ = false;   // (ready_: the device side is allocated)
+    std::vector<uint16_t> host_cpu_;      // plain host buffer when cpu_mode_ is true (0 VRAM)
+    size_t pe_w_off_ = 0, pe_b_off_ = 0, norm_off_ = 0, al1_b_off_ = 0, al2_b_off_ = 0;
+    std::vector<size_t> n1_off_, n2_off_, bqkv_off_, bo_off_;
     Lend lend_;
     std::function<void()> give_back_;
     bool lent_ = false;                    // the device side lives in lent room
@@ -102,6 +113,8 @@ private:
     uint16_t *patch_ = nullptr, *xn_ = nullptr, *qkv_ = nullptr, *o_ = nullptr, *mid_ = nullptr, *p_ = nullptr,
              *un_ = nullptr, *a16_ = nullptr, *outb_ = nullptr;
     float *x_ = nullptr, *y_ = nullptr, *s_ = nullptr, *inv_freq_ = nullptr;
+    float *f32_w_ = nullptr, *f32_x_ = nullptr;
+    size_t f32_w_cap_ = 0, f32_x_cap_ = 0;
     uint16_t* slot_[2] = {nullptr, nullptr};
     void* blas_ = nullptr;              // cublasHandle_t
     uint8_t* ws_ = nullptr;

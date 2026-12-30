@@ -10,7 +10,7 @@
 #include <random>
 #include <vector>
 
-#include "../../src/dsv41/ds4_iq.cuh"
+#include "../../src/dsv41_mi50/ds4_iq.cuh"
 
 using namespace strata::ds4::gguf;
 

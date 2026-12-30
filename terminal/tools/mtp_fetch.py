@@ -51,13 +51,30 @@ tls.install()       # #3722: the operating system's certificates
 # #495: HF_ENDPOINT (a mirror, e.g. https://hf-mirror.com) serves the same revision; the SHA256 checks below still apply.
 # #214: upstream's STRATA_ALLOW_UNPINNED escape is not taken either: a gone revision stops the fetch (resolve_repo).
 MTP_REVISION = PINNED_REVISION = REVISION = "de4b8e4d43b917e7706784d8bb445c9af86a3540"
-HF_ENDPOINT = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/") or "https://huggingface.co"
+
+
+def _effective_source() -> str:
+    """Resolve effective download source: STRATA_SOURCE / STRATA_DOWNLOAD_SOURCE env first, then saved download-source.json, else auto."""
+    asked = (os.environ.get("STRATA_SOURCE") or "").strip() or (os.environ.get("STRATA_DOWNLOAD_SOURCE") or "").strip()
+    try:
+        from tools import download_source as _ds
+        return _ds.effective(asked or None, _ds.default_home())[0]
+    except Exception:                               # noqa: BLE001
+        raw = asked.lower()
+        return {"ms": "modelscope", "hf": "huggingface", "hf_mirror": "hf-mirror", "hfmirror": "hf-mirror"}.get(raw, raw or "auto")
+
+
+# #495: HF_ENDPOINT (a mirror, e.g. https://hf-mirror.com) serves the same revision; the SHA256 checks below still apply
+_SRC_EFFECTIVE = _effective_source()
+HF_ENDPOINT = (os.environ.get("HF_ENDPOINT") or "").strip().rstrip("/") or ("https://hf-mirror.com" if _SRC_EFFECTIVE == "hf-mirror" else "https://huggingface.co")
 REPO = HF_ENDPOINT + "/Qwen/Qwen3.8-Flash-Next/resolve/%s/" % REVISION
 PINNED = HF_ENDPOINT + "/Qwen/Qwen3.8-Flash-Next/resolve/%s/" % PINNED_REVISION   # SHA256's revision
-# STRATA_SOURCE=modelscope (setup's --source): the same checkpoint from ModelScope.  It serves the repository's current
-# files, not a pinned revision, so REPO and PINNED are one URL here: every tensor is still checked against the pinned
-# revision's SHA256 below, so a tensor that differs from it is caught, not used.
-if (os.environ.get("STRATA_SOURCE") or "").strip().lower() in ("ms", "modelscope"):
+
+
+# STRATA_SOURCE=modelscope (or saved download-source.json: modelscope): the same checkpoint from ModelScope. It serves
+# the repository's current files, not a pinned revision, so REPO and PINNED are one URL here: every tensor is still
+# checked against the pinned revision's SHA256 below, so a tensor that differs from it is caught, not used.
+if _SRC_EFFECTIVE == "modelscope":
     MS_ENDPOINT = (os.environ.get("MODELSCOPE_ENDPOINT") or "").strip().rstrip("/") or "https://www.modelscope.cn"
     REPO = PINNED = MS_ENDPOINT + "/models/Qwen/Qwen3.8-Flash-Next/resolve/master/"
 DTYPE_BYTES = {"BF16": 2, "F16": 2, "F32": 4, "F8_E4M3": 1, "I64": 8, "I32": 4}
@@ -544,8 +561,7 @@ def _family_checkpoint(family):
     key = FAMILY_ALIASES.get((family or "").strip().lower())
     if not key:
         raise ValueError("unknown family %r (expected one of: %s)" % (family, ", ".join(sorted(FAMILY_ALIASES))))
-    source = (os.environ.get("STRATA_SOURCE") or "").strip().lower()
-    if source in ("ms", "modelscope"):
+    if _effective_source() == "modelscope":
         if key == "qwen4-35b-a3b":
             return _modelscope_repo(QWEN4_REPO), SHA256_QWEN4
         return _modelscope_repo("Qwen/Qwen3.8-Flash-Next"), SHA256
@@ -584,7 +600,23 @@ def pins() -> dict:
                 or "modelscope" in REPO.split("/")[2]):
             return SHA256_QWEN4
         return {}
+    if "/Qwen/Qwen3.8-Flash-Next/" in REPO:
+        if ("/resolve/%s/" % PINNED_REVISION in REPO or REPO == _modelscope_repo("Qwen/Qwen3.8-Flash-Next")
+                or "modelscope" in REPO.split("/")[2]):
+            return SHA256
+        return {}
     return SHA256 if REPO == PINNED else {}
+
+
+def _inventory_repo(out: str) -> str | None:
+    """#8821: read the `repo` URL saved in `mtp-inventory.json` when `verify` is run without `--family` or `--repo`."""
+    try:
+        with open(os.path.join(out, "mtp-inventory.json"), encoding="utf-8") as f:
+            inv = json.load(f)
+        repo = inv.get("repo") if isinstance(inv, dict) else None
+        return str(repo).strip() or None if repo else None
+    except (OSError, ValueError):
+        return None
 
 
 def pinned():
@@ -815,6 +847,10 @@ def main():
         REPO, table = _family_checkpoint(a.family)
     elif a.repo:
         REPO = a.repo if a.repo.endswith("/") else a.repo + "/"
+    elif a.cmd == "verify":
+        inv_repo = _inventory_repo(a.out)
+        if inv_repo:
+            REPO = inv_repo if inv_repo.endswith("/") else inv_repo + "/"
     if a.cmd == "verify":                           # offline: the hashes are the pinned revision's
         bad = verify(a.out, table)
         for name in bad:

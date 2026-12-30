@@ -79,8 +79,7 @@ class SetupFitRule(unittest.TestCase):
         from unittest import mock
         found = [card(0, "NVIDIA GeForce RTX 5060 Ti", 16.0, "120")]
         amd = [{"index": 0, "name": "AMD Radeon AI PRO R9700", "vram_gb": 32.0, "arch": "gfx1201", "vendor": "amd"}]
-        patches = [mock.patch.object(setup, "amd_gpus", lambda *a, **k: [dict(g) for g in amd]),
-                   mock.patch.object(setup, "amd_problem", lambda g: None)]
+        patches = [mock.patch.object(setup, "amd_gpus", lambda *a, **k: [dict(g) for g in amd])]
         argv = ["--family", "qwen", "--no-start", "--model", "IQ3_XXS", "--context", "32768"]
         code, out, cfg, asked = install(62.0, found, argv, answers={"Which cards?": "1"}, extra=patches)
         self.assertEqual(code, 0, out)

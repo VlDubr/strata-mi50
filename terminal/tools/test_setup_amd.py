@@ -90,15 +90,49 @@ class KfdDetection(unittest.TestCase):
     def test_no_kfd(self):
         self.assertEqual(setup.amd_gpus(str(self.root)), [])
 
+    def two_cards_in_a_container(self, nodes_passed: list[int]) -> list[dict]:
+        """An RX 7900 XTX (renderD128) and an RX 6900 XT (renderD129) in the host's topology; a container gets only `nodes_passed`."""
+        fake_sysfs(self.root / "sys", [
+            (0, 0, 0, None, 0),
+            (110000, 192, 128, "Radeon RX 7900 XTX", 24 << 30),
+            (100300, 160, 129, "AMD Radeon RX 6900 XT", 16 << 30),
+        ])
+        (self.root / "dev/dri").mkdir(parents=True)
+        for minor in nodes_passed:
+            (self.root / f"dev/dri/renderD{minor}").touch()
+        return setup.amd_gpus(str(self.root / "sys"), dev=str(self.root / "dev"))
+
+    def test_a_card_whose_render_node_is_missing_is_left_out(self):
+        # an LXC on the 2026-12-20 rig: /sys showed both cards, /dev/dri held renderD128 only, and launch offered the RX 6900 XT
+        g = self.two_cards_in_a_container([128])
+        self.assertEqual([(x["arch"], x["index"]) for x in g], [("gfx1100", 0)])
+
+    def test_a_card_left_out_keeps_the_numbers_of_the_cards_after_it(self):
+        g = self.two_cards_in_a_container([129])
+        self.assertEqual([(x["arch"], x["index"]) for x in g], [("gfx1030", 1)])        # HIP's number of that node, as --gpu 1 names it
+
+    def test_every_card_with_its_node(self):
+        g = self.two_cards_in_a_container([128, 129])
+        self.assertEqual([(x["arch"], x["index"]) for x in g], [("gfx1100", 0), ("gfx1030", 1)])
+
+    def test_no_dri_folder_leaves_every_card_in(self):
+        fake_sysfs(self.root / "sys", [(110000, 192, 128, None, 24 << 30), (100300, 160, 129, None, 16 << 30)])
+        (self.root / "dev").mkdir()
+        g = setup.amd_gpus(str(self.root / "sys"), dev=str(self.root / "dev"))
+        self.assertEqual([x["index"] for x in g], [0, 1])
+
     def test_rocm_index_per_family(self):
-        # gfx906 (Instinct MI50 / MI60 / Radeon VII) is the one supported arch without wheels: it runs from a source
-        # build on a system ROCm 6.x, not driven by setup (docs/AMD_HIP.md, the gfx906 section)
+        # gfx906 requires a source build with system ROCm and the fork's explicit Linux opt-in.
         for arch in setup.AMD_ARCHS:
             if arch == "gfx906":
                 continue
             self.assertIn(arch, setup.ROCM_INDEXES)
         self.assertNotIn("gfx906", setup.ROCM_INDEXES)
-        self.assertIsNone(setup.amd_problem({"arch": "gfx906"}))
+        for check in (setup.amd_problem, setup.amd_shape_problem):
+            self.assertIn("--experimental-gfx906", check({"arch": "gfx906"}))
+            self.assertIsNone(check({"arch": "gfx906"}, experimental_gfx906=True))
+            with mock.patch.object(setup, "WIN", True):
+                self.assertIn("requires Linux", check({"arch": "gfx906"}, experimental_gfx906=True))
         self.assertTrue(setup.ROCM_INDEXES["gfx1101"].endswith("/gfx110X-dgpu/"))
         self.assertTrue(setup.ROCM_INDEXES["gfx1200"].endswith("/gfx120X-all/"))
         self.assertEqual(setup.ROCM_INDEXES["gfx1101"], setup.ROCM_INDEXES["gfx1100"])
@@ -864,8 +898,8 @@ class RocmSplitLayout(unittest.TestCase):
         usr = self.prefix(base / "usr")
         with self.env(PATH=str(usr / "bin")):
             root, dirs = setup.rocm_root(["gfx1100"])
-        self.assertEqual(root, usr)
-        self.assertEqual(dirs, [str(usr / "lib64")])
+        self.assertEqual(root.resolve(), usr.resolve())
+        self.assertEqual([Path(d).resolve() for d in dirs], [(usr / "lib64").resolve()])
 
     def test_debian_multiarch_library_folder(self):
         """A Debian ROCm keeps the libraries in lib/x86_64-linux-gnu, not in lib/."""

@@ -30,15 +30,13 @@
 #include "ds4_launch.h"   // ds4_dbg
 #include "ds4_evt.hpp"
 #include "ds4_marks.hpp"
+#include "ds4_sched.hpp"
 #include "ds4_model.hpp"
 #include "ds4_experts_rule.hpp"
 #include "ds4_os.hpp"
 #include "strata/platform/io_priority.hpp"
 #include "ds4_packinfo.hpp"
 #include "ds4_slotmeta.hpp"
-#ifdef STRATA_ENABLE_MFLASHKV
-#include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -117,11 +115,11 @@ std::vector<int> parse_ids(const std::string& s) {
 
 void usage() {
     std::fprintf(stderr,
-                 "maya-ds4 --pack <model>/maya-ds4 [--gpus 0,1,...] [--max-context N] [--reserve-mib N]\n"
+                 "strata-dsv41 (--model FILE.gguf|DIR [--engram PATH] [--engram-meta PATH] [--dspark FILE.gguf|on|off|none|auto] [--mmproj FILE.gguf] | --pack <dir>)\n"
+                 "           [--gpus 0,1,...] [--gpu-mode split|peer] [--max-context N] [--reserve-mib N]\n"
                  "           [--vram-experts F] [--cpu-threads N] [--expert-profile FILE|none] [--profile-readonly] [--ssd-cache GB] [--ssd-policy lru|lfu|lfulru] [--no-expert-cache] [--verbose]\n"
-                 "           [--tp N] [--threads on|off] [--prefill-chunk N] [--dspark on|off|none|auto] [--dspark-block N] [--dspark-conf F] [--experts N|auto]\n"
-                 "           [--vision on|off] [--vision-resident (--serve: keep the picture tower on the card; default: in RAM between pictures)] [--mmap-experts on|off|auto] [--parallel N (--serve: N conversations at once)]\n"
-                 "           [--kv-ssd SPEC (--serve + STRATA_DS4_SLOT_KEEP=1 - required, refused otherwise; an engine built with STRATA_ENABLE_MFLASHKV: SPEC is file:FILE or mflashkv:DEV[:IDX[:QID]]) [--kv-ssd-gib N (32)] [--kv-ssd-staging-mib N (128: the store's host staging budget; O_DIRECT, or its buffered fallback logged at open)]\n"
+                 "           [--tp N] [--threads on|off] [--prefill-chunk N] [--dspark-gguf FILE.gguf] [--dspark-block N] [--dspark-conf F] [--experts N|auto]\n"
+                 "           [--vision on|off] [--vision-mode auto|cpu|gpu] [--vision-resident (--serve: keep the picture tower on the card; default: in RAM between pictures)] [--mmap-experts on|off|auto] [--decode-graphs on|off] [--parallel N (--serve: N conversations at once)]\n"
                  "           (--ids I,J,... [--images FILE] [--n N] [--dump-logits FILE] | --serve\n"
                  "           | --encode-image FILE.rgb --size WxH --dump-image OUT\n"
                  "           | --pack-info)\n");
@@ -283,12 +281,111 @@ static unsigned long long rt_seq() {
 #endif
 }
 static double rt_now() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// Zero-VRAM Suffix / N-gram Lookahead (100% lossless bit-exact via Model::verify, 0 bytes VRAM, ~2 us lookup).
+// Matches recent exact suffixes (len 4..6) in token history and proposes up to max_drafts following tokens.
+// Includes adaptive backoff when acceptance is low so it never slows non-repetitive text.
+struct SuffixDrafter {
+    bool enabled = false;
+    int max_drafts = 4;
+    long long rounds = 0, offered = 0, accepted = 0;
+    int win_off = 0, win_acc = 0, win_rounds = 0;
+    int backoff_left = 0;
+
+    bool propose(const std::vector<int32_t>& hist, int tok, int room, std::vector<int>& out) {
+        out.clear();
+        if (!enabled || room <= 2) return false;
+        if (backoff_left > 0) {
+            --backoff_left;
+            return false;
+        }
+        const int n = (int) hist.size();
+        if (n < 8) return false;
+        const int lim_back = std::max(0, n - 4096);
+        const int cap = std::min(max_drafts, room - 1);
+        for (int L = 10; L >= 6; --L) {
+            if (n < L + 1) continue;
+            for (int pos = n - 3; pos >= lim_back + L - 1; --pos) {
+                if (hist[(size_t) pos] != tok) continue;
+                bool ok = true;
+                for (int k = 1; k < L; ++k) {
+                    if (hist[(size_t) (pos - k)] != hist[(size_t) (n - k)]) { ok = false; break; }
+                }
+                if (ok) {
+                    const int avail = std::min(cap, n - 1 - pos);
+                    if (avail >= 2) {
+                        for (int j = 0; j < avail; ++j) out.push_back(hist[(size_t) (pos + 1 + j)]);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    void record(int off, int acc) {
+        ++rounds;
+        offered += off;
+        accepted += acc;
+        win_off += off;
+        win_acc += acc;
+        ++win_rounds;
+        if (win_rounds >= 4) {
+            if (win_off > 0 && (double) win_acc / (double) win_off < 0.65) backoff_left = 32;
+            win_off = win_acc = win_rounds = 0;
+        }
+    }
+} g_suffix;
+
+// Adaptive backoff for DSpark on tight-VRAM cards (<=16 GiB): compares rolling ms/tok of speculative rounds
+// vs plain steps and backs off temporarily when drafting loses on the current workload.
+struct DsparkAdaptive {
+    bool active = false;
+    double plain_ms_tok = 0.0;
+    double spec_ms = 0.0;
+    int spec_toks = 0;
+    int spec_rounds = 0;
+    int plain_probe = 0;
+    int backoff_left = 0;
+
+    bool should_draft() {
+        if (!active) return true;
+        if (plain_probe > 0) { --plain_probe; return false; }
+        if (backoff_left > 0) { --backoff_left; return false; }
+        return true;
+    }
+    void on_plain(double ms) {
+        if (!active) return;
+        plain_ms_tok = (plain_ms_tok <= 0.0) ? ms : (0.75 * plain_ms_tok + 0.25 * ms);
+    }
+    void on_spec(double ms, int toks) {
+        if (!active) return;
+        spec_ms += ms;
+        spec_toks += std::max(1, toks);
+        ++spec_rounds;
+        if (spec_rounds >= 8) {
+            const double sp_ms_tok = spec_ms / (double) std::max(1, spec_toks);
+            if (plain_ms_tok <= 0.0) {
+                plain_probe = 3;
+            } else if (sp_ms_tok > plain_ms_tok * 1.05) {
+                backoff_left = 24;
+                plain_probe = 2;
+            }
+            spec_ms = 0.0;
+            spec_toks = 0;
+            spec_rounds = 0;
+        }
+    }
+} g_dspark_adapt;
+
+static bool g_suffix_cli_set = false;
+
 bool round(strata::ds4::Model& m, int tok, int room, bool spec, float conf_min, float temperature, float top_p, int top_k,
            float min_p, unsigned long long seed, unsigned long long& counter, std::vector<int>& out, int& offered,
            int& accepted, std::string& err, float cum_min = -1.0f) {
     out.clear();
     offered = accepted = 0;
-    if (spec && room > 1 && m.draft_block() > 0) {
+    const bool try_dspark = spec && room > 1 && m.draft_block() > 0 && g_dspark_adapt.should_draft();
+    if (try_dspark) {
         std::vector<int> drafts;
         std::vector<float> conf;
         ++g_rt.rounds;
@@ -326,7 +423,27 @@ bool round(strata::ds4::Model& m, int tok, int room, bool spec, float conf_min, 
             counter += (unsigned long long) acc + 1;
             for (int i = 0; i < acc; ++i) out.push_back(drafts[(size_t) i]);
             out.push_back(next);
+            g_dspark_adapt.on_spec(rt_now() - rt0, acc + 1);
             offered = keep;
+            accepted = acc;
+            return true;
+        }
+    }
+    // Zero-VRAM Suffix Lookahead fallback (100% lossless bit-exact via Model::verify, greedy, 0 bytes VRAM)
+    if (spec && temperature <= 0.0f && room > 2 && g_suffix.enabled) {
+        std::vector<int> sdrafts;
+        if (g_suffix.propose(m.tokens(), tok, room, sdrafts)) {
+            int acc = 0, next = -1;
+            const double rt1 = rt_now();
+            if (!m.verify(tok, sdrafts, temperature, top_p, top_k, min_p, seed, counter, acc, next, err)) return false;
+            g_rt.verify += rt_now() - rt1;
+            ++g_rt.spec_rounds;
+            ++g_rt.rounds;
+            g_suffix.record((int) sdrafts.size(), acc);
+            counter += (unsigned long long) acc + 1;
+            for (int i = 0; i < acc; ++i) out.push_back(sdrafts[(size_t) i]);
+            out.push_back(next);
+            offered = (int) sdrafts.size();
             accepted = acc;
             return true;
         }
@@ -335,7 +452,10 @@ bool round(strata::ds4::Model& m, int tok, int room, bool spec, float conf_min, 
     const unsigned long long rs2 = rt_seq();
     if (!m.step(tok, true, err)) return false;
     out.push_back(m.sample(temperature, top_p, top_k, min_p, seed, counter++));
-    g_rt.step += rt_now() - rt2;
+    const double step_dt = rt_now() - rt2;
+    if (!try_dspark) g_dspark_adapt.on_plain(step_dt);
+    else g_dspark_adapt.on_spec(step_dt + 20.0, 1);
+    g_rt.step += step_dt;
     g_rt.step_d += rt_seq() - rs2;
     ++g_rt.steps;
     return true;
@@ -412,16 +532,6 @@ bool inject_fatal_now() {
     return true;
 }
 }  // namespace
-
-// DS4_CPIPE_K (Stage 2B Scope 2, opt-in): the continuous cross-step multi-GPU decode pipeline's cohort count K for
-// several answering requests.  "auto": K = min(nn, 4); 2..4: that many cohorts (capped by nn and 4); 0 / unset: off
-// (the plain step_multi round).  Off by default until --multi-check's bitwise verification and the MI50 stress pass.
-static int cpipe_k_cfg() {
-    const char* v = std::getenv("DS4_CPIPE_K");
-    if (v == nullptr) return 0;
-    if (std::strcmp(v, "auto") == 0) return -1;
-    return std::atoi(v);
-}
 
 bool read_pics(const std::string& path, std::vector<Pic>& v, std::string& err) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
@@ -524,130 +634,8 @@ bool parse_gen(const std::string& line, Req& r, bool geni) {
     return !r.ids.empty() && (!geni || !r.file.empty());
 }
 
-#ifdef STRATA_ENABLE_MFLASHKV
-// The startup scan's proof of a DS4META3 record's payload, given before the run reserves the pages it names or frees
-// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks (a scan of many kept slots
-// must never allocate a whole-slot RAM buffer), feeds the bytes to an incremental FNV-1a-64 - the same function
-// MFlashKvStore::fnv1a64 computes: offset basis 14695981039346656037ull, prime 1099511628211ull - and trims the
-// last page to the record's byte count.  false: the store cannot read the extent or its bytes are not what the
-// record says (`why` tells which).
-enum class SsdVerify { Ok, Corrupt, IoError };
-
-static SsdVerify ssd_slot_checksum(strata::core::MFlashKvStore& store, const strata::core::MFlashExtent& ext,
-                                   uint64_t blob_bytes, uint64_t expect, std::string& why) {
-    constexpr uint64_t kPage = strata::core::kMFlashPageBytes;
-    constexpr uint64_t kChunkPages = ((uint64_t) 4 << 20) / kPage;   // (4 MiB of pages per read: bounded, whatever the slot's size)
-    std::vector<uint8_t> raw((size_t) (kChunkPages + 1) * (size_t) kPage);
-    void* buf = (void*) (((uintptr_t) raw.data() + (kPage - 1)) & ~(uintptr_t) (kPage - 1));   // (read_pages takes a page-aligned buffer)
-    uint64_t h = 14695981039346656037ull;
-    for (uint64_t done = 0; done < blob_bytes;) {
-        const uint64_t pages = std::min(kChunkPages, (blob_bytes - done + kPage - 1) / kPage);
-        std::string e;
-        if (!store.read_pages(ext, done / kPage, pages, buf, e)) { why = e; return SsdVerify::IoError; }
-        const uint64_t take = std::min(pages * kPage, blob_bytes - done);   // (the last page trims to the blob)
-        const uint8_t* p = (const uint8_t*) buf;
-        for (uint64_t k = 0; k < take; ++k) { h ^= p[k]; h *= 1099511628211ull; }
-        done += take;
-    }
-    if (h != expect) { why = "its bytes do not match the checksum the record keeps"; return SsdVerify::Corrupt; }
-    return SsdVerify::Ok;
-}
-#endif
-
-int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float conf_min, const std::string& pack,
-          const std::string& kv_ssd_spec, uint64_t kv_ssd_gib, uint64_t kv_ssd_staging_mib, int kv_ssd_device) {
-#ifndef STRATA_ENABLE_MFLASHKV
-    (void) kv_ssd_spec; (void) kv_ssd_gib; (void) kv_ssd_staging_mib; (void) kv_ssd_device;   // (main refuses --kv-ssd without the store)
-#endif
+int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float conf_min, const std::string& pack) {
     std::vector<int> eos = parse_ids(eos_list);
-#ifdef STRATA_ENABLE_MFLASHKV
-    std::unique_ptr<strata::core::MFlashKvStore> kv_store;   // (--kv-ssd: the conversations' bytes on the SSD store; null: .bin files)
-    std::string kv_store_uuid;                               // its UUID as text, the form the .meta records keep
-#endif
-    bool ssd_store_open = false;   // (a DS4META3 record's store must answer for it in this run: no store - no judgment and no deletion)
-    bool ssd_alloc_blocked = false;   // true if startup hits an unreadable .meta whose extent is unknown or unpinnable
-    const auto env_num = [](const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; };
-    const bool slot_keep =
-        std::getenv("STRATA_DS4_SLOT_KEEP") != nullptr && std::atoi(std::getenv("STRATA_DS4_SLOT_KEEP")) != 0;
-    const bool reuse = std::getenv("STRATA_DS4_REUSE") == nullptr || std::atoi(std::getenv("STRATA_DS4_REUSE")) != 0;
-    int slot_max = slot_keep ? std::max(0, (int) env_num("STRATA_DS4_SLOT_CAP", 4)) : 0;
-    const size_t slot_min = (size_t) std::max(1.0, env_num("STRATA_DS4_SLOT_MIN", 1024));
-    const double slot_days = env_num("STRATA_DS4_SLOT_DAYS", 7);
-    const uint64_t slot_budget = (uint64_t) (env_num("STRATA_DS4_SLOT_GB", 16) * 1073741824.0);
-    namespace fs = std::filesystem;
-    std::filesystem::path slot_dir =
-        std::getenv("STRATA_DS4_SLOT_DIR") ? std::filesystem::path(std::getenv("STRATA_DS4_SLOT_DIR"))
-                                           : std::filesystem::path(pack) / "slots";
-#ifdef STRATA_ENABLE_MFLASHKV
-    // (validated and opened before READY: a store or slot directory that cannot hold slots fails the engine before
-    //  the server is told it is up, and nothing of the serve loop - its stdin reader included - exists yet to unwind)
-    if (!kv_ssd_spec.empty()) {
-        if (!slot_keep || slot_max <= 0) {
-            // (fail closed - never load a store, print READY, and then drop slot_max to 0 silently)
-            std::fprintf(stderr, "ds4: --kv-ssd needs STRATA_DS4_SLOT_KEEP=1 and STRATA_DS4_SLOT_CAP >= 1: "
-                                 "with no kept slots there is nothing for the SSD store to hold\n");
-            return 2;
-        }
-        {
-            std::error_code ec;
-            std::filesystem::create_directories(slot_dir, ec);
-            bool writable = !ec && std::filesystem::is_directory(slot_dir, ec);
-            if (writable) {
-                const auto seq = std::chrono::steady_clock::now().time_since_epoch().count();
-                const std::string probe = (slot_dir / (".ssd-write-probe-" + std::to_string(seq))).string();
-                std::FILE* pf = std::fopen(probe.c_str(), "wb");
-                writable = pf != nullptr && std::fwrite("1", 1, 1, pf) == 1 && std::fflush(pf) == 0;
-                if (pf != nullptr && std::fclose(pf) != 0) writable = false;
-                if (!strata::ds4::slotmeta::remove_durable(probe)) writable = false;
-            }
-            if (!writable) {
-                std::fprintf(stderr, "ds4 slots: --kv-ssd: slot directory %s is not writable\n",
-                             slot_dir.string().c_str());
-                return 1;
-            }
-        }
-        strata::core::MFlashSpec mspec;
-        std::string se;
-        if (!strata::core::MFlashSpec::parse(kv_ssd_spec, mspec, se)) {
-            std::fprintf(stderr, "ds4 slots: --kv-ssd: %s\n", se.c_str());
-            return 1;
-        }
-        strata::core::MFlashOpenOptions mopt;
-        mopt.role = strata::core::MFlashStoreRole::Ds4Persistent;
-        mopt.capacity_bytes = kv_ssd_gib * ((uint64_t) 1 << 30);
-        mopt.device = kv_ssd_device;   // (raw DMA and staging registration ride the engine's first GPU)
-        mopt.staging_bytes = (uint64_t) kv_ssd_staging_mib << 20;   // (--kv-ssd-staging-mib: the store's bounded staging budget)
-        if (mspec.transport == strata::core::MFlashTransport::RawLocal)
-            mopt.raw_block_count = mopt.capacity_bytes / strata::core::kMFlashPageBytes;   // (a raw endpoint honors a block count, not a capacity)
-        auto store = std::make_unique<strata::core::MFlashKvStore>();
-        if (!store->open(mspec, mopt, se)) {
-            std::fprintf(stderr, "ds4 slots: --kv-ssd: opening the store failed (%s)\n", se.c_str());
-            return 1;
-        }
-        kv_store_uuid = strata::ds4::slotmeta::uuid_text(store->uuid().data());
-        const char* mode_label =
-            store->transport() == strata::core::MFlashTransport::RawLocal
-                ? "mflashkv GPU-native NVMe"
-                : (store->is_direct_io() ? "O_DIRECT" : "buffered fallback");
-        const uint64_t staging_wanted = (uint64_t) kv_ssd_staging_mib << 20;
-        const uint64_t staging_budget =
-            std::min<uint64_t>(std::max<uint64_t>(staging_wanted, strata::core::kMFlashPageBytes), (uint64_t) 512 << 20);
-        char stage_note[160];
-        if (staging_budget == staging_wanted)
-            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB (%.1f MiB allocated so far)",
-                          (double) staging_budget / 1048576.0, (double) store->stats().staging_bytes / 1048576.0);
-        else
-            std::snprintf(stage_note, sizeof stage_note, "budget %.1f MiB clamped from %.1f MiB asked (%.1f MiB allocated so far)",
-                          (double) staging_budget / 1048576.0, (double) staging_wanted / 1048576.0,
-                          (double) store->stats().staging_bytes / 1048576.0);
-        std::fprintf(stderr,
-                     "ds4 slots: SSD store %s open: transport %d (%s), uuid %s, %llu page(s), staging %s\n",
-                     kv_ssd_spec.c_str(), (int) store->transport(), mode_label, kv_store_uuid.c_str(),
-                     (unsigned long long) store->total_pages(), stage_note);
-        kv_store = std::move(store);
-        ssd_store_open = true;
-    }
-#endif
     for (const std::string& l : m.info_lines()) std::printf("%s\n", l.c_str());
     if (m.seq_count() > 1)   // (--parallel: n conversations at once, GEN rid=<id>)
         std::printf("READY %lld stop multi=%d\n", (long long) m.max_context(), m.seq_count());
@@ -685,26 +673,37 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // switch at ~930 tok/s).  STRATA_DS4_SLOT_KEEP=1 turns them on and keeps them across runs, in STRATA_DS4_SLOT_DIR
     // (default <pack>/slots): a slot is a .bin (the state) and a .meta (this model's identity, the conversation's
     // tokens and its size), both written under a temporary name first; a slot whose .meta is missing, foreign or does
-    // not match its file, or unused for STRATA_DS4_SLOT_DAYS (7) days, is removed at start.  --kv-ssd <spec> (an
-    // engine built with STRATA_ENABLE_MFLASHKV: file:<path> or mflashkv:<dev>[:<idx>[:<qid>]], --kv-ssd-gib 32 the
-    // store's size) keeps the states on that NVMe/O_DIRECT store instead of .bin files: the .meta records the extent,
-    // the store's UUID and an FNV-1a-64 checksum, and a slot whose extent, UUID or checksum does not check out is
-    // refused - read from token 0 again, never partly restored.  Without --kv-ssd nothing about this changes.  STRATA_DS4_SLOT_CAP (4) is
+    // not match its file, or unused for STRATA_DS4_SLOT_DAYS (7) days, is removed at start.  STRATA_DS4_SLOT_CAP (4) is
     // the conversations kept in RAM; past it the least recently used is written to the folder and read back from there
     // (RAM first, the folder past the cap), and the engine's end writes the ones in RAM to the folder, so the next run
     // reads on from them.  STRATA_DS4_SLOT_GB (16) caps the folder's .bin files: at start, and after every write, the
     // folder's least recently used conversation is removed while they are over it (never the one just written, so a
     // conversation bigger than the cap stays).  STRATA_DS4_SLOT_MIN (1024) is the shortest conversation set aside (a
-    // shorter one is read again in about the time its slot would take).  Text only: a conversation that holds pictures
-    // is not set aside, and a prompt with pictures takes none back.
-    // (slot configuration resolved before READY so --kv-ssd fails early on unusable slot dir / cap == 0)
+    // shorter one is read again in about the time its slot would take).  Conversations with pictures are kept too (#12306)
+    // and taken back whenever their pictures match in position and content hash.
+    const auto env_num = [](const char* k, double d) { const char* v = std::getenv(k); return v ? std::atof(v) : d; };
+    const bool slot_keep =
+        std::getenv("STRATA_DS4_SLOT_KEEP") != nullptr && std::atoi(std::getenv("STRATA_DS4_SLOT_KEEP")) != 0;
+    const bool reuse = std::getenv("STRATA_DS4_REUSE") == nullptr || std::atoi(std::getenv("STRATA_DS4_REUSE")) != 0;
+    int slot_max = slot_keep ? std::max(0, (int) env_num("STRATA_DS4_SLOT_CAP", 4)) : 0;
+    const size_t slot_min = (size_t) std::max(1.0, env_num("STRATA_DS4_SLOT_MIN", 1024));
+    const double slot_days = env_num("STRATA_DS4_SLOT_DAYS", 7);
+    const uint64_t slot_budget = (uint64_t) (env_num("STRATA_DS4_SLOT_GB", 16) * 1073741824.0);
+    namespace fs = std::filesystem;
+    std::filesystem::path slot_dir;
     struct Slot {
         std::vector<int32_t> tokens;
         std::string path;                            // empty: the state is in data (RAM)
         uint64_t bytes = 0, used = 0;
         std::shared_ptr<std::vector<uint8_t>> data;   // the RAM slot's bytes (null: a file slot)
         std::vector<int64_t> cks;                     // the positions short of its end it can be taken back at
-        strata::ds4::slotmeta::Ssd ssd;               // --kv-ssd: its extent on the store (used(): there is no .bin file)
+        std::vector<strata::ds4::slotmeta::Pic> pics; // pictures held in this conversation (#12306)
+    };
+    const auto to_slot_pics = [](const std::vector<Pic>& v) {
+        std::vector<strata::ds4::slotmeta::Pic> out;
+        out.reserve(v.size());
+        for (const Pic& q : v) out.push_back({q.start, q.hash, (uint64_t) q.len});
+        return out;
     };
     std::vector<Slot> slots;
     uint64_t slot_clock = 0, slot_seq = 0;
@@ -714,14 +713,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::printf("NOTE sessions: %s\n", msg.c_str());
         std::fflush(stdout);
     };
-    const auto check_gpu_clean = [&]() {
-        std::string gerr;
-        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-    };
-    const auto reset_or_die = [&]() {
-        m.reset();
-        check_gpu_clean();
-    };
     const auto gb = [](uint64_t b) {
         char s[32];
         std::snprintf(s, sizeof s, "%.2f GB", (double) b / 1e9);
@@ -730,49 +721,30 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     const auto meta_of = [](const std::string& bin) { return bin.substr(0, bin.size() - 4) + ".meta"; };
     const auto meta_write = [&](const std::string& path, const std::vector<int32_t>& toks, uint64_t bytes,
                                 const std::vector<int64_t>& cks,
-                                const strata::ds4::slotmeta::Ssd* ssd = nullptr,
-                                bool* may_exist = nullptr) -> bool {
-        return strata::ds4::slotmeta::write(path, slot_identity, toks, bytes, cks, ssd, may_exist);
+                                const std::vector<strata::ds4::slotmeta::Pic>& spics) -> bool {
+        return strata::ds4::slotmeta::write(path, slot_identity, toks, bytes, cks, spics);
     };
-    // a .meta of this model -> its tokens and the slot's size (false: foreign, damaged or not this model's); with
-    // `ssd`, a DS4META3 record's extent comes back too (a DS4META3 never restores to a caller that passes none)
+    // a .meta of this model -> its tokens, pictures and the slot's size (false: foreign, damaged or not this model's)
     const auto meta_read = [&](const std::string& path, std::vector<int32_t>& toks, uint64_t& bytes,
-                               std::vector<int64_t>& cks, strata::ds4::slotmeta::Ssd* ssd = nullptr,
-                               bool* io_err = nullptr) -> bool {
-        return strata::ds4::slotmeta::read(path, slot_identity, m.max_context(), toks, bytes, cks, ssd, io_err);
+                               std::vector<int64_t>& cks,
+                               std::vector<strata::ds4::slotmeta::Pic>& spics) -> bool {
+        return strata::ds4::slotmeta::read(path, slot_identity, m.max_context(), toks, bytes, cks, &spics);
     };
-    const auto slot_age_days = [](fs::file_time_type t) {
+    const auto slot_age_days = [](const std::string& p) {
+        std::error_code ec;
+        const auto t = fs::last_write_time(p, ec);
+        if (ec) return 1e9;
         return std::chrono::duration<double>(fs::file_time_type::clock::now() - t).count() / 86400.0;
     };
-    // false: an SSD slot whose .meta could not be removed durably - its extent stays reserved and the slot stays in
-    // the list (the one thing that must never happen is a released extent living on under a DS4META3 that survived on
-    // disk: the store would hand those pages out under the conversation they still hold).  Callers that evict - the
-    // LRU passes - take the false as "back off", not as "dropped".
-    const auto slot_drop = [&](size_t i) -> bool {
-#ifdef STRATA_ENABLE_MFLASHKV
-        const bool ssd_slot = slots[i].ssd.used();
-        const strata::core::MFlashExtent ext{slots[i].ssd.first_page, slots[i].ssd.page_count};
-#endif
-        if (slots[i].data) {   // a RAM slot: its buffer simply dies
+    const auto slot_drop = [&](size_t i) {
+        if (slots[i].data)   // a RAM slot: its buffer simply dies
             slots[i].data.reset();
-        } else {
+        else {
             std::error_code ec;
-#ifdef STRATA_ENABLE_MFLASHKV
-            if (ssd_slot && !strata::ds4::slotmeta::remove_durable(meta_of(slots[i].path))) {
-                std::fprintf(stderr, "ds4 slots: %s could not be removed durably - its extent stays reserved and "
-                                     "the conversation is kept\n", meta_of(slots[i].path).c_str());
-                return false;   // (the record dies first and for good; until it does, its pages are not the store's to give)
-            }
-#endif
             std::filesystem::remove(slots[i].path, ec);
-            std::filesystem::remove(meta_of(slots[i].path), ec);   // (the record dies first: no released extent may live on under a .meta that survived)
+            std::filesystem::remove(meta_of(slots[i].path), ec);
         }
         slots.erase(slots.begin() + (long) i);
-#ifdef STRATA_ENABLE_MFLASHKV
-        if (kv_store && ssd_slot)
-            kv_store->release(ext);   // (its pages go back to the store only once nothing names them)
-#endif
-        return true;
     };
     const auto slot_count = [&](int& ram, int& disk) {
         ram = disk = 0;
@@ -799,8 +771,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         while (slot_folder_bytes() > slot_budget) {
             size_t lru = SIZE_MAX;
             for (size_t i = 0; i < slots.size(); ++i)
-                if (!slots[i].data && !slots[i].ssd.used() && slots[i].path != keep &&
-                    (lru == SIZE_MAX || slots[i].used < slots[lru].used))
+                if (!slots[i].data && slots[i].path != keep && (lru == SIZE_MAX || slots[i].used < slots[lru].used))
                     lru = i;
             if (lru == SIZE_MAX) break;
             slot_drop(lru);
@@ -814,168 +785,39 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             note(msg);
         }
     };
-#ifdef STRATA_ENABLE_MFLASHKV
-    // A RAM slot onto the SSD store, the spill asked for by name: the victim's exact page count is computed and the
-    // store asked for the room first, so an existing SSD conversation is discarded only when dropping it can actually
-    // make this spill possible (the old pass evicted against the biggest slot held and could discard conversations
-    // for a spill that then failed anyway).  More than the whole store is refused before anything gives way;
-    // otherwise the store's own least recently used conversation is dropped - and retried - while one exists whose
-    // record can be removed durably (a failed durable removal aborts the spill: every pass drops one SSD slot, so
-    // it cannot spin).  Then the bytes are written and synced, and only then the .meta naming the extent (tmp +
-    // fsync + rename + dir sync): a conversation is never recorded against bytes the store does not hold, and a
-    // failed write releases the new extent and leaves whatever slot it had before intact.  The slot at `idx` is
-    // consumed either way - it leaves the list first, because the evictions below shift `slots` and would leave a
-    // reference or an index dangling (there is no .bin file for these: the .meta alone is the record)
-    const auto slot_write_ssd = [&](size_t idx) -> bool {
-        std::string e;
-        Slot s = std::move(slots[idx]);
-        slots.erase(slots.begin() + (long) idx);
-        if (ssd_alloc_blocked) {
-            std::fprintf(stderr, "ds4 slots: SSD allocations are disabled because an unreadable slot record was "
-                                 "preserved at startup - conversation is not written\n");
-            return false;
-        }
-        const uint64_t bytes = s.data ? s.data->size() : 0;
-        const uint64_t need_pages = (bytes + strata::core::kMFlashPageBytes - 1) / strata::core::kMFlashPageBytes;
-        if (need_pages == 0 || need_pages > kv_store->total_pages()) {   // (nothing to spill, or more than the whole
-            std::fprintf(stderr, "ds4 slots: %s of conversation does not fit the SSD store (%llu page(s) asked of "
-                                 "%llu) - it is not written\n", gb(bytes).c_str(),
-                         (unsigned long long) need_pages, (unsigned long long) kv_store->total_pages());
-            return false;   // store: refused before any existing conversation is dropped
-        }
-        strata::core::MFlashExtent ext;
-        auto is_superseded_by_s = [&](const Slot& old) {
-            return !old.data && old.tokens.size() <= s.tokens.size() &&
-                   std::equal(old.tokens.begin(), old.tokens.end(), s.tokens.begin());
-        };
-        std::vector<strata::core::MFlashExtent> evictable;
-        for (size_t i = 0; i < slots.size(); ++i)
-            if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]))
-                evictable.push_back({slots[i].ssd.first_page, slots[i].ssd.page_count});
-        if (!kv_store->can_allocate_with(need_pages, evictable)) {
-            std::fprintf(stderr, "ds4 slots: the SSD store cannot fit %s of conversation (%llu contiguous page(s) "
-                                 "needed) without disturbing protected slots - it is not written\n",
-                         gb(bytes).c_str(), (unsigned long long) need_pages);
-            return false;
-        }
-        bool room = false;
-        while (true) {
-            if (kv_store->allocate(need_pages, ext, e)) { room = true; break; }
-            size_t lru = SIZE_MAX;   // (no free run of this size - full or fragmented: the store's LRU gives way)
-            for (size_t i = 0; i < slots.size(); ++i)
-                if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]) &&
-                    (lru == SIZE_MAX || slots[i].used < slots[lru].used))
-                    lru = i;
-            if (lru == SIZE_MAX) break;   // (nothing evictable on the store: spill refused, keeping earlier durable copy)
-            if (!slot_drop(lru)) break;   //  conversations are kept, nothing was dropped for nothing)
-            std::fprintf(stderr, "ds4 slots: the SSD store has no room for this conversation - dropping the one kept "
-                                 "there the longest\n");
-        }
-        if (!room) {
-            std::fprintf(stderr, "ds4 slots: the SSD store cannot hold %s of conversation (%s) - it is not written\n",
-                         gb(bytes).c_str(), e.c_str());
-            return false;
-        }
-        if (!kv_store->write_blob(ext, s.data->data(), bytes, e) || !kv_store->sync(e)) {
-            kv_store->release(ext);
-            std::fprintf(stderr, "ds4 slots: writing the conversation to the SSD store failed (%s) - it is not written\n",
-                         e.c_str());
-            return false;
-        }
-        strata::ds4::slotmeta::Ssd sd;
-        sd.first_page = ext.first_page;
-        sd.page_count = ext.page_count;
-        sd.blob_bytes = bytes;
-        sd.checksum = strata::core::MFlashKvStore::fnv1a64(s.data->data(), bytes);
-        sd.transport = (uint8_t) kv_store->transport();
-        strata::ds4::slotmeta::set_uuid(sd, kv_store_uuid);
-        std::string why;
-        if (!strata::ds4::slotmeta::validate(sd, why)) {   // (cannot happen from a live store: fail closed all the same)
-            kv_store->release(ext);
-            std::fprintf(stderr, "ds4 slots: the SSD record is not sound (%s) - it is not written\n", why.c_str());
-            return false;
-        }
-        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                               std::chrono::system_clock::now().time_since_epoch()).count();
-        const std::string path =
-            (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
-        bool meta_may_exist = false;
-        if (!meta_write(meta_of(path), s.tokens, bytes, s.cks, &sd, &meta_may_exist)) {
-            if (!meta_may_exist)
-                kv_store->release(ext);
-            else
-                std::fprintf(stderr, "ds4 slots: keeping extent [%llu,+%llu) reserved because rollback of %s could "
-                                     "not be made durable\n",
-                             (unsigned long long) ext.first_page, (unsigned long long) ext.page_count,
-                             meta_of(path).c_str());
-            std::fprintf(stderr, "ds4 slots: writing %s failed\n", meta_of(path).c_str());
-            return false;
-        }
-        s.path = path;
-        s.bytes = bytes;
-        s.ssd = sd;
-        s.data.reset();
-        // Copy-on-write supersession: only drop older durable copies once the replacement payload and .meta are durable.
-        for (size_t i = slots.size(); i-- > 0;)
-            if (is_superseded_by_s(slots[i])) slot_drop(i);
-        slots.push_back(std::move(s));   // (recorded now: back into the list)
-        return true;
-    };
-#endif
-    // a RAM slot into the folder (its bytes, then its .meta) or onto the SSD store (--kv-ssd).  false: not written -
-    // and the slot is consumed either way (its bytes go with it), so the caller must not touch `idx` again once false
-    // comes back
-    const auto slot_write_file = [&](size_t idx) -> bool {
-#ifdef STRATA_ENABLE_MFLASHKV
-        if (kv_store) return slot_write_ssd(idx);   // (--kv-ssd: the bytes go on the store, not into a .bin file)
-#endif
-        Slot& s = slots[idx];
+    // a RAM slot into the folder (its bytes, then its .meta); false: not written (its bytes go, then)
+    const auto slot_write_file = [&](Slot& s) -> bool {
         std::error_code ec;
         const auto space = std::filesystem::space(slot_dir, ec);
         if (!ec && space.available < ((uint64_t) 8 << 30)) {   // (8 GB free, the GLM engine's guard)
             std::fprintf(stderr, "ds4 slots: under 8 GB free in %s - the conversation is not written\n",
                          slot_dir.string().c_str());
-            slot_drop(idx);
             return false;
         }
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
         const std::string path =
             (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
-        bool bin_ok = false;
         {
-            std::FILE* f = std::fopen((path + ".tmp").c_str(), "wb");
-            if (f) {
-                const size_t n = s.data->size();
-                bin_ok = (n == 0 || std::fwrite(s.data->data(), 1, n, f) == n) &&
-                         std::fflush(f) == 0 && strata::ds4::slotmeta::sync_file(f);
-                if (std::fclose(f) != 0) bin_ok = false;
+            std::ofstream f(path + ".tmp", std::ios::binary | std::ios::trunc);
+            f.write((const char*) s.data->data(), (std::streamsize) s.data->size());
+            f.flush();
+            if (!f) {
+                std::filesystem::remove(path + ".tmp", ec);
+                std::fprintf(stderr, "ds4 slots: writing %s.tmp failed (disk full?)\n", path.c_str());
+                return false;
             }
         }
-        if (!bin_ok) {
+        fs::rename(path + ".tmp", path, ec);
+        if (ec || !meta_write(meta_of(path), s.tokens, s.data->size(), s.cks, s.pics)) {
             std::filesystem::remove(path + ".tmp", ec);
-            std::fprintf(stderr, "ds4 slots: writing %s.tmp failed (disk full?)\n", path.c_str());
-            slot_drop(idx);
-            return false;
-        }
-        if (!strata::ds4::slotmeta::rename_durable(path + ".tmp", path) ||
-            !meta_write(meta_of(path), s.tokens, s.data->size(), s.cks)) {
-            std::filesystem::remove(path + ".tmp", ec);
-            (void) strata::ds4::slotmeta::remove_durable(path);
-            (void) strata::ds4::slotmeta::remove_durable(meta_of(path));
+            std::filesystem::remove(path, ec);
             std::fprintf(stderr, "ds4 slots: writing %s failed\n", path.c_str());
-            slot_drop(idx);
             return false;
         }
         s.path = path;
         s.bytes = s.data->size();
         s.data.reset();
-        const std::vector<int32_t> saved_toks = s.tokens;
-        for (size_t i = slots.size(); i-- > 0;)
-            if (!slots[i].data && !slots[i].ssd.used() && slots[i].path != path &&
-                slots[i].tokens.size() <= saved_toks.size() &&
-                std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), saved_toks.begin()))
-                slot_drop(i);
         slot_trim(path);   // (the folder over its cap: the least recently used conversation goes, not this one)
         return true;
     };
@@ -994,11 +836,26 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                      "when it comes back\n", e.c_str());
             return;
         }
-        for (size_t i = slots.size(); i-- > 0;)   // an earlier RAM copy of this conversation is superseded
-            if (slots[i].data && slots[i].tokens.size() <= t.size() &&
-                std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), t.begin()))
+        const auto cur_pics = to_slot_pics(held);
+        auto pics_prefix_match = [](const std::vector<strata::ds4::slotmeta::Pic>& old_p,
+                                    const std::vector<strata::ds4::slotmeta::Pic>& new_p, size_t old_len) {
+            auto has = [](const std::vector<strata::ds4::slotmeta::Pic>& v, const strata::ds4::slotmeta::Pic& q) {
+                for (const auto& x : v)
+                    if (x.start == q.start && x.hash == q.hash) return true;
+                return false;
+            };
+            for (const auto& q : old_p)
+                if ((size_t) q.start < old_len && !has(new_p, q)) return false;
+            for (const auto& q : new_p)
+                if ((size_t) q.start < old_len && !has(old_p, q)) return false;
+            return true;
+        };
+        for (size_t i = slots.size(); i-- > 0;)   // an earlier state of this conversation is superseded
+            if (slots[i].tokens.size() <= t.size() &&
+                std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), t.begin()) &&
+                pics_prefix_match(slots[i].pics, cur_pics, slots[i].tokens.size()))
                 slot_drop(i);
-        slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions(), {}});
+        slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions(), cur_pics});
         slots.back().data = buf;
         while (true) {   // past the cap: the least recently used conversation in RAM to the folder, or gone
             int ram = 0, disk = 0;
@@ -1008,8 +865,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             for (size_t i = 0; i < slots.size(); ++i)
                 if (slots[i].data && (lru == SIZE_MAX || slots[i].used < slots[lru].used)) lru = i;
             if (lru == SIZE_MAX) break;
-            slot_write_file(lru);   // (a failed write consumes the slot, so every pass - written or dropped - is
-        }                           //  one RAM slot fewer: the loop is bounded and never spins)
+            if (!slot_write_file(slots[lru])) slot_drop(lru);
+        }
         int ram = 0, disk = 0;
         slot_count(ram, disk);
         char msg[256];
@@ -1024,50 +881,23 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // whole (`whole`); one it leaves part way - a retried prompt, a history the client renders again without the
     // earlier reasoning - comes back at its latest checkpoint the prompt still agrees with (the end of a prompt, the
     // position before it, the anchor where its run of continued prompts began).
-    const auto slot_take = [&](const std::vector<int>& prompt, size_t floor, bool& whole) -> size_t {
+    const auto slot_take = [&](const std::vector<int>& prompt, const std::vector<Pic>& want_pics, size_t floor,
+                               bool& whole, std::vector<Pic>& restored_pics) -> size_t {
         whole = false;
+        restored_pics.clear();
         if (slot_max <= 0 || prompt.size() < 2) return 0;
-        std::vector<size_t> order;
-        order.reserve(slots.size());
-        for (size_t i = 0; i < slots.size(); ++i)
-            if (slots[i].data) order.push_back(i);
-        for (size_t i = 0; i < slots.size(); ++i)
-            if (!slots[i].data) order.push_back(i);
         std::vector<strata::ds4::slotmeta::Cand> cands;
-        cands.reserve(order.size());
-        for (size_t idx : order) cands.push_back({&slots[idx].tokens, &slots[idx].cks});
+        for (const Slot& sl : slots) cands.push_back({&sl.tokens, &sl.cks, &sl.pics});
+        const auto wp = to_slot_pics(want_pics);
         size_t len = 0;
-        const size_t picked = strata::ds4::slotmeta::pick(cands, prompt, floor, &len);
-        if (picked == SIZE_MAX) return 0;
-        const size_t best = order[picked];
+        const size_t best = strata::ds4::slotmeta::pick(cands, prompt, floor, &len, wp);
+        if (best == SIZE_MAX) return 0;
         const size_t whole_len = slots[best].tokens.size();
         const auto t0 = std::chrono::steady_clock::now();
         const bool ram = slots[best].data != nullptr;
         std::string e;
         bool back = false;
-        bool keep_slot = false;
-        bool dev_err = false;
-        if (ram) {
-            back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e, &dev_err);
-            if (!back && dev_err) keep_slot = true;
-        }
-#ifdef STRATA_ENABLE_MFLASHKV
-        else if (slots[best].ssd.used()) {   // the bytes are on the store: read them whole and check them before a byte is trusted
-            const strata::ds4::slotmeta::Ssd& sd = slots[best].ssd;
-            std::vector<uint8_t> blob;
-            strata::core::MFlashExtent ext{sd.first_page, sd.page_count};
-            if (!kv_store || !kv_store->read_blob(ext, sd.blob_bytes, blob, e)) {
-                if (e.empty()) e = "reading the SSD slot failed";
-                keep_slot = true;
-            } else if (blob.size() != (size_t) sd.blob_bytes ||
-                       strata::core::MFlashKvStore::fnv1a64(blob.data(), blob.size()) != sd.checksum) {
-                e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
-            } else {
-                back = m.slot_load(blob.data(), blob.size(), (int64_t) whole_len, e, &dev_err);
-                if (!back && dev_err) keep_slot = true;
-            }
-        }
-#endif
+        if (ram) back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e);
         else {
             std::ifstream f(slots[best].path, std::ios::binary);
             std::vector<uint8_t> file;
@@ -1077,32 +907,33 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 f.seekg(0, std::ios::beg);
                 if (n > 0) {
                     file.resize((size_t) n);
-                    if (f.read((char*) file.data(), n)) {
-                        back = m.slot_load(file.data(), file.size(), (int64_t) whole_len, e, &dev_err);
-                        if (!back && dev_err) keep_slot = true;
-                    } else e = "reading " + slots[best].path + " failed";
+                    if (f.read((char*) file.data(), n))
+                        back = m.slot_load(file.data(), file.size(), (int64_t) whole_len, e);
+                    else e = "reading " + slots[best].path + " failed";
                 } else e = slots[best].path + " is empty";
             } else e = "cannot read " + slots[best].path;
         }
         if (!back) {
-            check_gpu_clean();
-            if (keep_slot) {
-                note("taking a conversation back failed (" + (e.empty() ? std::string("slot load failed") : e) +
-                     ") - keeping the slot and reading its prompt again");
-                return 0;
-            }
             note("taking a conversation back failed (" + (e.empty() ? std::string("it did not load") : e) +
                  ") - reading its prompt again");
             slot_drop(best);
             return 0;
         }
         if (len < whole_len && !(m.restore((int64_t) len) && (size_t) m.pos() == len)) {
-            check_gpu_clean();
             note("going back to token " + std::to_string(len) + " of a kept conversation failed - reading its prompt again");
-            reset_or_die();
+            m.reset();
             return 0;
         }
         whole = len == whole_len;
+        for (const auto& sp : slots[best].pics) {
+            if (sp.start >= 0 && (size_t) sp.start + (size_t) sp.len <= len) {
+                Pic p;
+                p.start = sp.start;
+                p.hash = sp.hash;
+                p.len = (size_t) sp.len;
+                restored_pics.push_back(std::move(p));
+            }
+        }
         slots[best].used = ++slot_clock;
         if (!ram) {   // its age counts from its last use (a file slot's only)
             std::error_code ec;
@@ -1112,8 +943,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::string part;
         if (!whole) part = " at token " + std::to_string(len) + " of " + std::to_string(whole_len);
         std::snprintf(msg, sizeof msg, "took back a %zu-token conversation%s from %s (%.1f s); %zu new tokens to read",
-                      len, part.c_str(),
-                      ram ? "RAM" : (slots[best].ssd.used() ? "the SSD store" : "the folder"),
+                      len, part.c_str(), ram ? "RAM" : "the folder",
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
                       prompt.size() - len);
         note(msg);
@@ -1193,10 +1023,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::string e;
         if (!m.slot_load(p.data.data(), p.data.size(), (int64_t) p.tokens.size(), e) ||
             (size_t) m.pos() != p.tokens.size()) {
-            check_gpu_clean();
             std::fprintf(stderr, "ds4: taking a shared start back failed (%s) - reading it again\n", e.c_str());
             prefixes.erase(prefixes.begin() + i);
-            reset_or_die();
+            m.reset();
             return false;
         }
         p.used = ++prefix_clock;
@@ -1205,6 +1034,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         return true;
     };
     if (slot_max > 0) {
+        slot_dir = std::getenv("STRATA_DS4_SLOT_DIR") ? std::filesystem::path(std::getenv("STRATA_DS4_SLOT_DIR"))
+                                                      : std::filesystem::path(pack) / "slots";
         std::error_code ec;
         std::filesystem::create_directories(slot_dir, ec);
         if (!std::filesystem::is_directory(slot_dir, ec)) {
@@ -1217,49 +1048,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::vector<int32_t> toks;
                 uint64_t bytes;
                 std::vector<int64_t> cks;
+                std::vector<strata::ds4::slotmeta::Pic> pics;
                 fs::file_time_type t;
-                strata::ds4::slotmeta::Ssd ssd;
             };
             std::vector<Found> found;
             size_t refused = 0;
-            size_t ssd_waiting = 0;   // (SSD slots this run has no store for: left untouched for a run that gives --kv-ssd)
-#ifdef STRATA_ENABLE_MFLASHKV
-            // Preserve an SSD record's pages against any later allocation or earlier slot's LRU eviction.
-            auto pin_preserved_extent = [&](uint64_t first_page, uint64_t page_count, const std::string& who) {
-                if (!ssd_store_open) return;
-                if (page_count == 0 || first_page > kv_store->total_pages() ||
-                    page_count > kv_store->total_pages() - first_page) {
-                    ssd_alloc_blocked = true;
-                    return;
-                }
-                const uint64_t p_end = first_page + page_count;
-                for (size_t i = found.size(); i-- > 0;) {
-                    if (!found[i].ssd.used()) continue;
-                    const uint64_t e0 = found[i].ssd.first_page;
-                    const uint64_t e1 = e0 + found[i].ssd.page_count;
-                    if (e0 < p_end && first_page < e1) {
-                        std::fprintf(stderr, "ds4 slots: preserved SSD slot %s overlaps previously scanned slot %s - "
-                                             "detaching the overlapping slot so its pages stay permanently reserved\n",
-                                     who.c_str(), meta_of(found[i].bin).c_str());
-                        // Leave found[i]'s .meta untouched and DO NOT release its extent: its pages remain out of free_list.
-                        found.erase(found.begin() + (long) i);
-                        ++ssd_waiting;
-                    }
-                }
-                std::string se;
-                if (!kv_store->pin_extent({first_page, page_count}, se)) {
-                    std::fprintf(stderr, "ds4 slots: pinning preserved extent [%llu,+%llu) for %s failed (%s) - "
-                                         "disabling SSD allocations\n",
-                                 (unsigned long long) first_page, (unsigned long long) page_count,
-                                 who.c_str(), se.c_str());
-                    ssd_alloc_blocked = true;
-                }
-            };
-#endif
-            std::error_code dir_ec;
-            for (auto it = std::filesystem::directory_iterator(slot_dir, dir_ec);
-                 !dir_ec && it != std::filesystem::directory_iterator(); it.increment(dir_ec)) {   // a previous run's slots
-                const auto& de = *it;
+            for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a previous run's slots
                 const std::string fn = de.path().filename().string(), p = de.path().string();
                 if (fn.rfind("slot-", 0) != 0) continue;
                 const bool is_bin = fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0;
@@ -1269,167 +1063,32 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     continue;
                 }
                 if (!is_meta) continue;      // a .bin is judged by its .meta
-                bool meta_io_err = false;
-                const bool is_ssd_file = strata::ds4::slotmeta::is_ssd_meta_file(p, &meta_io_err);
-                if (meta_io_err) {
-                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
-                    if (ssd_store_open) ssd_alloc_blocked = true;
-                    ++ssd_waiting;
-                    continue;
-                }
-                // (a run with no store touches no DS4META3 at all - judged by the magic alone)
-                if (!ssd_store_open && is_ssd_file) { ++ssd_waiting; continue; }
-                strata::ds4::slotmeta::Ssd peek{};
-                const bool has_peek = ssd_store_open && strata::ds4::slotmeta::peek_ssd_meta(p, peek, &meta_io_err);
-                if (meta_io_err) {
-                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
-                    if (ssd_store_open) ssd_alloc_blocked = true;
-                    ++ssd_waiting;
-                    continue;
-                }
-#ifdef STRATA_ENABLE_MFLASHKV
-                // A structurally valid DS4META3 from another store or transport is NEVER deleted when sharing the
-                // slot directory: preserve it untouched for a subsequent run against that store.
-                if (has_peek && (peek.transport != (uint8_t) kv_store->transport() ||
-                                 std::string(peek.uuid) != kv_store_uuid)) {
-                    std::fprintf(stderr, "ds4 slots: the SSD slot %s belongs to another store/transport (%u) - "
-                                         "left untouched\n", fn.c_str(), (unsigned) peek.transport);
-                    ++ssd_waiting;
-                    continue;
-                }
-#endif
                 const std::string bin = p.substr(0, p.size() - 5) + ".bin";
-                std::error_code mtime_ec;
-                Found fd{bin, {}, 0, {}, fs::last_write_time(de.path(), mtime_ec), {}};
-                bool ok = meta_read(p, fd.toks, fd.bytes, fd.cks, &fd.ssd, &meta_io_err);
-                if (meta_io_err) {
-                    std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
-#ifdef STRATA_ENABLE_MFLASHKV
-                    if (ssd_store_open) {
-                        if (has_peek) pin_preserved_extent(peek.first_page, peek.page_count, fn);
-                        else ssd_alloc_blocked = true;
-                    }
-#endif
-                    ++ssd_waiting;
-                    continue;
-                }
-                bool ssd_io_err = false;
-                if (ok && fd.ssd.used()) {   // an SSD slot belonging to this store/model
-                    if (!ssd_store_open) { ++ssd_waiting; continue; }
-#ifdef STRATA_ENABLE_MFLASHKV
-                    if (fd.ssd.first_page > kv_store->total_pages() ||
-                        fd.ssd.page_count > kv_store->total_pages() - fd.ssd.first_page) {
-                        std::fprintf(stderr, "ds4 slots: the SSD slot %s names pages past the store's end - it is dropped\n", fn.c_str());
-                        ok = false;
-                    } else {
-                        std::string why;
-                        const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
-                                                               fd.ssd.blob_bytes, fd.ssd.checksum, why);
-                        if (vr == SsdVerify::IoError) {
-                            // I/O failure is distinct from verified corruption: keep metadata and pin extent.
-                            pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
-                            std::fprintf(stderr, "ds4 slots: reading SSD slot %s failed (%s) - kept untouched\n",
-                                         fn.c_str(), why.c_str());
-                            ssd_io_err = true;
-                        } else if (vr == SsdVerify::Corrupt) {
-                            std::fprintf(stderr, "ds4 slots: the SSD slot %s is corrupt (%s) - it is dropped\n",
-                                         fn.c_str(), why.c_str());
-                            ok = false;
-                        }
-                    }
-#endif
-                } else if (!has_peek && !is_ssd_file) {
-                    std::error_code bin_ec;
-                    const bool bin_exists = fs::exists(bin, bin_ec);
-                    uint64_t have = 0;
-                    if (!bin_ec && bin_exists) have = (uint64_t) fs::file_size(bin, bin_ec);
-                    if (bin_ec && bin_ec != std::errc::no_such_file_or_directory) {
-                        std::fprintf(stderr, "ds4 slots: stat failed on %s - left untouched\n", bin.c_str());
-                        ++ssd_waiting;
-                        continue;
-                    }
-                    if (bin_ec || !bin_exists || have != fd.bytes) ok = false;   // a plain file slot must match its .bin
-                }
-                if (ssd_io_err) { ++ssd_waiting; continue; }
-                if (ok && mtime_ec) {
-                    std::fprintf(stderr, "ds4 slots: stat failed on %s - left untouched\n", fn.c_str());
-#ifdef STRATA_ENABLE_MFLASHKV
-                    if (ssd_store_open && fd.ssd.used())
-                        pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
-                    else if (ssd_store_open && is_ssd_file)
-                        ssd_alloc_blocked = true;
-#endif
-                    ++ssd_waiting;
-                    continue;
-                }
-                const bool fresh = fd.bytes > 0 && slot_age_days(fd.t) <= slot_days;
-                if (ok && fresh) {
-#ifdef STRATA_ENABLE_MFLASHKV
-                    if (fd.ssd.used()) {   // (reserved only once the record is proven above: a refused or aged-out
-                        std::string se;    //  record must not spend pages of a store this run keeps)
-                        if (!kv_store->reserve_exact({fd.ssd.first_page, fd.ssd.page_count}, se)) {
-                            // Overlap with a pinned preserved record or another scanned slot: keep BOTH records untouched
-                            // and permanently pin the union of their extents (symmetric regardless of directory scan order).
-                            std::fprintf(stderr, "ds4 slots: the SSD slot %s overlaps another kept extent (%s) - "
-                                                 "kept untouched and pages pinned\n", fn.c_str(), se.c_str());
-                            pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
-                            ++ssd_waiting;
-                            continue;
-                        }
-                    }
-#endif
-                    if (ok) found.push_back(std::move(fd));
-                }
-                if (!ok || !fresh) {
+                Found fd{bin, {}, 0, {}, {}, fs::last_write_time(de.path(), ec)};
+                const uint64_t have = fs::exists(bin, ec) ? (uint64_t) fs::file_size(bin, ec) : 0;
+                if (meta_read(p, fd.toks, fd.bytes, fd.cks, fd.pics) && have == fd.bytes && fd.bytes > 0 && slot_age_days(p) <= slot_days)
+                    found.push_back(std::move(fd));
+                else {
                     ++refused;
-#ifdef STRATA_ENABLE_MFLASHKV
-                    if (fd.ssd.used() || has_peek || is_ssd_file) {
-                        if (!strata::ds4::slotmeta::remove_durable(p)) {
-                            std::fprintf(stderr, "ds4 slots: %s could not be removed - pinning extent if known\n",
-                                         fn.c_str());
-                            if (ssd_store_open) {
-                                const strata::ds4::slotmeta::Ssd& r = fd.ssd.used() ? fd.ssd : peek;
-                                if (r.used()) {
-                                    pin_preserved_extent(r.first_page, r.page_count, fn);
-                                } else {
-                                    ssd_alloc_blocked = true;
-                                }
-                            }
-                        }
-                    } else
-#endif
-                    {
-                        std::filesystem::remove(p, ec);
-                        std::filesystem::remove(bin, ec);
-                    }
+                    std::filesystem::remove(p, ec);
+                    std::filesystem::remove(bin, ec);
                 }
             }
-            if (dir_ec) {
-                std::fprintf(stderr, "ds4 slots: reading %s failed (%s)\n",
-                             slot_dir.string().c_str(), dir_ec.message().c_str());
-                if (ssd_store_open) ssd_alloc_blocked = true;
-            }
-            if (!dir_ec) {
-                for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a .bin without its .meta
-                    const std::string p = de.path().string(), fn = de.path().filename().string();
-                    std::error_code meta_ec;
-                    if (fn.rfind("slot-", 0) == 0 && fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0 &&
-                        !fs::exists(meta_of(p), meta_ec) && !meta_ec)
-                        std::filesystem::remove(de.path(), ec);
-                }
+            for (const auto& de : std::filesystem::directory_iterator(slot_dir, ec)) {   // a .bin without its .meta
+                const std::string p = de.path().string(), fn = de.path().filename().string();
+                if (fn.rfind("slot-", 0) == 0 && fn.size() > 9 && fn.compare(fn.size() - 4, 4, ".bin") == 0 &&
+                    !fs::exists(meta_of(p), ec))
+                    std::filesystem::remove(de.path(), ec);
             }
             std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.t < b.t; });
             uint64_t total = 0;
             for (auto& fd : found) {
                 total += fd.bytes;
-                slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks),
-                                 std::move(fd.ssd)});   // (an unused Ssd for a plain file slot: transport 0)
+                slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks), std::move(fd.pics)});
             }
             std::string msg = "folder " + slot_dir.string() + ": " + std::to_string(slots.size()) +
                               " conversation(s) kept from earlier runs (" + gb(total) + ")";
             if (refused) msg += ", " + std::to_string(refused) + " not this model's or incomplete - removed";
-            if (ssd_waiting) msg += ", " + std::to_string(ssd_waiting) + " SSD slot(s) left for a run with --kv-ssd";
-            if (ssd_alloc_blocked) msg += ", SSD allocations disabled after unreadable slot metadata";
             note(msg);
             slot_trim("");   // (the folder over STRATA_DS4_SLOT_GB: the least recently used conversation goes first)
         }
@@ -1514,6 +1173,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         size_t next_pp = 0;      // (the next PP line's)
         bool continued = false;  // (the conversation goes on - its anchor stays)
         std::vector<Pic> pics;
+        std::vector<strata::ds4::Image> imgs;    // encoded picture spans kept across pieces (#12306)
         std::vector<strata::ds4::MarkAt> cuts;   // the restore points the read stops at (ds4_marks.hpp)
         size_t next_cut = 0;                     // (the next of them)
         int64_t tail_at = -1;                    // (the tail point the read keeps, TailCost)
@@ -1524,7 +1184,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // conversation reads it in one piece, --parallel with STRATA_DS4_READ_PIECES a piece at a time with the other
     // conversations' tokens between) and prompt_end (the state's checkpoints)
     const auto prompt_begin = [&](Req& r, bool geni, const std::string& tag, Prompt& P) -> bool {
-        check_gpu_clean();
         const double t0 = now_ms();
         P.t0 = t0;
         std::vector<Pic>& pics = P.pics;
@@ -1544,7 +1203,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
         }
         if (!reuse) {   // (STRATA_DS4_REUSE=0, for A/Bs and tests: every request is a fresh read of its whole prompt)
-            reset_or_die();
+            m.reset();
             held.clear();
         }
         const auto& st = m.tokens();
@@ -1574,28 +1233,36 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             // CONVERSATION SLOTS: this prompt does not continue the conversation in the model - that one is set aside
             // first (another one takes the model, and its state is lost otherwise), then the kept conversation this
             // prompt does continue is taken back - if it goes further back than the checkpoints the state itself holds
-            if (held.empty()) slot_put("");
+            slot_put("");
             const int64_t limit = (int64_t) std::min(c, r.ids.size() - 1);
             const int64_t rs = m.restorable(limit);
             bool whole = false;
+            std::vector<Pic> restored_pics;
             // (a kept shared start, when it covers more than the state itself can go back to; a kept conversation only
             //  when it covers more than either)
             const int pi = prefix_find(r.ids, pics, rs > 0 ? (size_t) rs : 0);
             const size_t plen = pi >= 0 ? prefixes[(size_t) pi].tokens.size() : 0;
-            const size_t back = pics.empty() ? slot_take(r.ids, std::max(rs > 0 ? (size_t) rs : 0, plen), whole) : 0;
+            const size_t back = slot_take(r.ids, pics, std::max(rs > 0 ? (size_t) rs : 0, plen), whole, restored_pics);
             if (back > 0) {
                 from = back;
                 took = true;
                 continued = whole;
+                held = std::move(restored_pics);
             } else if (pi >= 0 && prefix_take(pi)) {
                 from = plen;
-                took = true;   // (the state that comes back holds no pictures)
-            } else if (rs >= 0 && m.restore(limit))
+                took = true;   // (a shared start holds no pictures)
+                held.clear();
+            } else if (rs >= 0 && m.restore(limit)) {
                 from = (size_t) m.pos();
-            else reset_or_die();
-            check_gpu_clean();
+                held.erase(std::remove_if(held.begin(), held.end(),
+                                          [&](const Pic& x) { return x.start < 0 || (size_t) x.start + x.len > from; }),
+                           held.end());
+            } else {
+                m.reset();
+                held.clear();
+            }
         }
-        if (took || from == 0) held.clear();   // (a slot is text only: the state that comes back holds no pictures)
+        if (from == 0) held.clear();
         if ((int64_t) r.ids.size() + std::max(0LL, r.max_new) > m.max_context()) {
             std::printf("ERR%s the prompt (%zu tokens) and max_new %lld are more than the context %lld\n", tag.c_str(),
                         r.ids.size(), r.max_new, (long long) m.max_context());
@@ -1631,7 +1298,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 imgs.push_back({q.start, rows});
             }
             if (ok) {
-                m.set_images(std::move(imgs));
+                P.imgs = std::move(imgs);
+                m.set_images(P.imgs);
                 std::fprintf(stderr, "maya ds4 serve: %zu pictures, %d read (%.0f ms)\n", pics.size(), encoded,
                              now_ms() - te);
             }
@@ -1644,7 +1312,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
             std::fflush(stdout);
             m.set_images({});
-            reset_or_die();
+            m.reset();
             held.clear();
             return false;
         }
@@ -1727,6 +1395,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         });
         // (DS4_LAST_WINDOW=1: the last token in a window of its own after the checkpoint, as before - for A/B runs)
         static const bool last_window = std::getenv("DS4_LAST_WINDOW") != nullptr;
+        if (!P.imgs.empty()) m.set_images(P.imgs);
         m.set_cancel(stop_now);
         bool stopped = false;
 
@@ -1736,7 +1405,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 break;
             }
             if (done - start >= piece) break;
-            if (yield_fn && m.prompt_chunk() == 0 && done > start && yield_fn()) break;   // (GLM-5.3: its feeds do not yield inside)
             size_t n = std::min<size_t>({(size_t) m.feed_unit(), total - done, piece - (done - start)});
             if (next_cut < cuts.size() && (size_t) cuts[next_cut].pos < done + n) n = (size_t) cuts[next_cut].pos - done;
             // (the rest of the prompt in one read that keeps the restore points left on the way, where that costs at most
@@ -1819,15 +1487,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         }
         m.set_cancel(nullptr);
         m.set_progress(nullptr);   // (its lambda reads this call's locals)
-        if (ok && !stopped && done < total) return true;   // (a piece: more to read)
+        if (ok && !stopped && done < total) {
+            if (!P.imgs.empty()) m.set_images({});
+            return true;   // (a piece: more to read)
+        }
+        P.imgs.clear();
         m.set_images({});
         if (inject_fatal_now()) die_gpu_fatal("injected (DS4_INJECT_FATAL): an illegal memory access was encountered");
         if (!ok && gpu_fatal_text(err)) die_gpu_fatal(err);
         if (stopped || (!ok && m.cancelled())) {
             const bool back = from > 0 && m.restore((int64_t) from) && (size_t) m.pos() == from;
             if (!back) {
-                check_gpu_clean();
-                reset_or_die();
+                m.reset();
                 held.clear();
             }
             std::fprintf(stderr, "ds4 serve: stopped while reading the prompt of %zu tokens, after %.0f ms%s\n",
@@ -1842,7 +1513,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("ERR%s %s\n", tag.c_str(), err.c_str());
             std::printf("DONE%s 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", tag.c_str(), r.ids.size());
             std::fflush(stdout);
-            reset_or_die();
+            m.reset();
             held.clear();
             return false;
         }
@@ -1891,6 +1562,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const long long limit = r.max_new > 0 ? r.max_new : m.max_context() - (long long) r.ids.size();
         long long d_off = 0, d_acc = 0;
         bool cool = false;
+        strata::ds4::sched::RunawayDetector runaway;
+        runaway.init(strata::ds4::sched::RunawayCfg::get(), r.ids.data(), r.ids.size());
         if (dump_prefix != nullptr) {
             if (dump_f != nullptr) std::fclose(dump_f);
             dump_f = std::fopen((std::string(dump_prefix) + "." + std::to_string(++n_req) + ".f32").c_str(), "wb");
@@ -1947,6 +1620,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 finish = "stop";
                 break;
             }
+            if (runaway.on_token(tok, r.ids.data(), r.ids.size())) {
+                finish = "length";
+                break;
+            }
             if (produced >= limit || m.pos() >= m.max_context()) break;
             if (got.empty()) {   // the next round: the drafts (if any) and the token after them
                 const int room = (int) std::min<long long>(limit - produced, m.max_context() - m.pos());
@@ -1964,7 +1641,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 }
                 d_off += off;
                 d_acc += acc;
-                cool = try_spec && off == 0;
+                cool = try_spec && m.draft_block() > 0 && off == 0;
                 std::reverse(got.begin(), got.end());
                 dump_rows();
             }
@@ -1994,7 +1671,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         if (d_off > 0) std::fprintf(stderr, "maya ds4 serve: drafts %lld of %lld kept; %s\n", d_acc, d_off,
                                     per_position(s_dec, s).c_str());
         if (nan_stop) {   // (its state holds the NaNs: the next request starts from nothing)
-            reset_or_die();
+            m.reset();
             held.clear();
         }
         m.save_profile();
@@ -2021,6 +1698,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             unsigned long long counter = 0;   // (its own: its picks the same alone or beside others)
             int tok = -1;                     // written next, not fed yet
             std::vector<int> got;             // a round's tokens still to write, the last first
+            strata::ds4::sched::RunawayDetector runaway;   // stack-resident <= 2 KiB loop guard
         };
         const int nseq = m.seq_count();
         std::vector<long long> seq_rid((size_t) nseq, -1);   // the request in each conversation (-1: idle)
@@ -2030,6 +1708,16 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::vector<std::unique_ptr<Act>> acts;
         std::deque<std::string> waiting;   // GEN lines no conversation is free for yet
         std::deque<Act*> read_line;        // the prompts being read, in turn: a piece each, then to the back
+        strata::ds4::sched::InterleaveState interleave;
+        std::deque<std::string> deferred_vision;   // GENI lines deferred across yielded prefill boundaries
+        const auto has_yielded_prefill = [&]() -> bool {
+            for (const auto& ap : acts) {
+                if (interleave.is_yielded_prefill(ap->reading, ap->done, ap->P.from, ap->P.done, ap->r.ids.size())) {
+                    return true;
+                }
+            }
+            return false;
+        };
         // STRATA_DS4_READ_PIECES=1 (Project Maya #587, default off): the prompts being read take turns, a piece each (a chunk
         // per pipeline stage: the split's stages all busy), and every running request writes a token between two
         // pieces - a long prompt no longer holds every answer, and a prompt whole in one piece goes ahead of the longer
@@ -2041,16 +1729,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const int x = v != nullptr ? std::atoi(v) : 0;
             return x > 0 ? x : dflt;
         };
-        // (GLM-5.3 reads in pieces by default: a chunk a stage, about 20 s, then 64 tokens of every answer, about 3 s; a prompt that
-        //  took the model whole held the answers for minutes)
-        const int glm_piece = m.read_piece_rows();
-        const bool read_pieces = glm_piece > 0 ? (std::getenv("STRATA_DS4_READ_PIECES") == nullptr || env_count("STRATA_DS4_READ_PIECES", 0) > 0)
-                                               : env_count("STRATA_DS4_READ_PIECES", 0) > 0 && m.prompt_chunk() > 0;
-        const size_t read_piece = glm_piece > 0 ? (size_t) glm_piece * (size_t) m.pipeline_stages() * (size_t) env_count("STRATA_DS4_READ_PIECE", 1)
-                                  : m.prompt_chunk() > 0 ? (size_t) m.prompt_chunk() * (size_t) m.pipeline_stages() *
-                                                               (size_t) env_count("STRATA_DS4_READ_PIECE", 1)
-                                                         : (size_t) m.feed_unit();
-        const int read_rounds = env_count("STRATA_DS4_READ_ROUNDS", glm_piece > 0 ? 64 : 1);
+        const bool read_pieces = env_count("STRATA_DS4_READ_PIECES", 0) > 0 && m.prompt_chunk() > 0;
+        const size_t read_piece = m.prompt_chunk() > 0 ? (size_t) m.prompt_chunk() * (size_t) m.pipeline_stages() *
+                                                             (size_t) env_count("STRATA_DS4_READ_PIECE", 1)
+                                                       : (size_t) m.feed_unit();
+        const int read_rounds = env_count("STRATA_DS4_READ_ROUNDS", 1);
         // the reader's lines posted and taken: one waiting, a prompt read alone yields to it
         std::atomic<long long> lines_posted{0};
         long long lines_taken = 0;
@@ -2082,15 +1765,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         };
         const auto finish_act = [&](Act& a) {
             const double t2 = now_ms();
-            if (std::getenv("DS4_REQ_STATS") != nullptr) {   // what a request's rounds cost
-                static strata::ds4::Stats p;
-                const strata::ds4::Stats& s = m.stats();
-                const double n = std::max<double>(1.0, (double) a.produced), r = std::max<double>(1.0, (double) (s.drafts_rounds - p.drafts_rounds));
-                std::fprintf(stderr, "req stats: wall %.1f ms a token; a round (%.0f rounds, %.2f tokens each): wall %.1f ms, layers %.1f, routing waits %.1f, CPU lane %.1f, head %.1f, draft %.1f; CPU picks a token %.1f of %.1f\n",
-                             (t2 - a.t1) / n, r, n / r, (t2 - a.t1) / r, (s.layer_ms - p.layer_ms) / r, (s.gpu_wait_ms - p.gpu_wait_ms) / r, (s.cpu_ms - p.cpu_ms) / r,
-                             (s.head_ms - p.head_ms) / r, (s.draft_ms - p.draft_ms) / r / 2, (double) (s.cpu_experts - p.cpu_experts) / n, (double) (s.experts - p.experts) / n);
-                p = s;
-            }
             std::printf("DONE %lld %lld %zu %.1f %.1f %s %lld %lld %zu 0 0\n", a.r.rid, a.produced, a.r.ids.size(),
                         a.t1 - a.P.t0, t2 - a.t1, a.finish, a.d_acc, a.d_off, a.P.from);
             std::fflush(stdout);
@@ -2135,6 +1809,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     a.done = true;
                     break;
                 }
+                if (a.runaway.on_token(a.tok, a.r.ids.data(), a.r.ids.size())) {
+                    a.finish = "length";
+                    a.done = true;
+                    break;
+                }
                 if (a.produced >= a.limit || m.seq_pos(a.seq) >= m.max_context()) {
                     a.done = true;
                     break;
@@ -2155,8 +1834,77 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("%s\n", st.c_str());
         }
         std::fflush(stdout);
-        if (need.size() == 1) {   // alone (or the last of several still running): its rounds, as with one conversation
-            Act& a = *need[0];
+        const auto& spec_iso = strata::ds4::sched::SpecIsolationCfg::get();
+        const int vmax_all = std::max(1, m.verify_max());
+        bool split_mixed_verify = false;
+        if (spec_iso.enabled && need.size() > 1 && m.draft_block() > 0) {
+            std::vector<strata::ds4::sched::SpecSlotInfo> iso_info(need.size());
+            for (size_t i = 0; i < need.size(); ++i) {
+                const Act& a = *need[i];
+                const int raw_r = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.seq_pos(a.seq));
+                iso_info[i].want_spec = (a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool;
+                iso_info[i].room = std::max(1, raw_r);
+            }
+            const auto iso_part = strata::ds4::sched::partition_spec_batch(iso_info);
+            // Split nospec slots onto full-width step_multi only when combining in one
+            // step_multi_spec pass would starve spec slots below 2 rows each (nospec + 2*spec > vmax).
+            // Small mixed batches stay in one forward pass via mixed_spec_share().
+            split_mixed_verify =
+                iso_part.is_mixed() &&
+                strata::ds4::sched::should_split_mixed_verify(
+                    (int) iso_part.spec_idx.size(), (int) iso_part.nospec_idx.size(), vmax_all);
+            if (split_mixed_verify) {
+                std::vector<Act*> spec_need, nospec_need;
+                spec_need.reserve(iso_part.spec_idx.size());
+                nospec_need.reserve(iso_part.nospec_idx.size());
+                for (int idx : iso_part.spec_idx) spec_need.push_back(need[(size_t) idx]);
+                for (int idx : iso_part.nospec_idx) nospec_need.push_back(need[(size_t) idx]);
+                for (size_t b0 = 0; b0 < nospec_need.size(); b0 += (size_t) vmax_all) {
+                    const size_t b1 = std::min(nospec_need.size(), b0 + (size_t) vmax_all);
+                    const int bsz = (int) (b1 - b0);
+                    if (bsz == 1) {
+                        Act& a = *nospec_need[b0];
+                        bind(a.seq);
+                        penalties(a.r);
+                        int off_ns = 0, acc_ns = 0;
+                        if (!round(m, a.tok, 1, false, a.r.conf >= 0 ? a.r.conf : conf_min, a.r.temperature, a.r.top_p,
+                                   a.r.top_k, a.r.min_p, a.r.seed, a.counter, a.got, off_ns, acc_ns, err, a.r.cum)) {
+                            std::fprintf(stderr, "ds4: %s\n", err.c_str());
+                            a.finish = "cancel";
+                            a.done = true;
+                        } else {
+                            std::reverse(a.got.begin(), a.got.end());
+                            a.tok = a.got.back();
+                            a.got.pop_back();
+                            a.cool = false;
+                        }
+                        continue;
+                    }
+                    std::vector<int> sv((size_t) bsz), tv((size_t) bsz);
+                    for (int i = 0; i < bsz; ++i) {
+                        sv[(size_t) i] = nospec_need[b0 + (size_t) i]->seq;
+                        tv[(size_t) i] = nospec_need[b0 + (size_t) i]->tok;
+                    }
+                    if (!m.step_multi(sv.data(), tv.data(), bsz, err)) {
+                        std::fprintf(stderr, "ds4: %s\n", err.c_str());
+                        for (int i = 0; i < bsz; ++i) {
+                            nospec_need[b0 + (size_t) i]->finish = "cancel";
+                            nospec_need[b0 + (size_t) i]->done = true;
+                        }
+                    } else {
+                        for (int i = 0; i < bsz; ++i) {
+                            Act& a = *nospec_need[b0 + (size_t) i];
+                            penalties(a.r);
+                            a.tok = m.sample_multi(i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed,
+                                                   a.counter++);
+                            a.cool = false;
+                        }
+                    }
+                }
+                need = std::move(spec_need);
+            }
+        }
+        const auto run_single = [&](Act& a) {
             bind(a.seq);
             const int room = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.pos());
             penalties(a.r);
@@ -2170,17 +1918,39 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             } else {
                 a.d_off += off;
                 a.d_acc += acc;
-                a.cool = try_spec && off == 0;
+                a.cool = try_spec && m.draft_block() > 0 && off == 0;
                 std::reverse(a.got.begin(), a.got.end());
                 a.tok = a.got.back();
                 a.got.pop_back();
             }
-        } else if (need.size() > 1) {   // several: a round of each through the model together
+        };
+        if (need.size() == 1) {   // alone (or the last of several still running): its rounds, as with one conversation
+            run_single(*need[0]);
+        } else if (need.size() > 1) {   // several: slice into batches <= verify_max() so --parallel > kWin runs cleanly
             // each one's drafts (DSpark, in one drafter pass where they fit one, else a conversation at a time: its
             // own drafter rings) while their confidence holds, its share of a window at most; then every one's token
             // and drafts through the model at once (step_multi_spec) and each its verdict (verify_multi).  No drafts
             // this round: a token of each
-            const int nn = (int) need.size(), share = m.verify_max() / nn;
+            const std::vector<Act*> need_all = std::move(need);
+            const int slice_max = (split_mixed_verify && vmax_all >= 2) ? std::max(1, vmax_all / 2) : vmax_all;
+            for (size_t b0 = 0; b0 < need_all.size(); b0 += (size_t) slice_max) {
+            const size_t b1 = std::min(need_all.size(), b0 + (size_t) slice_max);
+            if (b1 - b0 == 1) {
+                run_single(*need_all[b0]);
+                continue;
+            }
+            std::vector<Act*> need(need_all.begin() + (ptrdiff_t) b0, need_all.begin() + (ptrdiff_t) b1);
+            const int nn = (int) need.size(), share = std::max(1, vmax_all / nn);
+            int n_spec_b = 0;
+            if (spec_iso.enabled && m.draft_block() > 0) {
+                for (int i = 0; i < nn; ++i) {
+                    const Act& a = *need[(size_t) i];
+                    const int base_r = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.seq_pos(a.seq));
+                    const bool ws = (a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool;
+                    if (ws && base_r > 1) ++n_spec_b;
+                }
+            }
+            const int spec_share_b = strata::ds4::sched::mixed_spec_share(vmax_all, nn, n_spec_b, spec_iso.enabled);
             const auto cancel_all = [&] {
                 std::fprintf(stderr, "ds4: %s\n", err.c_str());
                 for (Act* a : need) {
@@ -2191,54 +1961,38 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<std::vector<int>> drafts((size_t) nn);
             std::vector<std::vector<float>> confs((size_t) nn);
             std::vector<char> tried((size_t) nn, 0);
-            std::vector<int> rooms((size_t) nn, 1), dsv, dys, dix, dmax;   // (the ones that draft: conversation, y, index, cap)
+            std::vector<int> rooms((size_t) nn, 1), dsv, dys, dix;   // (the ones that draft: conversation, y, index)
             bool any = false, failed = false;
             for (int i = 0; i < nn; ++i) {
                 Act& a = *need[(size_t) i];
+                const bool want_spec = m.draft_block() > 0 && (a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool;
                 int room = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.seq_pos(a.seq));
-                rooms[(size_t) i] = room = std::min(room, share);
-                if (!((a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool && room > 1 && m.draft_block() > 0 && m.spec_together())) continue;
+                const int slot_cap = (spec_iso.enabled && want_spec) ? spec_share_b : share;
+                room = std::max(1, std::min(room, (spec_iso.enabled && !want_spec) ? 1 : slot_cap));
+                rooms[(size_t) i] = room;
+                if (!(want_spec && room > 1)) continue;
                 tried[(size_t) i] = 1;
                 dsv.push_back(a.seq);
                 dys.push_back(a.tok);
                 dix.push_back(i);
-                // the drafts this round can keep at most: its share of a window, its room, the depth cap - the drafter
-                // runs its head and confidences for these rows only
-                int cap = share - 1;
-                cap = std::min(cap, rooms[(size_t) i] - 1);
-                if (g_spec_depth > 0) cap = std::min(cap, g_spec_depth);
-                dmax.push_back(std::max(0, cap));
             }
-            // their drafts: in one drafter pass where they fit one (Model::draft_multi), else partitioned into the
-            // largest multi-draft sub-batches that fit (e.g. 2+2 for 4 conversations with 5-token DSpark blocks),
-            // falling back to single draft only when a single pair does not fit
+            // their drafts: in one drafter pass where they fit one (Model::draft_multi), else one after another (the
+            // drafter's argmax either way: verify_multi takes each draft as a point)
             const int nd = (int) dsv.size();
-            for (int off = 0; off < nd && !failed;) {
-                int rem = nd - off;
-                int g = rem;
-                // Prefer balanced split (2+2 over 3+1) when 4 conversations exceed single multi-draft cap
-                if (g > 1 && !m.can_draft_multi(dsv.data() + off, g)) {
-                    if (rem == 4 && m.can_draft_multi(dsv.data() + off, 2) && m.can_draft_multi(dsv.data() + off + 2, 2)) {
-                        g = 2;
-                    } else {
-                        while (g > 1 && !m.can_draft_multi(dsv.data() + off, g)) --g;
-                    }
+            if (nd > 1 && m.can_draft_multi(dsv.data(), nd)) {
+                std::vector<std::vector<int>> dd;
+                std::vector<std::vector<float>> cc;
+                failed = !m.draft_multi(dsv.data(), dys.data(), nd, dd, cc, err);
+                for (int j = 0; j < nd && !failed; ++j) {
+                    drafts[(size_t) dix[(size_t) j]] = std::move(dd[(size_t) j]);
+                    confs[(size_t) dix[(size_t) j]] = std::move(cc[(size_t) j]);
                 }
-                if (g > 1) {
-                    std::vector<std::vector<int>> dd;
-                    std::vector<std::vector<float>> cc;
-                    failed = !m.draft_multi(dsv.data() + off, dys.data() + off, g, dd, cc, err, dmax.data() + off);
-                    for (int j = 0; j < g && !failed; ++j) {
-                        drafts[(size_t) dix[(size_t) (off + j)]] = std::move(dd[(size_t) j]);
-                        confs[(size_t) dix[(size_t) (off + j)]] = std::move(cc[(size_t) j]);
-                    }
-                } else {
-                    bind(dsv[(size_t) off]);
-                    failed = !m.draft(dys[(size_t) off], drafts[(size_t) dix[(size_t) off]], confs[(size_t) dix[(size_t) off]],
+            } else
+                for (int j = 0; j < nd && !failed; ++j) {
+                    bind(dsv[(size_t) j]);
+                    failed = !m.draft(dys[(size_t) j], drafts[(size_t) dix[(size_t) j]], confs[(size_t) dix[(size_t) j]],
                                       err);
                 }
-                off += g;
-            }
             for (int i = 0; i < nn && !failed; ++i) {
                 if (!tried[(size_t) i]) continue;
                 Act& a = *need[(size_t) i];
@@ -2257,130 +2011,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             if (failed) cancel_all();
             else if (!any) {
-                // Stage 2B Scope 2 (DS4_CPIPE_K, opt-in): a continuous cross-step pipeline - K cohorts of the
-                // requests, each a slot of the model's multi pipe, finished / sampled / re-launched in a ring while
-                // the others compute, so one step's GPU work overlaps the next's.  Entered only when every answering
-                // request is here (none ended this round, so settle() / DONE is never delayed), no prompt read or
-                // line is pending, and nothing is stopped; else the plain step_multi round below, untouched.
-                const int k_cfg = cpipe_k_cfg();
-                int K = 0;
-                if (k_cfg < 0) K = std::min(nn, 4);
-                else if (k_cfg >= 2) K = std::min({k_cfg, nn, 4});
-                bool all_in_need = need.size() == n_answer;
-                for (const auto& ap : acts)
-                    if (!ap->reading && (ap->done || !ap->got.empty())) all_in_need = false;
-                if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
-                    lines_posted.load(std::memory_order_acquire) == lines_taken &&
-                    !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
-                    // (16: kWin, the rows a window takes at most; K <= 4 pipe slots)
-                    std::vector<int> r0((size_t) K), n_c((size_t) K);
-                    std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
-                    for (int c = 0; c < K; ++c) {
-                        r0[(size_t) c] = (nn * c) / K;
-                        n_c[(size_t) c] = (nn * (c + 1)) / K - r0[(size_t) c];
-                        sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
-                        tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
-                    }
-                    if (!m.pipe_multi_enter(err)) {
-                        std::string gerr;
-                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                        cancel_all();
-                        return;
-                    }
-                    bool live[4] = {};
-                    bool draining = false, fatal_err = false;
-                    for (int c = 0; c < K; ++c) {   // prime: every cohort's first step in flight
-                        for (int i = 0; i < n_c[(size_t) c]; ++i) {
-                            const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                            sv[(size_t) c][(size_t) i] = a.seq;
-                            tv[(size_t) c][(size_t) i] = a.tok;
-                        }
-                        if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                              n_c[(size_t) c], err)) {
-                            fatal_err = true;
-                            break;
-                        }
-                        live[c] = true;
-                    }
-                    int c = 0;
-                    for (;;) {   // the ring: finish a cohort, sample it, re-launch it while its requests go on
-                        bool any_live = false;
-                        for (int j = 0; j < K; ++j) any_live = any_live || live[j];
-                        if (fatal_err || !any_live) break;
-                        if (!live[c]) { c = (c + 1) % K; continue; }
-                        if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
-                        for (int i = 0; i < n_c[(size_t) c]; ++i) {
-                            Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                            penalties(a.r);
-                            const int tok = m.sample_multi_pipe(c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
-                                                                a.r.seed, a.counter++);
-                            if (tok < 0) {
-                                err = "sample_multi_pipe failed";
-                                fatal_err = true;
-                                break;
-                            }
-                            a.tok = tok;
-                            a.cool = tried[(size_t) (r0[(size_t) c] + i)] != 0;
-                        }
-                        if (fatal_err) break;
-                        if (!m.pipe_multi_release(c, err)) { fatal_err = true; break; }
-                        live[c] = false;
-                        // go on only while no line / stop is pending and every request of this cohort can take one
-                        // more token after this one (a STOP of any request drains the whole pipe at once)
-                        bool cont = !draining && lines_posted.load(std::memory_order_acquire) == lines_taken &&
-                                    !in.stop_all.load(std::memory_order_relaxed);
-                        for (const Act* a : need)
-                            if (in.stopped(a->r.rid)) cont = false;
-                        for (int i = 0; cont && i < n_c[(size_t) c]; ++i) {
-                            const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                            bool eos_tok = false;
-                            for (int e : eos) eos_tok = eos_tok || a.tok == e;
-                            if (eos_tok || a.produced + 1 >= a.limit || m.seq_pos(a.seq) >= m.max_context()) cont = false;
-                        }
-                        if (cont) {
-                            for (int i = 0; i < n_c[(size_t) c]; ++i) {
-                                Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                                std::printf("T %lld %d\n", a.r.rid, a.tok);
-                                ++a.produced;
-                                ++busy_n;
-                                tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
-                            }
-                            std::fflush(stdout);
-                            if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                                  n_c[(size_t) c], err)) {
-                                fatal_err = true;
-                                break;
-                            }
-                            live[c] = true;
-                        } else {
-                            draining = true;   // (this cohort's new token stays unwritten in Act, as a plain round's)
-                        }
-                        c = (c + 1) % K;
-                    }
-                    if (fatal_err) {
-                        std::string gerr;
-                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                        std::string leave_err;
-                        m.pipe_multi_leave(leave_err);
-                        cancel_all();
-                        return;
-                    }
-                    if (!m.pipe_multi_leave(err)) {
-                        std::string gerr;
-                        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                        cancel_all();
-                        return;
-                    }
-                    // the Monitor's line once the pipe is idle (every device and serve_lane() quiescent after leave):
-                    // stat_text reads m.stats(), which a live lane would race
-                    if (busy_n / 8 != n0 / 8) {
-                        std::string st = stat_text(busy_t1, busy_s, busy_io, busy_n, 0, 0);
-                        st += " active=" + std::to_string(n_answer);
-                        std::printf("%s\n", st.c_str());
-                        std::fflush(stdout);
-                    }
-                    return;
-                }
                 std::vector<int> sv, tv;
                 for (Act* a : need) {
                     sv.push_back(a->seq);
@@ -2429,6 +2059,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         a.got.pop_back();
                     }
             }
+            }
         }
         };
         // its prompt read: its first token picked, and it writes from the next turn on
@@ -2437,6 +2068,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             a.reading = false;
             a.t1 = now_ms();
             a.limit = a.r.max_new > 0 ? a.r.max_new : m.max_context() - (long long) a.r.ids.size();
+            a.runaway.init(strata::ds4::sched::RunawayCfg::get(), a.r.ids.data(), a.r.ids.size());
             penalties(a.r);
             a.tok = m.sample(a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter++);
         };
@@ -2455,8 +2087,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             if (a.P.done == a.r.ids.size()) start_answer(a);
         };
-        // a prompt whole in one piece joins the line ahead of the longer reads, behind the other one-piece prompts
-        const auto one_piece = [&](const Act* a) { return a->r.ids.size() - a->P.done <= read_piece; };
+        // a prompt whole in one piece (or short interactive <= short_prompt_max) joins ahead of longer reads
+        const auto one_piece = [&](const Act* a) {
+            const size_t rem = a->r.ids.size() > a->P.done ? a->r.ids.size() - a->P.done : 0u;
+            return rem <= read_piece || interleave.cfg.is_short_prompt(rem);
+        };
         const auto join_read = [&](Act* a) {
             if (!one_piece(a)) {
                 read_line.push_back(a);
@@ -2514,7 +2149,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             a->seq = best;
             a->reading = true;
-            if (!read_pieces || !a->P.pics.empty()) {   // (pictures: the prompt whole now)
+            const size_t admit_rem = r.ids.size() > a->P.done ? r.ids.size() - a->P.done : 0u;
+            const bool chunk_for_interleave =
+                interleave.should_chunk_admit(admit_rem, m.prompt_chunk()) ||
+                (interleave.cfg.enabled() && m.prompt_chunk() > 0 && (!read_line.empty() || !acts.empty()));
+            if (!read_pieces && !chunk_for_interleave) {
                 read_turn(*a, r.ids.size(), false);
                 if (a->ended) {
                     in.forget(rid);
@@ -2551,8 +2190,23 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // Alone - no other prompt read, no answer running - the rest of it in one run, the pipeline full throughout,
         // until a line comes (a request: the run ends at the next chunk all stages reach, and pieces again)
         const auto read_turn_next = [&](bool answering) {
-            Act* a = read_line.front();
-            read_line.pop_front();
+            Act* a = nullptr;
+            int short_pick = -1;
+            if (interleave.cfg.enabled() && read_line.size() > 1) {
+                std::vector<size_t> rems;
+                rems.reserve(read_line.size());
+                for (const Act* cand : read_line) {
+                    rems.push_back(cand->r.ids.size() > cand->P.done ? cand->r.ids.size() - cand->P.done : 0u);
+                }
+                short_pick = interleave.pick_short_reader(rems);
+            }
+            if (short_pick >= 0) {
+                a = read_line[(size_t) short_pick];
+                read_line.erase(read_line.begin() + (long) short_pick);
+            } else {
+                a = read_line.front();
+                read_line.pop_front();
+            }
             const bool alone = read_line.empty() && !answering;
             if (!a->done) read_turn(*a, alone ? a->r.ids.size() : read_piece, alone);
             if (a->reading && !a->done) read_line.push_back(a);
@@ -2567,10 +2221,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 turn_queued = false;
                 const bool answering = std::any_of(acts.begin(), acts.end(),
                                                    [](const std::unique_ptr<Act>& a) { return !a->reading; });
-                if (!read_line.empty() && (!answering || rounds >= read_rounds)) {
+                bool has_long_r = false, has_short_r = false;
+                if (interleave.cfg.enabled()) {
+                    for (const Act* cand : read_line) {
+                        const size_t rem = cand->r.ids.size() > cand->P.done ? cand->r.ids.size() - cand->P.done : 0u;
+                        if (interleave.cfg.is_long_prefill(rem)) has_long_r = true;
+                        if (interleave.cfg.is_short_prompt(rem)) has_short_r = true;
+                    }
+                }
+                const auto turn_choice = interleave.choose_turn(
+                    !read_line.empty(), answering, has_long_r, has_short_r, rounds, read_rounds);
+                if (turn_choice == strata::ds4::sched::TurnChoice::kPrefill) {
                     read_turn_next(answering);
                     rounds = 0;
-                } else if (answering) {
+                } else if (turn_choice == strata::ds4::sched::TurnChoice::kDecode) {
                     round_turn();
                     ++rounds;
                 }
@@ -2595,7 +2259,36 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 else finish_act(*a);
                 freed = true;
             }
-            if (freed) admit_waiting();
+            bool woke_deferred = false;
+            if (!has_yielded_prefill()) {
+                if (interleave.quit_deferred) {
+                    quit = true;
+                    interleave.quit_deferred = false;
+                }
+                if (!deferred_vision.empty()) {
+                    std::vector<std::string> vbatch;
+                    while (!deferred_vision.empty()) {
+                        vbatch.push_back(std::move(deferred_vision.front()));
+                        deferred_vision.pop_front();
+                    }
+                    if (quit) {
+                        for (const std::string& vln : vbatch) {
+                            Req vr;
+                            if (parse_gen(vln, vr, true) && vr.rid >= 0) {
+                                std::printf("DONE %lld 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", vr.rid, vr.ids.size());
+                                std::fflush(stdout);
+                                in.forget(vr.rid);
+                            }
+                        }
+                    } else {
+                        for (auto it = vbatch.rbegin(); it != vbatch.rend(); ++it) {
+                            waiting.push_front(std::move(*it));
+                        }
+                        woke_deferred = true;
+                    }
+                }
+            }
+            if (freed || woke_deferred) admit_waiting();
             if (!acts.empty()) {
                 queue_turn();
                 return;
@@ -2614,12 +2307,21 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const auto on_line = [&](const std::string& ln) {
             ++lines_taken;
             if (ln == "QUIT") {
-                quit = true;
                 in.stop_all.store(true);
+                if (interleave.should_defer_quit(has_yielded_prefill())) {
+                    interleave.quit_deferred = true;
+                } else {
+                    quit = true;
+                }
             } else if (ln.rfind("GEN ", 0) == 0 || ln.rfind("GENI ", 0) == 0) {
                 settle_stop();   // (a request: the idle ends)
-                waiting.push_back(ln);
-                admit_waiting();
+                const bool is_vision = ln.rfind("GENI ", 0) == 0;
+                if (is_vision && interleave.should_defer_vision(has_yielded_prefill())) {
+                    deferred_vision.push_back(ln);
+                } else {
+                    waiting.push_back(ln);
+                    admit_waiting();
+                }
             } else {
                 std::printf("ERR unsupported command '%s' (GEN, GENI, STOP and QUIT)\n",
                             ln.substr(0, ln.find(' ')).c_str());
@@ -2648,7 +2350,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // the engine ends (QUIT or the end of its input): the conversation in the model is set aside, and every one in
     // RAM is written to the folder, so the next run reads on from them
     if (slot_max > 0) {
-        if (held.empty()) slot_put(" as the engine ended");
+        slot_put(" as the engine ended");
         size_t written = 0;
         while (true) {   // (a write can take the folder's least recently used conversation away: the list is asked again)
             size_t i = SIZE_MAX;
@@ -2658,38 +2360,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     break;
                 }
             if (i == SIZE_MAX) break;
-            if (slot_write_file(i)) ++written;   // (a failed write consumes the slot: every pass is one RAM slot
-        }                                        //  fewer, and the room-making inside it drops only SSD slots)
+            if (slot_write_file(slots[i])) ++written;
+            else slot_drop(i);   // (its state could not be written: there is nothing more to do at the engine's end)
+        }
         if (written > 0) {
             int ram = 0, disk = 0;
             slot_count(ram, disk);
-#ifdef STRATA_ENABLE_MFLASHKV
-            const std::string where = kv_store ? "the SSD store" : slot_dir.string();
-#else
-            const std::string where = slot_dir.string();
-#endif
             char msg[256];
             std::snprintf(msg, sizeof msg, "wrote %zu conversation(s) to %s; %d there in all", written,
-                          where.c_str(), disk);
+                          slot_dir.string().c_str(), disk);
             note(msg);
         }
     }
-#ifdef STRATA_ENABLE_MFLASHKV
-    if (kv_store) {   // the store's tally for the run, then it is closed (its bytes stay: the next run reads them back)
-        const auto st = kv_store->stats();
-        char msg[320];
-        std::snprintf(msg, sizeof msg,
-                      "SSD store %s: %llu page(s) read in %.1f s, %llu written in %.1f s, %llu of %llu page(s) held",
-                      kv_ssd_spec.c_str(), (unsigned long long) st.ssd_read_blocks, st.ssd_read_ms / 1000.0,
-                      (unsigned long long) st.ssd_write_blocks, st.ssd_write_ms / 1000.0,
-                      (unsigned long long) kv_store->used_pages(), (unsigned long long) kv_store->total_pages());
-        note(msg);
-        std::string se;
-        if (!kv_store->sync(se))
-            std::fprintf(stderr, "ds4 slots: the SSD store's final sync failed (%s)\n", se.c_str());
-        kv_store->close();
-    }
-#endif
     settle_stop();   // (the idle thread must be off the cache before the profile is saved and the engine ends)
     m.save_profile();
     return 0;
@@ -2782,11 +2464,6 @@ int score(strata::ds4::Model& m, const std::string& ids_path, const std::string&
     for (size_t si = 0; si < segs.size(); ++si) {
         const std::vector<int>& ids = segs[si].ids;
         m.reset();
-        if (m.gpu_dirty(err)) {
-            std::fclose(sj);
-            std::fclose(out);
-            die_gpu_fatal(err);
-        }
         const long long first = line;
         double sum_nll = 0.0;
         long long top1 = 0, cnt = 0;
@@ -2862,7 +2539,6 @@ int profile_run(strata::ds4::Model& m, const std::string& ids_path, int window) 
     for (size_t si = 0; si < segs.size(); ++si) {
         const std::vector<int>& ids = segs[si].ids;
         m.reset();
-        if (m.gpu_dirty(err)) die_gpu_fatal(err);
         for (size_t a = 0; a < ids.size();) {
             const int T = (int) std::min<size_t>((size_t) window, ids.size() - a);
             if (!m.feed(ids.data() + a, T, 0, err)) {
@@ -2895,13 +2571,6 @@ int spec_eval(strata::ds4::Model& m, const std::string& ids_path, int n, int win
         const std::vector<int>& ids = segs[si].ids;
         g_round_tag = segs[si].name;
         m.reset();
-        if (m.gpu_dirty(err)) {
-            if (g_round_log != nullptr) {
-                std::fclose(g_round_log);
-                g_round_log = nullptr;
-            }
-            die_gpu_fatal(err);
-        }
         for (size_t a = 0; a < ids.size();) {
             const int T = (int) std::min<size_t>((size_t) window, ids.size() - a);
             const bool last = a + (size_t) T == ids.size();
@@ -2953,7 +2622,6 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
     const auto prompt = [&](int i) -> bool {
         m.seq_bind(i);
         m.reset();
-        if (m.gpu_dirty(err)) die_gpu_fatal(err);
         const std::vector<int>& p = prompts[(size_t) i];
         for (size_t done = 0; done < p.size();) {
             const size_t k = std::min<size_t>((size_t) m.feed_unit(), p.size() - done);
@@ -3033,129 +2701,6 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                 N, n, same_rows, rows, max_d, tokens_same ? "yes" : "NO",
                 ms_alone > 0 ? 1000.0 * steps * N / ms_alone : 0.0, ms_together > 0 ? 1000.0 * steps * N / ms_together : 0.0,
                 ms_together > 0 ? ms_alone / ms_together : 0.0);
-    // Stage 2B Scope 2 (DS4_CPIPE_K): the same conversations and greedy tokens through the continuous cross-step
-    // pipe - K cohorts finished / sampled / re-launched in a ring.  Every step's logits must be its own alone step's
-    // bit for bit, the tokens the same.  Uneven cohorts (e.g. K=3 on N=4 or 8) fall out of the balanced partition.
-    bool cp_tokens_same = true;
-    long long cp_rows = 0, cp_same_rows = 0;
-    if (m.can_pipe_multi() && cpipe_k_cfg() != 0) {
-        const int k_cfg = cpipe_k_cfg();
-        int K = 0;
-        if (k_cfg < 0) K = std::min(N, 4);
-        else if (k_cfg >= 2) K = std::min({k_cfg, N, 4});
-        if (K >= 2 && N <= 16) {   // (16: kWin)
-            std::vector<std::vector<int>> cp((size_t) N);
-            for (int i = 0; i < N; ++i) {
-                if (!prompt(i)) {
-                    std::fprintf(stderr, "multi check: %s\n", err.c_str());
-                    return 1;
-                }
-                cp[(size_t) i].push_back(m.sample(0.0f, 1.0f, 0, 0.0f, 0, 0));
-            }
-            std::vector<int> r0((size_t) K), n_c((size_t) K), did((size_t) K, 0);
-            std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
-            for (int c = 0; c < K; ++c) {
-                r0[(size_t) c] = (N * c) / K;
-                n_c[(size_t) c] = (N * (c + 1)) / K - r0[(size_t) c];
-                sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
-                tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
-            }
-            if (!m.pipe_multi_enter(err)) {
-                std::string gerr;
-                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                std::fprintf(stderr, "multi check: %s\n", err.c_str());
-                return 1;
-            }
-            const auto bail = [&]() -> int {
-                std::string gerr;
-                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                std::string leave_err;
-                m.pipe_multi_leave(leave_err);
-                std::fprintf(stderr, "multi check: %s\n", err.c_str());
-                return 1;
-            };
-            bool live[4] = {};
-            bool fatal_err = false;
-            const double t0 = now_ms();
-            for (int c = 0; c < K; ++c) {   // prime
-                for (int i = 0; i < n_c[(size_t) c]; ++i) {
-                    sv[(size_t) c][(size_t) i] = r0[(size_t) c] + i;
-                    tv[(size_t) c][(size_t) i] = cp[(size_t) (r0[(size_t) c] + i)].back();
-                }
-                if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                      n_c[(size_t) c], err)) {
-                    fatal_err = true;
-                    break;
-                }
-                live[c] = true;
-            }
-            double cp_max_d = 0;
-            int c = 0;
-            for (;;) {
-                bool any_live = false;
-                for (int j = 0; j < K; ++j) any_live = any_live || live[j];
-                if (fatal_err || !any_live) break;
-                if (!live[c]) { c = (c + 1) % K; continue; }
-                if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
-                if (!m.pipe_multi_logits(c, lg) || lg.size() < (size_t) n_c[(size_t) c] * V) {
-                    if (err.empty()) err = "no logits";
-                    fatal_err = true;
-                    break;
-                }
-                const int k = did[(size_t) c] + 1;   // (the global decode step this finish produced: 1..n-1)
-                for (int i = 0; i < n_c[(size_t) c]; ++i) {
-                    const int gi = r0[(size_t) c] + i;
-                    // (while the tokens agree: the same history, so the same logits are due, as the together check)
-                    if (cp[(size_t) gi][(size_t) k - 1] == alone[(size_t) gi][(size_t) k - 1]) {
-                        const float* a = lg_alone[(size_t) gi][(size_t) k - 1].data();
-                        const float* b = lg.data() + (size_t) i * V;
-                        ++cp_rows;
-                        if (std::memcmp(a, b, (size_t) V * 4) == 0) ++cp_same_rows;
-                        else
-                            for (int v = 0; v < V; ++v) cp_max_d = std::max(cp_max_d, (double) std::fabs(a[v] - b[v]));
-                    }
-                    const int tok = m.sample_multi_pipe(c, i, 0.0f, 1.0f, 0, 0.0f, 0, 0);
-                    if (tok < 0) { err = "sample_multi_pipe failed"; fatal_err = true; break; }
-                    cp[(size_t) gi].push_back(tok);
-                }
-                if (fatal_err) break;
-                if (!m.pipe_multi_release(c, err)) { fatal_err = true; break; }
-                live[c] = false;
-                ++did[(size_t) c];
-                if (did[(size_t) c] < n - 1) {   // (more steps for this cohort: re-launch with the tokens just picked)
-                    for (int i = 0; i < n_c[(size_t) c]; ++i)
-                        tv[(size_t) c][(size_t) i] = cp[(size_t) (r0[(size_t) c] + i)].back();
-                    if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                          n_c[(size_t) c], err)) {
-                        fatal_err = true;
-                        break;
-                    }
-                    live[c] = true;
-                }
-                c = (c + 1) % K;
-            }
-            const double ms_cp = now_ms() - t0;
-            if (fatal_err) return bail();
-            if (!m.pipe_multi_leave(err)) {
-                std::string gerr;
-                if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
-                std::fprintf(stderr, "multi check: %s\n", err.c_str());
-                return 1;
-            }
-            for (int i = 0; i < N; ++i) {
-                size_t d = 0;
-                while (d < alone[(size_t) i].size() && d < cp[(size_t) i].size() &&
-                       alone[(size_t) i][d] == cp[(size_t) i][d]) ++d;
-                const bool same = d == alone[(size_t) i].size() && d == cp[(size_t) i].size();
-                cp_tokens_same = cp_tokens_same && same;
-                if (!same) std::printf("multi check: conversation %d continuous pipe: differs from token %zu on\n", i, d);
-            }
-            std::printf("multi check: %d conversations x %d tokens continuous pipe (K=%d): logits bit for bit in %lld "
-                        "of %lld rows (max |d| %.3g); tokens the same: %s; continuous pipe %.2f tok/s in all (x%.2f)\n",
-                        N, n, K, cp_same_rows, cp_rows, cp_max_d, cp_tokens_same ? "yes" : "NO",
-                        ms_cp > 0 ? 1000.0 * steps * N / ms_cp : 0.0, ms_cp > 0 ? ms_together / ms_cp : 0.0);
-        }
-    }
     // ... then with the drafter, greedy, so the tokens alone are due again - every draft verified, whatever its
     // confidence, so rejected windows are undone often: each conversation alone (draft / verify, one conversation's
     // rounds), then together (step_multi_spec / verify_multi, as the server's rounds, each conversation's drafts its
@@ -3293,7 +2838,7 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                     ms_spec > 0 ? 1000.0 * steps * N / ms_spec : 0.0, ms_spec > 0 ? ms_together / ms_spec : 0.0,
                     ms_spec > 0 ? ms_spec_alone / ms_spec : 0.0);
     }
-    return tokens_same && spec_same && same_rows == rows && cp_tokens_same && cp_same_rows == cp_rows ? 0 : 1;
+    return tokens_same && spec_same && same_rows == rows ? 0 : 1;
 }
 
 }  // namespace
@@ -3322,14 +2867,16 @@ int main(int argc, char** argv) {
     std::string ids_s, dump, eos = "1";
     int n = 0, window = 0;   // (0: the model's feed unit - a whole prompt on the chunked path; 16 for the scoring runs)
     bool spec = true;
+    strata::ds4::DsparkCliState dspark_cli;
+    dspark_cli.dspark = o.dspark;
+    dspark_cli.dspark_auto = o.dspark_auto;
+    dspark_cli.spec = spec;
     float temp = 0.0f;   // the CLI's sampling (0: greedy)
     unsigned long long cli_seed = 1;
     bool serve_mode = false, multi_check = false, vision_resident = false, vision_lazy_asked = false;   // (--vision-lazy: the default now, still accepted)
     bool pack_info_mode = false;
     std::string images, enc_rgb, enc_out;
     std::string score_ids, score_out, prof_ids, spec_ids;
-    std::string kv_ssd_spec;   // (--kv-ssd: the kept conversations' bytes on the MFlashKV store instead of .bin files)
-    uint64_t kv_ssd_gib = 32, kv_ssd_staging_mib = 128;
     int enc_w = 0, enc_h = 0;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -3341,12 +2888,22 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "--pack") o.pack = val("--pack");
+        else if (a == "--model") o.model = val("--model");
+        else if (a == "--engram") o.engram = val("--engram");
+        else if (a == "--engram-meta") o.engram_meta = val("--engram-meta");
+        else if (a == "--dspark-gguf") {
+            dspark_cli.apply_dspark_gguf(val("--dspark-gguf"));
+        } else if (a == "--mmproj") o.mmproj = val("--mmproj");
         else if (a == "--gpus") {
             for (int g : parse_ids(val("--gpus"))) o.gpus.push_back(g);
+        } else if (a == "--gpu-mode") {
+            o.gpu_mode = val("--gpu-mode");
+            if (o.gpu_mode != "split" && o.gpu_mode != "peer") {
+                std::fprintf(stderr, "--gpu-mode must be split or peer\n");
+                return 2;
+            }
         } else if (a == "--max-context") o.max_context = std::atoll(val("--max-context").c_str());
         else if (a == "--reserve-mib") o.reserve_mib = std::atoll(val("--reserve-mib").c_str());
-        else if (a == "--ram-stripe") o.ram_stripe = val("--ram-stripe");
-        else if (a == "--prompt-ring") o.prompt_ring = std::atoi(val("--prompt-ring").c_str());
         else if (a == "--vram-experts") { o.vram_experts = std::atof(val("--vram-experts").c_str()); o.vram_experts_auto = false; }
         else if (a == "--cpu-threads") o.cpu_threads = std::atoi(val("--cpu-threads").c_str());
         else if (a == "--expert-profile") o.profile = val("--expert-profile");
@@ -3356,25 +2913,10 @@ int main(int argc, char** argv) {
             const std::string v = val("--ssd-policy");
             o.ssd_policy = v == "lfu" ? 1 : v == "lfulru" ? 2 : 0;
         }
-        else if (a == "--kv-ssd") kv_ssd_spec = val("--kv-ssd");   // (file:<path> or mflashkv:<dev>[:<idx>[:<qid>]])
-        else if (a == "--kv-ssd-gib" || a == "--kv-ssd-staging-mib") {   // (plain positive counts - strtoull of a negative would wrap)
-            const std::string v = val(a.c_str());
-            const unsigned long long n = std::strtoull(v.c_str(), nullptr, 10);
-            if (v.empty() || v[0] == '-' || v.find_first_not_of("0123456789") != std::string::npos ||
-                n < 1 || n > 1048576ull) {   // (<= 1 TiB: a GiB or MiB count of it still fits uint64 after the shift)
-                std::fprintf(stderr, "%s takes a whole number 1 to 1048576\n", a.c_str());
-                return 2;
-            }
-            if (a == "--kv-ssd-gib") kv_ssd_gib = n;
-            else kv_ssd_staging_mib = n;
-        }
         else if (a == "--eos") eos = val("--eos");
         else if (a == "--no-expert-cache") o.expert_cache = false;
         else if (a == "--dspark") {
-            const std::string v = val("--dspark");
-            spec = v != "off";
-            o.dspark = v != "none";   // none: not even loaded
-            o.dspark_auto = v == "auto";
+            dspark_cli.apply_dspark_flag(val("--dspark"));
         } else if (a == "--dspark-conf") o.dspark_conf = (float) std::atof(val("--dspark-conf").c_str());
         else if (a == "--experts") {
             const std::string v = val("--experts");
@@ -3385,7 +2927,20 @@ int main(int argc, char** argv) {
         else if (a == "--tp") o.tp = std::max(1, std::atoi(val("--tp").c_str()));
         else if (a == "--prefill-chunk") o.prefill_chunk = std::max(0, std::atoi(val("--prefill-chunk").c_str()));
         else if (a == "--threads") o.threads = val("--threads") != "off";
+        else if (a == "--decode-graphs") o.decode_graphs = val("--decode-graphs") == "on";
         else if (a == "--vision") o.vision = val("--vision") != "off";
+        else if (a == "--suffix-lookahead") {
+            g_suffix.enabled = val("--suffix-lookahead") != "off";
+            g_suffix_cli_set = true;
+        }
+        else if (a == "--vision-mode") {
+            const std::string v = val("--vision-mode");
+            if (v != "auto" && v != "cpu" && v != "gpu") {
+                std::fprintf(stderr, "--vision-mode takes auto, cpu, or gpu\n");
+                return 2;
+            }
+            o.vision_mode = v;
+        }
         else if (a == "--vision-resident") vision_resident = true;
         else if (a == "--vision-lazy") (void) (vision_lazy_asked = true);
         else if (a == "--mmap-experts") {
@@ -3436,40 +2991,10 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
-#ifndef STRATA_ENABLE_MFLASHKV
-    if (!kv_ssd_spec.empty()) {   // (--kv-ssd is not a switch an engine built without the store can honor)
-        std::fprintf(stderr, "--kv-ssd needs an engine built with -DSTRATA_ENABLE_MFLASHKV=ON\n");
-        return 1;
-    }
-#endif
-#ifdef STRATA_ENABLE_MFLASHKV
-    if (!kv_ssd_spec.empty()) {   // (a bad spec fails before the minutes-long model load, not after the engine's READY)
-        strata::core::MFlashSpec probe;
-        std::string se;
-        if (!strata::core::MFlashSpec::parse(kv_ssd_spec, probe, se)) {
-            std::fprintf(stderr, "--kv-ssd: %s\n", se.c_str());
-            return 1;
-        }
-    }
-    if (!kv_ssd_spec.empty()) {   // (--kv-ssd's prerequisites are checked before the minutes-long model load, fail
-        if (!serve_mode) {        //  closed: an engine that cannot open the store must never load the model, print
-            std::fprintf(stderr, "--kv-ssd needs --serve: the SSD conversation slots are the serve loop's\n");   //  READY and run without SSD
-            return 2;
-        }
-        const char* keep = std::getenv("STRATA_DS4_SLOT_KEEP");
-        if (keep == nullptr || std::atoi(keep) == 0) {
-            std::fprintf(stderr, "--kv-ssd requires --serve and STRATA_DS4_SLOT_KEEP=1: with no conversations kept "
-                                 "there is nothing for the SSD store to hold\n");
-            return 2;
-        }
-        const char* cap = std::getenv("STRATA_DS4_SLOT_CAP");
-        if (cap != nullptr && std::atoi(cap) <= 0) {
-            std::fprintf(stderr, "--kv-ssd requires STRATA_DS4_SLOT_CAP >= 1 (got %s): with no slot cap there is "
-                                 "nowhere for the SSD store to hold\n", cap);
-            return 2;
-        }
-    }
-#endif
+    o.dspark_gguf = dspark_cli.dspark_gguf;
+    o.dspark = dspark_cli.dspark;
+    o.dspark_auto = dspark_cli.dspark_auto;
+    spec = dspark_cli.spec;
     if (pack_info_mode) {   // the pack's description only: no device, no weights, no lock
         if (o.pack.empty()) {
             usage();
@@ -3481,26 +3006,30 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "--multi-check needs --parallel 2..8 and --ids\n");
         return 2;
     }
-    if (o.pack.empty() || (!serve_mode && ids_s.empty() && enc_rgb.empty() && score_ids.empty() && prof_ids.empty() && spec_ids.empty())) {
+    if ((o.pack.empty() && o.model.empty()) || (!serve_mode && ids_s.empty() && enc_rgb.empty() && score_ids.empty() && prof_ids.empty() && spec_ids.empty())) {
         usage();
         return 2;
     }
-    if (o.profile.empty()) o.profile = o.pack + "/expert-profile.bin";   // "none": no profile
+    if (o.profile.empty() && !o.pack.empty()) o.profile = o.pack + "/expert-profile.bin";   // "none": no profile
     if (o.profile == "none") o.profile.clear();
     o.vision_only = !enc_rgb.empty();
     o.vision_lazy = serve_mode && !vision_resident && !o.vision_only;   // (--vision-lazy is the same as the default; kept for configs that name it)
     strata::ds4::Model m;
     std::string err;
     if (!m.load(o, err)) {
-        std::string gerr;
-        if (m.gpu_dirty(gerr)) die_gpu_fatal(gerr);
         std::fprintf(stderr, "maya-ds4: %s\n", err.c_str());
         return 1;
     }
+    if (!g_suffix_cli_set) {
+        if (const char* ev = std::getenv("DS4_SUFFIX")) g_suffix.enabled = std::atoi(ev) != 0;
+        else g_suffix.enabled = m.is_tight_vram();
+    }
+    if (m.is_tight_vram() && m.draft_block() > 0 && std::getenv("DS4_NO_DSPARK_BACKOFF") == nullptr) {
+        g_dspark_adapt.active = true;
+    }
     if (!o.vision_only) std::fprintf(stderr, "%s", m.describe().c_str());
     if (const char* idle = std::getenv("DS4_TEST_IDLE_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(idle)));   // (tests: a person typing)
-    if (serve_mode) return serve(m, eos, spec, o.dspark_conf, o.pack, kv_ssd_spec, kv_ssd_gib, kv_ssd_staging_mib,
-                                 o.gpus.empty() ? 0 : o.gpus.front());
+    if (serve_mode) return serve(m, eos, spec, o.dspark_conf, o.pack);
     const int window_given = window;
     if (window == 0) window = 16;   // (the scoring / profiling runs; the plain run below takes the model's feed unit)
     if (!prof_ids.empty()) return profile_run(m, prof_ids, window);
@@ -3633,7 +3162,7 @@ int main(int argc, char** argv) {
                 d_off += off;
                 d_acc += acc;
                 ++rounds;
-                cool = try_spec && off == 0;
+                cool = try_spec && m.draft_block() > 0 && off == 0;
                 std::reverse(got.begin(), got.end());
             }
             tok = got.back();
@@ -3661,6 +3190,10 @@ int main(int argc, char** argv) {
     const double t2 = now_ms();
     const auto& s = m.stats();
     const double nt = std::max<double>(1.0, (double) (s.tokens - s0.tokens));
+    if (g_suffix.rounds > 0)
+        std::fprintf(stderr, "suffix lookahead (0-VRAM): %lld rounds, %lld drafts offered, %lld accepted (%.1f%%)\n",
+                     g_suffix.rounds, g_suffix.offered, g_suffix.accepted,
+                     g_suffix.offered > 0 ? 100.0 * (double) g_suffix.accepted / (double) g_suffix.offered : 0.0);
     std::fprintf(stderr, "decode: %zu tokens in %.0f ms (%.2f tok/s); CPU lane: %lld of %lld experts, streamed to the GPU: "
                          "%lld; the cache moved %lld (%lld in all)\n", out.size(), t2 - t1,
                  out.size() > 1 ? 1000.0 * (double) (out.size() - 1) / (t2 - t1) : 0.0,

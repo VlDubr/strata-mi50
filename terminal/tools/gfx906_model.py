@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-import fcntl
 import hashlib
 import json
 import math
@@ -165,6 +164,12 @@ def main():
     print(json.dumps(plan, indent=2), flush=True)
     if not args.fetch:
         return
+    # Planning and pin checks also run on Windows. The actual downloader
+    # requires a POSIX advisory lock before it creates any files.
+    try:
+        import fcntl
+    except ImportError:
+        raise SystemExit("--fetch requires Linux or macOS file locking") from None
     if not plan["fits"]:
         raise SystemExit("model plus reserve does not fit; nothing downloaded/deleted")
     folder.mkdir(parents=True, exist_ok=True)
