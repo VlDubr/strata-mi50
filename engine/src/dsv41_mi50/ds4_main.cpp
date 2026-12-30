@@ -2687,10 +2687,21 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // Nested settle() cannot enqueue another turn. Use a
                     // single deadline, even when requests arrive one by one.
                     const double until = read_line.front()->P.t0 + collect_ms;
-                    while (!quit && !read_line.empty() && read_line.size() == acts.size() &&
-                           acts.size() < (size_t) nseq) {
+                    const auto collecting = [&] {
+                        return !quit && !read_line.empty() && read_line.size() == acts.size() &&
+                               acts.size() < (size_t) nseq;
+                    };
+                    while (collecting()) {
                         const double left = until - now_ms();
                         if (left <= 0 || !eng.pump((int) std::ceil(left))) break;
+                    }
+                    // A slot save or reset can consume the rest of the window
+                    // while other GEN lines are already queued. Take at most
+                    // this snapshot, without waiting or chasing new arrivals.
+                    if (collect_ms > 0 && collecting()) {
+                        const size_t ready = std::min(eng.pending(), (size_t) nseq - acts.size());
+                        for (size_t i = 0; i < ready && collecting(); ++i)
+                            if (!eng.pump(0)) break;
                     }
                 }
                 turn_queued = false;

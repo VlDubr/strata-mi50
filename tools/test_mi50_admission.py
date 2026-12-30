@@ -62,7 +62,7 @@ struct Model {
     std::string mode;
     int slot = 0, logit = -1;
     std::vector<int> rows, slots, empty;
-    int seq_count() const { return 3; }
+    int seq_count() const { return mode == "burst" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& tokens() const { return empty; }
@@ -127,8 +127,9 @@ int main(int argc, char** argv) {
     Input in;
     Model m{in, argv[1]};
     std::vector<Pic> held;
-    // Freeze the test clock. The real Engine::pump still times out when idle.
-    const auto now_ms = [] { return 0.; };
+    // Only admission advances this clock. Engine::pump still times out when idle.
+    double clock_ms = 0;
+    const auto now_ms = [&] { return clock_ms; };
     const auto io_read_bytes = [] { return 0; };
     const auto settle_start = [] {};
     const auto settle_stop = [] {};
@@ -138,6 +139,8 @@ int main(int argc, char** argv) {
     const auto die_gpu_fatal = [](const std::string&) { std::abort(); };
     const auto reset_or_die = [&] { std::printf("RESET %d\n", m.slot); };
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
+        p.t0 = now_ms();
+        if (m.mode == "burst") clock_ms += 13;
         if (geni) p.pics.emplace_back();
         if (r.tail > 0) p.cuts.push_back({r.tail, false});
         if (r.shared > 0) p.cuts.push_back({r.shared, true});
@@ -173,10 +176,24 @@ DECODE = r'''
 DRIVER = r'''
     std::string line;
     while (std::getline(std::cin, line)) {
+        if (line == "STOP 1") { in.cancelled = 1; continue; }
+        ++lines_posted;
+        if (m.mode == "burst" && lines_taken == 1) {
+            // The second arrival runs inside the first turn's pump. The
+            // remaining lines are already queued at 26 ms, before expiry.
+            eng.add([&, line] {
+                on_line(line);
+                std::string next;
+                while (std::getline(std::cin, next)) {
+                    ++lines_posted;
+                    eng.add([&, next] { on_line(next); }, kLine);
+                }
+            }, kTurn);
+            break;
+        }
         // Queue one arrival behind the first turn. Only the admission
         // window can collect it before the first prompt is read.
         if (line.rfind("late ", 0) == 0) eng.add([&, line] { on_line(line.substr(5)); }, kTurn);
-        else if (line == "STOP 1") in.cancelled = 1;
         else on_line(line);
     }
     while (eng.pump(0)) {}
@@ -244,6 +261,18 @@ class AdmissionTest(unittest.TestCase):
         self.check_run([gen(1), 'late ' + gen(2)], batches=[(1, 2)])
         self.check_run([gen(1), 'late ' + gen(2)], window=0, serial=(1, 2))
         self.check_run([gen(1), 'late QUIT'], cancel=(1,), resets=(0,))
+
+    def test_ready_lines_at_deadline(self):
+        # Four 13 ms admissions exhaust the 50 ms window with four GEN
+        # events still pending. No new wait is needed to pick them up.
+        lines = [gen(i) for i in range(1, 9)]
+        with self.subTest(window=50):
+            self.check_run(lines, mode='burst', window=50, batches=[tuple(range(1, 9))])
+        with self.subTest(window=0):
+            self.check_run(lines, mode='burst', window=0, serial=(1,), batches=[tuple(range(2, 9))])
+        with self.subTest(command='QUIT'):
+            self.check_run(lines[:4] + ['QUIT'], mode='burst', window=50,
+                           cancel=(1, 2, 3, 4), resets=(0, 1, 2, 3))
 
     def test_mixed(self):
         for first, mode in [(gen(1, short=True), 'ok'), (gen(1, shared=True), 'ok'),
