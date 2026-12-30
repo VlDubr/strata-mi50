@@ -18,6 +18,7 @@
 #include "ds4_model.hpp"
 #include "ds4_pick_rule.hpp"
 #include "ds4_experts_rule.hpp"
+#include "ds4_placement.hpp"
 #include "ds4_engram_io.hpp"
 
 #include "ds4_gguf.cuh"
@@ -5797,6 +5798,9 @@ struct Model::Impl {
         // DS4_PLACE_GLOBAL=0: the uniform frac placement; by default the profile's marginal benefit places the slots
         // across the group's trunk layers together
         const int place_global = std::getenv("DS4_PLACE_GLOBAL") ? std::atoi(std::getenv("DS4_PLACE_GLOBAL")) : 1;
+        const char* cost_env = std::getenv("DS4_PLACE_COST");
+        const bool place_cost = kHipBuild && cost_env && std::strcmp(cost_env, "1") == 0 &&
+                                !o.expert_cache && !g.glm5 && g.nl == 40 && g.n_exp == 384;
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             double budget = 1e300;
             bool charged = false;
@@ -5890,6 +5894,8 @@ struct Model::Impl {
                         // layers together first
                         struct Cand { double score; int li; int rank; };
                         std::vector<Cand> cands;
+                        std::vector<placement::Row> rows;
+                        bool cost_ok = place_cost;
                         for (size_t li = 0; li < L.size(); ++li) {
                             const Layer& l = L[li];
                             if (l.grp != (int) gi || l.mtp || l.cpu_only) continue;
@@ -5897,6 +5903,20 @@ struct Model::Impl {
                             std::iota(order.begin(), order.end(), 0);
                             const uint32_t* p = prof.data() + (size_t) l.il * g.n_exp;
                             std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return p[a] > p[b]; });
+                            if (cost_ok) {
+                                // EPYC 7302, 16 threads, nt=1 (docs/gfx906-results/20261230-mi50x4-v0247-dsv41/dot-v2-*).
+                                // GB/s = bytes/ns. Charge both gate and up, then the Q3_K down projection.
+                                const int gate = l.lay.fmt == gg::kFmtMXFP4 ? gg::expert_type(l.lay, 0) : -1;
+                                const double rate = gate == gg::iq::kIQ2_XXS ? 36.6 : gate == gg::iq::kIQ2_XS ? 28.5 :
+                                                    gate == gg::iq::kIQ2_S ? 32.7 : 0;
+                                cost_ok = rate > 0 && l.nm == 1 && gg::expert_type(l.lay, 1) == gate &&
+                                          gg::expert_type(l.lay, 2) == gg::iq::kQ3_K;
+                                if (cost_ok) {
+                                    const double ns = 2.0 * mx_part_bytes(l, 0) / rate + mx_part_bytes(l, 2) / 38.0;
+                                    rows.push_back({li, (size_t) l.n_vram, unit(l), l.k_exp, ns, {}});
+                                    for (int e : order) rows.back().hits.push_back(p[e]);
+                                }
+                            }
                             for (int rank = l.n_vram; rank < l.n_exp; ++rank)
                                 cands.push_back({(double) p[order[(size_t) rank]] / ucount(l), (int) li, rank});
                         }
@@ -5910,6 +5930,24 @@ struct Model::Impl {
                             if (l.n_vram < l.n_exp && used_t + ucount(l) <= budget_t) {
                                 ++l.n_vram;
                                 used_t += ucount(l);
+                            }
+                        }
+                        if (place_cost) {
+                            std::vector<size_t> slots;
+                            if (cost_ok) slots = placement::plan(rows, (size_t) (budget_t - floor_bytes));
+                            if (!slots.empty()) {
+                                std::vector<size_t> base;
+                                for (const auto& r : rows) base.push_back((size_t) L[r.layer].n_vram);
+                                const auto before = placement::estimate(rows, base);
+                                const auto after = placement::estimate(rows, slots);
+                                for (size_t i = 0; i < rows.size(); ++i) L[rows[i].layer].n_vram = (int) slots[i];
+                                std::fprintf(stderr, "ds4: DS4_PLACE_COST group %zu profile estimate per token: "
+                                             "CPU picks %.3f -> %.3f, CPU dots %.4f -> %.4f ms, peak layer %.1f -> %.1f us\n",
+                                             gi, before.picks, after.picks, before.ns / 1e6, after.ns / 1e6,
+                                             before.peak_ns / 1e3, after.peak_ns / 1e3);
+                            } else {
+                                std::fprintf(stderr, "ds4: DS4_PLACE_COST group %zu keeps global placement "
+                                             "(incomplete profile or unsupported expert layout)\n", gi);
                             }
                         }
                         global_done = true;
@@ -10204,6 +10242,10 @@ struct Model::Impl {
         uint8_t done[kRing] = {};
         auto last = std::chrono::steady_clock::now();
         std::vector<Ent> ents;
+        // The service thread owns the scratch list. Reuse its capacity across
+        // layers and cohorts, including the case where every pick is resident.
+        std::vector<std::pair<int, int>> picks;
+        picks.reserve(kWin * kPicks);
         while (!quit.load(std::memory_order_relaxed)) {
             const int am = ahead_mode.load(std::memory_order_acquire);
             const bool ooo_allowed = trace_f == nullptr && am == 0;   // (ordered tracing & lookahead stay in order)
@@ -10237,7 +10279,7 @@ struct Model::Impl {
                     float wv[kWin * kPicks];
                     int tok_of[kWin * kPicks];
                     int nslots = 0;
-                    std::vector<std::pair<int, int>> picks;   // (expert, t * kPicks + i), CPU-lane only
+                    picks.clear();   // (expert, t * kPicks + i), CPU-lane only
                     if (trace_f != nullptr && !l.mtp) {   // DS4_TRACE=file: one record a route request: u8 layer, u8 T, T x k int16 expert ids
                         // DS4_TRACE_AHEAD=1: T has bit 7 set and the guesses follow: u8 na1, u8 na2, T x (na1 + na2) int16 (the
                         // next layer's likely picks by rank, then the one after's), as the lookahead made them for THIS layer's
@@ -10281,7 +10323,7 @@ struct Model::Impl {
                             const int e = r.ids[t][i];
                             if (e < 0 || e >= l.n_exp) continue;
                             ++pr[e];
-                            l.heat[(size_t) e] += 1.0f;
+                            if (o.expert_cache) l.heat[(size_t) e] += 1.0f;
                             if (fl != nullptr) {
                                 ++st.ahead_picks;
                                 st.ahead_hit_k += fl[e] & 1;
@@ -10293,7 +10335,9 @@ struct Model::Impl {
                             if (l.rc_n > 0 && l.slot[(size_t) e] >= l.rc_base && l.slot[(size_t) e] < l.rc_base + l.rc_n)
                                 l.rc_stamp[(size_t) (l.slot[(size_t) e] - l.rc_base)] = rc_clock.load(std::memory_order_relaxed);
                             if (l.slot[(size_t) e] < 0) {
-                                l.cpu_hits.push_back(e);
+                                // Only the swap thread consumes this list. Without
+                                // it, appending leaks a history of all routed misses.
+                                if (o.expert_cache) l.cpu_hits.push_back(e);
                                 if (T == 1 && !l.zc.empty() && l.zc[(size_t) e]) {   // the device computed it from the store's slot
                                     store->touch(li, e);
                                     ++st.store_zc;
@@ -12656,8 +12700,10 @@ struct Model::Impl {
                 pr[e] += (uint32_t) cnt;
                 if (cnt > 0) {   // (the expert cache learns from a chunked prompt as from windows: heat, and the CPU lane's hits)
                     ++n_picked;
-                    l.heat[(size_t) e] += (float) cnt;
-                    if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                    if (o.expert_cache) {
+                        l.heat[(size_t) e] += (float) cnt;
+                        if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                    }
                 }
             }
             static const bool ustat = std::getenv("DS4_UNPICKED_STAT") != nullptr;
@@ -15491,8 +15537,10 @@ struct Model::Impl {
                 }
                 per[(size_t) e].push_back({t, w});
                 ++pr[e];
-                l.heat[(size_t) e] += 1.0f;
-                if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                if (o.expert_cache) {
+                    l.heat[(size_t) e] += 1.0f;
+                    if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                }
             }
         Gather ga;
         glm5::RowsAdd ra;
@@ -16240,8 +16288,10 @@ struct Model::Impl {
                     return false;
                 }
                 ++pr[e];
-                l.heat[(size_t) e] += 1.0f;
-                if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                if (o.expert_cache) {
+                    l.heat[(size_t) e] += 1.0f;
+                    if (l.slot[(size_t) e] < 0) l.cpu_hits.push_back(e);
+                }
                 per[(size_t) e].push_back({t, i});
             }
         }

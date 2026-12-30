@@ -10,6 +10,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -35,6 +36,8 @@ inline void cpu_relax() {
 class Pool {
 public:
     explicit Pool(int n, const std::vector<int>& cpus = {}, int spin_us = 200) : spin_us_(spin_us) {
+        const char* batch = std::getenv("DS4_POOL_BATCH_DONE");
+        batch_done_ = batch && std::strcmp(batch, "1") == 0;
         for (int i = 0; i < n; ++i) {
             th_.emplace_back([this] { loop(); });
             if (!cpus.empty()) os::pin_thread(th_.back(), cpus[(size_t) i % cpus.size()]);
@@ -86,15 +89,20 @@ public:
 
 private:
     void work(uint64_t g) {
+        int finished = 0;
         for (;;) {
             uint64_t t = ticket_.load(std::memory_order_acquire);
-            if ((t >> 32) != g) return;
+            if ((t >> 32) != g) break;
             const int n = total_.load(std::memory_order_acquire);
-            if ((int) (t & 0xffffffffu) >= n) return;
+            if ((int) (t & 0xffffffffu) >= n) break;
             if (!ticket_.compare_exchange_weak(t, t + 1, std::memory_order_acq_rel)) continue;
             (*fn_)((int) (t & 0xffffffffu));
-            done_.fetch_add(1, std::memory_order_acq_rel);
+            if (batch_done_) ++finished;
+            else done_.fetch_add(1, std::memory_order_acq_rel);
         }
+        // A nonzero local count keeps wait() in this generation. Publish
+        // every row this worker wrote with a single release on the shared line.
+        if (finished) done_.fetch_add(finished, std::memory_order_acq_rel);
     }
     // Match upstream: poll the work ticket often, and the spin clock every 256 pauses.
     void loop() {
@@ -134,6 +142,7 @@ private:
 
     std::vector<std::thread> th_;
     int spin_us_;
+    bool batch_done_ = false;
     int n_ = 0;   // the current batch's size (the caller's side)
     const std::function<void(int)>* fn_ = nullptr;
     alignas(64) std::atomic<uint64_t> ticket_{0};

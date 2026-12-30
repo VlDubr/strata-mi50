@@ -18,6 +18,10 @@
 #if defined(STRATA_OWN_CPU_QUANT)
 #include "strata/quant/dot.hpp"
 #endif
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+#include "ds4_q3_zen2.hpp"
+#define DS4_HAVE_Q3_ZEN2 1
+#endif
 
 #include <mutex>
 #include <vector>
@@ -156,15 +160,15 @@ static bool quant_rows(int type, const uint8_t* w, size_t rb, int n, const void*
 #endif
 
 static bool own_ok(int type, int impl) {
-    static std::once_flag once[3][32];
-    static bool ok[3][32];
+    static std::once_flag once[4][32];
+    static bool ok[4][32];
     const int k = type & 31;
     std::call_once(once[impl][k], [&] {
         ok[impl][k] = false;
         const ggml_type_traits_cpu* tc = ggml_get_type_traits_cpu((ggml_type) type);
         const ggml_type_traits_cpu* q8 = tc ? ggml_get_type_traits_cpu(tc->vec_dot_type) : nullptr;
         if (tc == nullptr || tc->vec_dot == nullptr || q8 == nullptr || q8->from_float == nullptr) return;
-        const int n = impl == 2 ? (type == GGML_TYPE_Q3_K ? 2304 : 5120) : 1024, rows = 7;
+        const int n = impl >= 2 ? (type == GGML_TYPE_Q3_K ? 2304 : 5120) : 1024, rows = 7;
         const size_t rb = ggml_row_size((ggml_type) type, n), bb = ggml_type_size((ggml_type) type), ab = ggml_row_size(tc->vec_dot_type, n);
         uint64_t st = 0x9E3779B97F4A7C15ull + (uint64_t) type;
         auto next = [&st] { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; };
@@ -184,7 +188,7 @@ static bool own_ok(int type, int impl) {
             }
         }
         for (int nt : {1, 2, 3, 4, 5, 6, 8, 16, 33}) {
-            if (impl == 2 && type == GGML_TYPE_Q3_K && nt > 1) break;
+            if (impl >= 2 && type == GGML_TYPE_Q3_K && nt > 1) break;
             std::vector<std::vector<uint8_t>> a((size_t) nt, std::vector<uint8_t>(ab));
             std::vector<const void*> ap((size_t) nt);
             std::vector<std::vector<float>> o0((size_t) nt, std::vector<float>(rows)), o1 = o0;
@@ -197,6 +201,13 @@ static bool own_ok(int type, int impl) {
                 p1[(size_t) t] = o1[(size_t) t].data();
                 for (int r = 0; r < rows; ++r) tc->vec_dot(n, &o0[(size_t) t][(size_t) r], 0, w.data() + (size_t) r * rb, 0, ap[(size_t) t], 0, 1);
             }
+#if defined(DS4_HAVE_Q3_ZEN2)
+            if (impl == 3) {
+                if (rb != q3_zen2::row_bytes || ab != 292 * q3_zen2::blocks || tc->vec_dot_type != GGML_TYPE_Q8_K)
+                    return;
+                q3_zen2::rows(w.data(), ap[0], p1[0], 0, rows);
+            } else
+#endif
 #if defined(STRATA_OWN_CPU_QUANT)
             if (impl == 2) {
                 if (!quant_rows(type, w.data(), rb, n, ap.data(), nt, p1.data(), 0, rows)) return;
@@ -206,15 +217,15 @@ static bool own_ok(int type, int impl) {
             else strata::kernels::cpu::iq256x_rows(type, w.data(), rb, n, ap.data(), nt, p1.data(), 0, rows);
             for (int t = 0; t < nt; ++t)
                 if (std::memcmp(o0[(size_t) t].data(), o1[(size_t) t].data(), rows * sizeof(float)) != 0) {
-                    if (impl == 2 || dbg() || std::getenv("DS4_GG_VERBOSE"))
+                    if (impl >= 2 || dbg() || std::getenv("DS4_GG_VERBOSE"))
                         std::fprintf(stderr, "ds4: CPU lane type %d: %s rows differ from ggml-cpu's dot at %d tokens, not used\n",
-                                     type, impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
+                                     type, impl == 3 ? "Zen2 Q3_K" : impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
                     return;
                 }
         }
         ok[impl][k] = true;
-        if (impl == 2 && (dbg() || std::getenv("DS4_GG_VERBOSE")))
-            std::fprintf(stderr, "ds4: CPU lane type %d: strata_quant rows verified\n", type);
+        if (impl >= 2 && (dbg() || std::getenv("DS4_GG_VERBOSE")))
+            std::fprintf(stderr, "ds4: CPU lane type %d: %s rows verified\n", type, impl == 3 ? "Zen2 Q3_K" : "strata_quant");
     });
     return ok[impl][k];
 }
@@ -343,6 +354,22 @@ void gg_cpu_gate_up(const IqCpu& f, const uint8_t* gate, const uint8_t* up, cons
 }
 
 void gg_cpu_down(const IqCpu& f, const uint8_t* down, const void* const* hq, int nt, float* const* out, int r0, int r1) {
+#if defined(DS4_HAVE_Q3_ZEN2)
+    if (f.td == GGML_TYPE_Q3_K && f.n_ff == 2304 && nt == 1 && g_iq256 != 0 &&
+        f.d_row == q3_zen2::row_bytes && f.d_act == GGML_TYPE_Q8_K) {
+        static const bool enabled = [] {
+            const char* v = std::getenv("DS4_Q3_ZEN2");
+            const char* iq = std::getenv("DS4_GG_IQ256");
+            return v && std::strcmp(v, "1") == 0 && (!iq || std::atoi(iq) != 0) &&
+                   strata::kernels::cpu::cpu_avx2_ok() && ggml_cpu_has_fma() && ggml_cpu_has_f16c() &&
+                   own_ok(GGML_TYPE_Q3_K, 3);
+        }();
+        if (enabled) {
+            q3_zen2::rows(down, hq[0], out[0], r0, r1);
+            return;
+        }
+    }
+#endif
     dots(f.td, down, f.d_row, f.n_ff, hq, nt, out, r0, r1);
 }
 

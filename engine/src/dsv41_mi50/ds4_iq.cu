@@ -1205,9 +1205,22 @@ static int win_ne_cap() {
     if (v <= 0) return 0;
     return v >= 16 ? 16 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
 }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_iq_hip_mi50.inc"
+#endif
 template <int T>
 void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     const int cap = win_ne_cap();
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr (T == kIQ2_XXS || T == kIQ2_XS) {
+        if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 1)) {
+            const dim3 grid(mi50_iq::kFf / mi50_iq::kRows, groups);
+            if (ne == 1 || cap == 1) strata_ds4_launch(mi50_iq::gate<T, 1>, grid, kThreads, 0, s, a);
+            else strata_ds4_launch(mi50_iq::gate<T, 2>, grid, kThreads, 0, s, a);
+            return;
+        }
+    }
+#endif
     if (cap > 0 && ne > cap) ne = cap;
     if (ne <= 1) launch_gu<T, 1>(a, groups, s);
     else if (ne <= 2) launch_gu<T, 2>(a, groups, s);
@@ -1218,6 +1231,16 @@ void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
 template <int T>
 void dn_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     const int cap = win_ne_cap();
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr (T == kQ3_K) {
+        if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 2)) {
+            const dim3 grid(mi50_iq::kDim / mi50_iq::kRows, groups);
+            if (ne == 1 || cap == 1) strata_ds4_launch(mi50_iq::down<1>, grid, kThreads, 0, s, a);
+            else strata_ds4_launch(mi50_iq::down<2>, grid, kThreads, 0, s, a);
+            return;
+        }
+    }
+#endif
     if (cap > 0 && ne > cap) ne = cap;
     if (ne <= 1) launch_dn<T, 1>(a, groups, s);
     else if (ne <= 2) launch_dn<T, 2>(a, groups, s);

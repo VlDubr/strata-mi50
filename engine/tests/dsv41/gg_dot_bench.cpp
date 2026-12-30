@@ -146,7 +146,7 @@ static bool exact_activations() {
 int main(int argc, char** argv) {
     int type = 18, threads = 32, nt = 1, reps = 3;
     long mb = 3072;
-    bool exact = false, expert = false, k512 = false;
+    bool exact = false, expert = false, k512 = false, down = false;
     int dtype = -1;
     std::string dump;   // --dump FILE: ggml-cpu's results (nt x rows floats) written raw - compare two builds with cmp
     for (int i = 1; i < argc; ++i) {
@@ -159,6 +159,7 @@ int main(int argc, char** argv) {
         else if (a == "--reps") reps = (int) val();
         else if (a == "--exact") exact = true;
         else if (a == "--expert") expert = true;
+        else if (a == "--down") down = true;
         else if (a == "--k512") k512 = true;
         else if (a == "--dtype") dtype = (int) val();
         else if (a == "--dump" && i + 1 < argc) dump = argv[++i];
@@ -166,7 +167,7 @@ int main(int argc, char** argv) {
     ggml_cpu_init();
     if (exact && !exact_activations()) return 1;
     if (expert) return run_expert(type, dtype < 0 ? type : dtype, threads, mb, nt, reps);
-    const int n = 5120;   // a gate / up row
+    const int n = down ? 2304 : 5120;   // match the pack's down or gate/up projection
     IqCpu f;
     std::string err;
     if (!gg_cpu_fmt(type, type, n, 2304, f, err)) {

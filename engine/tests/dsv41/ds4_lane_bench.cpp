@@ -1,12 +1,13 @@
 // tests/ds4_lane_bench.cpp - the CPU lane's time for one routed expert of DeepSeek-V4.1-Flash, by format, as maya-ds4's
 // PCIe lane times it at load (ds4_model.cu's lane_time): calls of 1 and 3 experts of one token - each call's gate / up
-// rows in 64-row jobs on a pool of the physical cores (the caller helping), then its down rows, as cpu_experts_mx /
+// rows in 64-row jobs by default (DS4_IQ_GATE_ROWS=32 or 48 for IQ), then its down rows, as cpu_experts_mx /
 // cpu_experts_iq run them - the experts in turn from more than the caches hold; an expert's time c and a call's oc
 // (the faster of 5 rounds, each the median of 4 calls).  Then the stream lane's read into pinned memory (a memcpy of an
 // expert, 1 and 2 threads), and for a GPU on a link of --link GB/s the split the lane would plan (ds4_pcie.hpp: of n
 // picks in RAM, how many it streams) - for a PC whose GPU cannot run the engine, what its CPU side would give.
 //
-//   ds4_lane_bench [--threads N] [--formats mxfp4,iq2_xxs,iq2_s] [--experts 24] [--link 12] [--gpu-ms 0.03]
+//   ds4_lane_bench [--threads N] [--formats mxfp4,iq2_xxs,iq2_s] [--experts 24] [--link 12] [--gpu-ms 0.03] [--rounds 5] [--reps 4]
+//   DS4_IQ_GATE_ROWS=48 ds4_lane_bench --formats iq2_xxs_q3,iq2_xs_q3,iq2_s_q3
 #include "../../src/dsv41_mi50/ds4_gguf_cpu.hpp"
 #include "../../src/dsv41_mi50/ds4_pcie.hpp"
 #include "../../src/dsv41_mi50/ds4_pool.hpp"
@@ -31,6 +32,14 @@ namespace {
 
 constexpr int E = 5120, FF = 2304, RB = 64;
 constexpr float kLim = 10.0f;
+
+// Keep the gate/up partition identical to cpu_experts_iq. Down and MXFP4 stay at 64.
+int iq_gate_rows() {
+    const char* v = std::getenv("DS4_IQ_GATE_ROWS");
+    if (v && std::strcmp(v, "48") == 0) return 48;
+    if (v && std::strcmp(v, "32") == 0) return 32;
+    return RB;
+}
 
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -75,11 +84,12 @@ void fill(Experts& X, uint64_t seed) {
             const int t = r < 2 ? X.f.tg : X.f.td;
             if (t == 0) {   // MXFP4: an E8M0 scale a 17-byte block
                 for (size_t b = 0; b + 17 <= (size_t) rows * rb; b += 17) m[b] = (uint8_t) (114 + rng() % 9);
-            } else {        // the i-quants: an F16 d first in each 256-value block
+            } else {        // Q3_K stores the F16 scale last, IQ blocks store it first.
                 const size_t bb = rb / (size_t) (k / 256);
+                const size_t d = t == 11 ? bb - sizeof(uint16_t) : 0;
                 for (size_t b = 0; b + bb <= (size_t) rows * rb; b += bb) {
                     const uint16_t h = f2h(0.001f + 0.002f * (float) (rng() % 1000) / 1000.0f);
-                    std::memcpy(m + b, &h, 2);
+                    std::memcpy(m + b + d, &h, sizeof h);
                 }
             }
         }
@@ -88,12 +98,14 @@ void fill(Experts& X, uint64_t seed) {
 // one call of the CPU lane: n experts (e0, e0 + 1, ..) of one token x - cpu_experts_mx / cpu_experts_iq's jobs
 struct Lane {
     Pool* pool = nullptr;
+    int gate_rows = RB;
     std::vector<uint8_t> xq, hq;
     std::vector<float> h, y;
     void call(const Experts& X, int e0, int n, const float* x) {
-        const int GB = (FF + RB - 1) / RB, DB = (E + RB - 1) / RB;
         const Fmt& f = X.f;
         const bool mx = f.tg == 0;
+        const int gr = mx ? RB : gate_rows;
+        const int GB = (FF + gr - 1) / gr, DB = (E + RB - 1) / RB;
         h.resize((size_t) 8 * FF);
         y.resize((size_t) 8 * E);
         if (mx) {
@@ -129,7 +141,7 @@ struct Lane {
         hq.resize((size_t) 8 * E * 4);
         gg::iq_cpu_quant(f.iq.gu_act, x, E, xq.data());
         std::function<void(int)> gu = [&](int j) {
-            const int e = (e0 + j / GB) % X.n, s = j / GB, r0 = (j % GB) * RB, r1 = std::min(FF, r0 + RB);
+            const int e = (e0 + j / GB) % X.n, s = j / GB, r0 = (j % GB) * gr, r1 = std::min(FF, r0 + gr);
             const void* ap[1] = {xq.data()};
             float* hp[1] = {h.data() + (size_t) s * FF};
             gg::iq_cpu_gate_up(f.iq, X.mat(e, 0), X.mat(e, 1), ap, 1, hp, r0, r1, kLim);
@@ -167,7 +179,7 @@ std::vector<int> core_cpus() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    int threads = 0, n_exp = 24;
+    int threads = 0, n_exp = 24, rounds = 5, reps = 4;
     double link = 12.0, gpu_ms = 0.03;
     std::string formats = "mxfp4,iq2_xxs,iq2_s";
     for (int i = 1; i + 1 < argc; i += 2) {
@@ -175,6 +187,8 @@ int main(int argc, char** argv) {
         if (a == "--threads") threads = std::atoi(v.c_str());
         else if (a == "--formats") formats = v;
         else if (a == "--experts") n_exp = std::max(4, std::atoi(v.c_str()));
+        else if (a == "--rounds") rounds = std::max(1, std::atoi(v.c_str()));
+        else if (a == "--reps") reps = std::max(1, std::atoi(v.c_str()));
         else if (a == "--link") link = std::atof(v.c_str());
         else if (a == "--gpu-ms") gpu_ms = std::atof(v.c_str());
     }
@@ -183,8 +197,9 @@ int main(int argc, char** argv) {
     // (the engine's pool: a worker on each physical core but the caller's, the caller helping)
     std::vector<int> pin(cores.begin() + 1, cores.end());
     Pool pool(threads - 1, pin, 20000);
-    std::printf("CPU lane: %d threads (%zu physical cores), MXFP4 rows %s\n", threads, cores.size(),
-                gg::mx_tier_name(gg::mx_tier()));
+    const int gate_rows = iq_gate_rows();
+    std::printf("CPU lane: %d threads (%zu physical cores), MXFP4 rows %s, IQ gate rows %d, %d rounds of %d calls\n",
+                threads, cores.size(), gg::mx_tier_name(gg::mx_tier()), gate_rows, rounds, reps);
     std::vector<float> x((size_t) E);
     for (int i = 0; i < E; ++i) x[(size_t) i] = 0.02f * std::sin(0.37f * (float) i) + ((i % 97) == 0 ? 0.3f : 0.0f);
     size_t a = 0;
@@ -200,8 +215,13 @@ int main(int argc, char** argv) {
             X.f.gr = (size_t) E / 32 * 17;
             X.f.dr = (size_t) FF / 32 * 17;
         } else {
-            const int tg = fn == "iq2_xxs" ? 16 : fn == "iq2_s" ? 22 : fn == "iq3_xxs" ? 18 : fn == "iq3_s" ? 21 : -1;
-            const int td = fn == "iq2_xxs" ? 18 : fn == "iq2_s" ? 21 : fn == "iq3_xxs" ? 21 : fn == "iq3_s" ? 21 : -1;
+            static constexpr struct { const char* name; int tg, td; } types[] = {
+                {"iq2_xxs", 16, 18}, {"iq2_s", 22, 21}, {"iq3_xxs", 18, 21}, {"iq3_s", 21, 21},
+                {"iq2_xxs_q3", 16, 11}, {"iq2_xs_q3", 17, 11}, {"iq2_s_q3", 22, 11},
+            };
+            int tg = -1, td = -1;
+            for (const auto& t : types)
+                if (fn == t.name) { tg = t.tg; td = t.td; break; }
             std::string err;
             if (tg < 0 || !gg::iq_cpu_fmt(tg, td, E, FF, X.f.iq, err)) {
                 std::printf("%s: not run (%s)\n", fn.c_str(), tg < 0 ? "unknown format" : err.c_str());
@@ -216,10 +236,11 @@ int main(int argc, char** argv) {
         fill(X, 1234);
         Lane ln;
         ln.pool = &pool;
+        ln.gate_rows = gate_rows;
         int e0 = 0;
-        auto timed = [&](int n, int reps) {
+        auto timed = [&](int n, int calls) {
             std::vector<double> t;
-            for (int k = 0; k < reps; ++k) {
+            for (int k = 0; k < calls; ++k) {
                 const double t0 = now_ms();
                 ln.call(X, e0, n, x.data());
                 t.push_back(now_ms() - t0);
@@ -230,9 +251,9 @@ int main(int argc, char** argv) {
         };
         for (const double t0 = now_ms(); now_ms() - t0 < 50.0;) timed(3, 1);
         double t1 = 1e30, t3 = 1e30;
-        for (int round = 0; round < 5; ++round) {
-            t1 = std::min(t1, timed(1, 4));
-            t3 = std::min(t3, timed(3, 4));
+        for (int round = 0; round < rounds; ++round) {
+            t1 = std::min(t1, timed(1, reps));
+            t3 = std::min(t3, timed(3, reps));
         }
         pcie::Costs k;
         k.c = std::max(0.5 * (t3 - t1), t3 / 6.0);
@@ -260,9 +281,9 @@ int main(int argc, char** argv) {
         k.disk = (double) X.f.blob / 2e9 * 1e3;
         std::printf("%-8s expert %.1f MB: CPU lane %.3f ms an expert (%.1f GB/s) + %.3f a call | read into pinned "
                     "memory %.3f ms (1 thread), %.3f (2 at once) | a %.0f GB/s link: %.3f ms an expert streamed -> of "
-                    "0..8 picks in RAM it streams %s\n",
+                    "0..8 picks in RAM it streams %s | t1 %.3f ms t3 %.3f ms\n",
                     fn.c_str(), X.f.blob / 1e6, k.c, X.f.blob / k.c / 1e6, k.oc, r1, r2, link, k.p,
-                    pcie::table(k, 8).c_str());
+                    pcie::table(k, 8).c_str(), t1, t3);
     }
     return 0;
 }

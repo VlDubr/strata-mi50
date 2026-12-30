@@ -4,6 +4,7 @@
 // bit pattern with a sane F16 scale is one.  This is the H2 gate for a new type (IQ2_XS first): the kernel's integer sums
 // must equal ggml's weights times the same activations.
 //   iq_expert_test [--type 16,17,18,21,22,23,29] [--bench] [--iq256 0|1]
+//   ds4_iq_test --bench-mi50 [--dump ref | --cmp ref]
 #include "../../src/dsv41_mi50/ds4_gguf_cpu.hpp"
 #include "../../src/dsv41_mi50/ds4_iq.cuh"
 
@@ -160,6 +161,98 @@ static void bits(const char* what, int type, const void* p, size_t bytes) {
         ++g_cmp_bad;
     }
 }
+// Run twice with DS4_WIN_NE=2, first DS4_MI50_IQ=0 --dump ref, then DS4_MI50_IQ=3 --cmp ref.
+// Five routed experts per token. In the two-token case three experts are shared and four
+// have one entry. Use independent Q8 inputs for down to isolate it from gate/up rounding.
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+static void bench_mi50(int type) {
+    constexpr int E = 5120, FF = 2304, M = 5, NG = 7, slots = 16;
+    const size_t gu = FF * iq::row_bytes(type, E), dn = E * iq::row_bytes(iq::kQ3_K, FF);
+    const size_t blob = 2 * gu + dn;
+    std::mt19937_64 rng(1214 + type);
+    std::vector<uint8_t> weights(NG * blob);
+    for (auto& b : weights) b = (uint8_t) rng();
+    for (int g = 0; g < NG; ++g) {
+        for (size_t j = 0; j < blob;) {
+            const bool down = j >= 2 * gu;
+            const uint16_t scale = f2h(0.0002f + 0.000001f * (float) (rng() % 600));
+            std::memcpy(&weights[g * blob + j + (down ? 108 : 0)], &scale, sizeof(scale));
+            j += iq::block_bytes(down ? iq::kQ3_K : type);
+        }
+    }
+    auto* data = up(weights);
+    std::vector<unsigned long long> ptrs(NG);
+    for (int g = 0; g < NG; ++g) ptrs[g] = (unsigned long long) (data + g * blob);
+    auto* ptr = up(ptrs);
+    auto* start = up(std::vector<int>{0, 2, 4, 6, 7, 8, 9, 10});
+    auto* entries = up(std::vector<int>{3, 12, 4, 13, 5, 11, 6, 7, 14, 15});
+    auto* ng = up(std::vector<int>{NG});
+    auto input = [&](int n) {
+        std::vector<int8_t> q(n);
+        for (auto& v : q) v = (int8_t) ((int) (rng() % 255) - 127);
+        return up(q);
+    };
+    auto scales = [&](int n) {
+        std::vector<float> d(n / 32);
+        for (auto& v : d) v = 0.002f + 0.00001f * (float) (rng() % 200);
+        return up(d);
+    };
+    auto *xq = input(2 * E), *hq = input(slots * FF);
+    auto *xd = scales(2 * E), *hd = scales(slots * FF);
+    iq::Args a{};
+    a.tg = type; a.td = iq::kQ3_K; a.tr[1] = gu; a.tr[2] = 2 * gu;
+    a.n_embd = E; a.n_ff = FF; a.limit = 10.0f;
+    a.xq = xq; a.xd = xd; a.hq = hq; a.hd = hd;
+    CK(hipMalloc(&a.h, slots * FF * sizeof(float)));
+    CK(hipMalloc(&a.part, slots * E * sizeof(float)));
+    hipEvent_t t0, t1;
+    CK(hipEventCreate(&t0)); CK(hipEventCreate(&t1));
+    for (int n : {1, 2}) {
+        a.plan_ptr = n == 1 ? ptr : nullptr;
+        a.grp_ptr = n == 2 ? ptr : nullptr;
+        a.grp_start = start; a.grp_ent = entries; a.n_groups = ng;
+        for (int down : {0, 1}) {
+            const char* op = down ? "down" : "gate_up";
+            const int cols = down ? E : FF, groups = n == 1 ? M : NG;
+            float* dst = down ? a.part : a.h;
+            CK(hipMemset(dst, 0xff, slots * cols * sizeof(float)));
+            auto launch = [&] {
+                if (!(down ? iq::down(a, groups, n, 0) : iq::gate_up(a, groups, n, 0))) {
+                    std::printf("MI50 %s refused\n", op); std::exit(2);
+                }
+            };
+            for (int i = 0; i < 10; ++i) launch();
+            std::vector<float> us(5);
+            for (float& sample : us) {
+                CK(hipEventRecord(t0));
+                for (int i = 0; i < 100; ++i) launch();
+                CK(hipEventRecord(t1)); CK(hipEventSynchronize(t1));
+                CK(hipEventElapsedTime(&sample, t0, t1));
+                sample *= 1000.f / 100;
+            }
+            std::sort(us.begin(), us.end());
+            auto out = down_(dst, slots * cols);
+            unsigned long long hash = 14695981039346656037ull;
+            for (int i = 0; i < slots * cols; ++i) {
+                uint32_t word; std::memcpy(&word, &out[i], sizeof(word));
+                const bool live = n == 1 ? i / cols < M : (i / cols) % 8 >= 3;
+                if (live ? (word & 0x7f800000u) == 0x7f800000u : word != 0xffffffffu) {
+                    std::printf("MI50 %s n=%d invalid output at %d\n", op, n, i); std::exit(1);
+                }
+                hash = (hash ^ word) * 1099511628211ull;
+            }
+            bits(op, type, out.data(), out.size() * sizeof(float));
+            std::printf("MI50 %s/Q3_K n=%d m=%d %-7s hash=%016llx median_us=%.2f\n",
+                        iq::name(type), n, M, op, hash, us[2]);
+        }
+    }
+    CK(hipEventDestroy(t0)); CK(hipEventDestroy(t1));
+    CK(hipFree(a.h)); CK(hipFree(a.part)); CK(hipFree(data)); CK(hipFree(ptr));
+    CK(hipFree(start)); CK(hipFree(entries)); CK(hipFree(ng));
+    CK(hipFree(xq)); CK(hipFree(xd)); CK(hipFree(hq)); CK(hipFree(hd));
+}
+#endif
+
 // the real shapes (n_embd 5120, n_ff 2304): the plan path (6 groups of one entry) and the grouped path (windows of 3 and 2)
 static void real_shape_bits(int type) {
     std::mt19937_64 rng(1000 + type);   // (its own stream: the main loop's random experts are the same with or without this)
@@ -328,10 +421,13 @@ static void bench_light(int type, int nexp, int rows, bool tiles = false) {
 }
 
 int main(int argc, char** argv) {
+    bool mi50 = false;
     std::vector<int> types = {16, 17, 22, 18, 21, 23, 29};
     std::vector<int> devs;
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--bench-tiles") {   // [types] [n_exp] [rows list]: the prompt sets' tensor-core tiles
+        if (std::string(argv[i]) == "--bench-mi50") {
+            mi50 = true;
+        } else if (std::string(argv[i]) == "--bench-tiles") {   // [types] [n_exp] [rows list]: the prompt sets' tensor-core tiles
             std::vector<int> bt, rl = {32, 128};
             int nexp = 48;
             if (i + 1 < argc && argv[i + 1][0] != '-') { for (const char* p = argv[++i]; *p;) { bt.push_back(std::atoi(p)); while (*p && *p != ',') ++p; if (*p) ++p; } }
@@ -375,6 +471,24 @@ int main(int argc, char** argv) {
         }
     }
     int fails = 0;
+    if (mi50) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if ((g_dump && g_cmp) || devs.size() > 1) return 2;
+        if (!devs.empty()) CK(hipSetDevice(devs[0]));
+        bench_mi50(iq::kIQ2_XXS);
+        bench_mi50(iq::kIQ2_XS);
+        if (g_dump && (std::ferror(g_dump) || std::fclose(g_dump))) return 2;
+        if (g_cmp) {
+            if (std::fgetc(g_cmp) != EOF || std::ferror(g_cmp)) ++g_cmp_bad;
+            std::fclose(g_cmp);
+            std::printf("MI50 compare: %ld buffers, %ld errors\n", g_cmp_n, g_cmp_bad);
+        }
+        return g_cmp_bad != 0;
+#else
+        std::printf("--bench-mi50 requires HIP with STRATA_EXPERIMENTAL_GFX906\n");
+        return 2;
+#endif
+    }
     if (devs.size() > 1) {   // the first device writes its outputs, the others compare to them
         if (g_dump || g_cmp) { std::printf("--devices takes neither --dump nor --cmp\n"); return 2; }
     }
