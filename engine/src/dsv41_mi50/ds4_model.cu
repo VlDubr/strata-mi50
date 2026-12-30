@@ -3457,7 +3457,7 @@ struct Model::Impl {
                       dalloc(d, d.sh_out, W * D, err) && dalloc(d, d.cpu_part, W * D, err) &&
                       dalloc(d, d.freqs_win, 64, err) && dalloc(d, d.freqs_comp, 64, err) &&
                       dalloc(d, d.topk, W * topk_stride(), err) && dalloc(d, d.cand, W * cand_stride(), err) &&
-                      dalloc(d, d.tok, 16, err) && dalloc(d, d.emb_rows, W * D, err) &&
+                      dalloc(d, d.tok, kWin, err) && dalloc(d, d.emb_rows, W * D, err) &&
                       dalloc(d, d.ext, W * ((size_t) g.win + 1) * g.hd, err) && dalloc(d, d.xe, P * D, err) &&
                       dalloc(d, d.xg, P * g.ff, err) && dalloc(d, d.xu, P * g.ff, err) && dalloc(d, d.xhh, P * g.ff, err) &&
                       dalloc(d, d.ed, P * D, err) && dalloc(d, d.plan_ptr, P, err);
@@ -8931,9 +8931,17 @@ struct Model::Impl {
     }
 #endif
     void cpu_experts_iq(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord) {
-        constexpr int RB = 64;   // rows a job
+        constexpr int RB = 64;   // down rows per job
+        // At FF=2304 the usual 64 rows leave 36 jobs on 16 cores. 48 rows
+        // give 48 independent jobs with the same per-row accumulation order.
+        static const int gate_rows = [] {
+            const char* v = std::getenv("DS4_IQ_GATE_ROWS");
+            if (v && std::strcmp(v, "48") == 0) return 48;
+            if (v && std::strcmp(v, "32") == 0) return 32;
+            return 64;
+        }();
         const int E = g.dim, FF = g.ff, FFh = FF / NH, Eh = E / NH;
-        const int GB = (FFh + RB - 1) / RB, DB = (Eh + RB - 1) / RB, ne = (int) ents.size();
+        const int GB = (FFh + gate_rows - 1) / gate_rows, DB = (Eh + RB - 1) / RB, ne = (int) ents.size();
         // (--ram-stripe: the jobs running together a third of a matrix apart, so that they read from all the RAM's regions;
         //  n a power of two here, the odd stride goes through every block once)
         const auto spread = [this](int k, int n) {
@@ -9018,7 +9026,7 @@ struct Model::Impl {
         for (int X = 0; X < NH; ++X)
             f[X] = [&, X](int j) {
                 const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
-                const int r0 = X * FFh + spread(j % GB, GB) * RB, r1 = std::min(X * FFh + FFh, r0 + RB);
+                const int r0 = X * FFh + spread(j % GB, GB) * gate_rows, r1 = std::min(X * FFh + FFh, r0 + gate_rows);
                 const void* ap[kEntMax];
                 float* hp[kEntMax];
                 for (int i = 0; i < en.n; ++i) {
@@ -16083,10 +16091,16 @@ struct Model::Impl {
                     m2.plan_ptr = LD.plan2;
                     gg::moe_gate_up(m2, d.x, d.xg, s);
                 }
-                if (use_mb) wait_seq(&resps[slot].seq, sq, s);
+                static const bool late_wait = [] {
+                    const char* v = std::getenv("DS4_OVERLAP_DOWN");
+                    return v && std::atoi(v) != 0;
+                }();
+                const bool wait_at_combine = use_mb && mx && late_wait && lc < 0;
+                if (use_mb && !wait_at_combine) wait_seq(&resps[slot].seq, sq, s);
                 const double m2 = tlog2 ? now_ms() : 0.0;
                 prof_mark(d, 4);
-                if (mx) gg::moe_down(ma, d.xg, d.sh_out, d.moe_out, s);
+                if (mx) gg::moe_down(ma, d.xg, d.sh_out, d.moe_out, s,
+                                     wait_at_combine ? &resps[slot].seq : nullptr, sq);
                 else x3::moe_down(ma, d.xg, d.sh_out, d.moe_out, s);
                 if (tlog2) { t_moe_gu += m1 - m0; t_moe_wait += m2 - m1; t_moe_dn += now_ms() - m2; ++t_moe_n; }
             } else {   // each distinct expert read once for the window's tokens
@@ -16975,6 +16989,53 @@ struct Model::Impl {
         return t;
     }
 
+    bool sample_multi_pipe_batch(int slot, const PipeSample* picks, int n, int* out, std::string& err) {
+        if (gpu_dirty(err)) return false;
+        if (!pipe_active || slot < 0 || slot >= kPipeSlots || pipe_state[slot] != PipeSlotState::Ready ||
+            !picks || !out || n < 1 || n > kWin || n != pipe_n[slot]) {
+            err = "invalid pipe sample cohort";
+            return false;
+        }
+        Dev& d = devs[(size_t) head_dev];
+        cudaError_t e = cudaSetDevice(d.id);
+        if (e == cudaSuccess) {
+            // can_pipe_multi excludes GLM embedding and the drafter. Only this sampling stream uses d.tok.
+            const float* logits = d.logits + (size_t) pipe_r0[slot] * g.vocab;
+            bool greedy = true;
+            for (int i = 0; i < n; ++i) greedy = greedy && picks[i].temperature <= 0.0f;
+            if (greedy) {
+                // The greedy kernel already runs one block per row and ignores sampling filters and RNG.
+                strata::dsv41k::SamplerParams sp;
+                sp.temperature = 0.0f;
+                sp.greedy = true;
+                strata::dsv41k::sample_tokens(logits, n, g.vocab, nullptr, 0, sp, d.tok, sample_st);
+            } else {
+                for (int i = 0; i < n; ++i) {
+                    const PipeSample& p = picks[i];
+                    strata::dsv41k::SamplerParams sp;
+                    sp.temperature = p.temperature;
+                    sp.greedy = p.temperature <= 0.0f;
+                    sp.top_p = p.top_p;
+                    sp.top_k = p.top_k;
+                    sp.min_p = p.min_p;
+                    sp.seed = p.seed;
+                    sp.counter = p.counter;
+                    strata::dsv41k::sample_tokens(logits + (size_t) i * g.vocab, 1, g.vocab, nullptr, 0,
+                                                  sp, d.tok + i, sample_st);
+                }
+            }
+            e = cudaMemcpyAsync(out, d.tok, (size_t) n * sizeof(*out), cudaMemcpyDeviceToHost, sample_st);
+            if (e == cudaSuccess) e = cudaStreamSynchronize(sample_st);
+        }
+        if (e != cudaSuccess) {
+            gpu_reset_err_ = err = std::string("pipe sample batch: ") + cudaGetErrorString(e);
+            return false;
+        }
+        for (int i = 0; i < n; ++i)
+            if (out[i] < 0 || out[i] >= g.vocab) { err = "invalid pipe sample token"; return false; }
+        return true;
+    }
+
     bool pipe_multi_logits(int slot, std::vector<float>& out) {
         if (!gpu_reset_err_.empty()) return false;
         if (!pipe_active) return false;
@@ -17324,6 +17385,9 @@ bool Model::step_multi_begin(int slot, int r0, const int* seqs, const int* token
 bool Model::step_multi_finish(int slot, std::string& err) { return p_->step_multi_finish(slot, err); }
 int Model::sample_multi_pipe(int slot, int i, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {
     return p_->sample_multi_pipe(slot, i, t, tp, tk, mp, seed, counter);
+}
+bool Model::sample_multi_pipe_batch(int slot, const PipeSample* picks, int n, int* out, std::string& err) {
+    return p_->sample_multi_pipe_batch(slot, picks, n, out, err);
 }
 bool Model::pipe_multi_logits(int slot, std::vector<float>& out) { return p_->pipe_multi_logits(slot, out); }
 bool Model::pipe_multi_release(int slot, std::string& err) { return p_->pipe_multi_release(slot, err); }

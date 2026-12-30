@@ -15,6 +15,9 @@
 #include "strata/kernels/cpu/expert_layout.hpp"
 #include "strata/kernels/cpu/iq_avx2.hpp"
 #include "strata/kernels/cpu/iq_avx512.hpp"
+#if defined(STRATA_OWN_CPU_QUANT)
+#include "strata/quant/dot.hpp"
+#endif
 
 #include <mutex>
 #include <vector>
@@ -70,10 +73,40 @@ bool gg_cpu_fmt(int tg, int td, int n_embd, int n_ff, IqCpu& f, std::string& err
     return true;
 }
 
+// DS4_GG_Q8K_AVX2=1 opts the CPU lane into Strata's vector quantizer. Check the
+// linked ggml-cpu once, including opposite-sign ties and a zero block whose
+// unused sums must retain their original bytes.
+static bool use_q8k_avx2() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_GG_Q8K_AVX2");
+        if (!v || std::strcmp(v, "1") != 0 || std::getenv("STRATA_NO_Q8K_AVX2") ||
+            !strata::kernels::cpu::cpu_avx2_ok()) return false;
+        const auto* tc = ggml_get_type_traits_cpu(GGML_TYPE_Q8_K);
+        if (!tc || !tc->from_float) return false;
+        constexpr int n = 4 * 256;
+        float x[n] = {};
+        for (int i = 256; i < n; ++i) x[i] = ((i * 37) % 509 - 254) / 508.f;
+        x[259] = -1.f; x[411] = 1.f;
+        x[515] = 1.f; x[667] = -1.f;
+        std::vector<uint8_t> ref(ggml_row_size(GGML_TYPE_Q8_K, n), 0xab), got = ref;
+        tc->from_float(x, ref.data(), n);
+        strata::kernels::cpu::q8k_quant_avx2(x, got.data(), n);
+        const bool same = got == ref;
+        if (!same || dbg() || std::getenv("DS4_GG_VERBOSE"))
+            std::fprintf(stderr, "ds4: CPU Q8_K AVX2 %s\n", same ? "verified" : "differs from ggml-cpu, disabled");
+        return same;
+    }();
+    return enabled;
+}
+
 // x (k values) -> the activation type (Q8_K, Q8_0 ..) ggml-cpu's dot takes
 void gg_cpu_quant(int act, const float* x, int k, void* dst) {
     init_once();
     if (dbg()) std::fprintf(stderr, "gg_cpu_quant act %d k %d\n", act, k);
+    if (act == GGML_TYPE_Q8_K && k % 256 == 0 && use_q8k_avx2()) {
+        strata::kernels::cpu::q8k_quant_avx2(x, dst, k);
+        return;
+    }
     const ggml_type_traits_cpu* tc = ggml_get_type_traits_cpu((ggml_type) act);
     if (tc != nullptr && tc->from_float != nullptr) {
         tc->from_float(x, dst, k);
@@ -96,16 +129,42 @@ void gg_cpu_set_iq256(int mode) { g_iq256 = mode; }
 // microcode - 1.8 GB/s against these rows' 33 GB/s on an EPYC 7452 (a 2.00 set decodes 3x slower on one card), 19-31 GB/s on Intel.
 // The rows are bit-identical, so taking them at every token count only changes the speed.
 static int min_tokens(int type) { return type == 21 ? 1 : type == 29 ? 1 : 2; }
+
+#if defined(STRATA_OWN_CPU_QUANT)
+// Upstream AVX2 kernels. IQ2_XXS expands sign masks in registers even at one
+// token. Q3_K reuses one activation across four rows; ggml handles the tail.
+static bool quant_rows(int type, const uint8_t* w, size_t rb, int n, const void* const* act, int nt,
+                       float* const* out, int r0, int r1) {
+    namespace sq = strata::quant;
+    if (type == GGML_TYPE_IQ2_XXS) {
+        static const auto* mt = sq::dot_mt_kernel(sq::Type::IQ2_XXS, sq::Arith::Avx2, sq::Isa::Avx2);
+        if (!mt || !mt->fn) return false;
+        mt->fn(n, w, rb, act, nt, out, r0, r1, 1.f);
+        return true;
+    }
+    if (type != GGML_TYPE_Q3_K || nt != 1) return false;
+    static const auto* x4 = sq::dot_x4_kernel(sq::Type::Q3_K, sq::Arith::Avx2, sq::Isa::Avx2);
+    if (!x4 || !x4->fn) return false;
+    int r = r0;
+    for (; r + 4 <= r1; r += 4) x4->fn(n, out[0] + r, w + (size_t) r * rb, rb, act[0]);
+    if (r < r1) {
+        const auto* tc = ggml_get_type_traits_cpu(GGML_TYPE_Q3_K);
+        for (; r < r1; ++r) tc->vec_dot(n, out[0] + r, 0, w + (size_t) r * rb, 0, act[0], 0, 1);
+    }
+    return true;
+}
+#endif
+
 static bool own_ok(int type, int impl) {
-    static std::once_flag once[2][32];
-    static bool ok[2][32];
+    static std::once_flag once[3][32];
+    static bool ok[3][32];
     const int k = type & 31;
     std::call_once(once[impl][k], [&] {
         ok[impl][k] = false;
         const ggml_type_traits_cpu* tc = ggml_get_type_traits_cpu((ggml_type) type);
         const ggml_type_traits_cpu* q8 = tc ? ggml_get_type_traits_cpu(tc->vec_dot_type) : nullptr;
         if (tc == nullptr || tc->vec_dot == nullptr || q8 == nullptr || q8->from_float == nullptr) return;
-        const int n = 1024, rows = 7;
+        const int n = impl == 2 ? (type == GGML_TYPE_Q3_K ? 2304 : 5120) : 1024, rows = 7;
         const size_t rb = ggml_row_size((ggml_type) type, n), bb = ggml_type_size((ggml_type) type), ab = ggml_row_size(tc->vec_dot_type, n);
         uint64_t st = 0x9E3779B97F4A7C15ull + (uint64_t) type;
         auto next = [&st] { st ^= st << 13; st ^= st >> 7; st ^= st << 17; return st; };
@@ -125,6 +184,7 @@ static bool own_ok(int type, int impl) {
             }
         }
         for (int nt : {1, 2, 3, 4, 5, 6, 8, 16, 33}) {
+            if (impl == 2 && type == GGML_TYPE_Q3_K && nt > 1) break;
             std::vector<std::vector<uint8_t>> a((size_t) nt, std::vector<uint8_t>(ab));
             std::vector<const void*> ap((size_t) nt);
             std::vector<std::vector<float>> o0((size_t) nt, std::vector<float>(rows)), o1 = o0;
@@ -137,15 +197,24 @@ static bool own_ok(int type, int impl) {
                 p1[(size_t) t] = o1[(size_t) t].data();
                 for (int r = 0; r < rows; ++r) tc->vec_dot(n, &o0[(size_t) t][(size_t) r], 0, w.data() + (size_t) r * rb, 0, ap[(size_t) t], 0, 1);
             }
+#if defined(STRATA_OWN_CPU_QUANT)
+            if (impl == 2) {
+                if (!quant_rows(type, w.data(), rb, n, ap.data(), nt, p1.data(), 0, rows)) return;
+            } else
+#endif
             if (impl == 1) strata::kernels::cpu::iq512x_rows(type, w.data(), rb, n, ap.data(), nt, p1.data(), 0, rows);
             else strata::kernels::cpu::iq256x_rows(type, w.data(), rb, n, ap.data(), nt, p1.data(), 0, rows);
             for (int t = 0; t < nt; ++t)
                 if (std::memcmp(o0[(size_t) t].data(), o1[(size_t) t].data(), rows * sizeof(float)) != 0) {
-                    if (dbg() || std::getenv("DS4_GG_VERBOSE")) std::fprintf(stderr, "ds4: CPU lane type %d: AVX2 rows differ from ggml-cpu's dot at %d tokens, not used\n", type, nt);
+                    if (impl == 2 || dbg() || std::getenv("DS4_GG_VERBOSE"))
+                        std::fprintf(stderr, "ds4: CPU lane type %d: %s rows differ from ggml-cpu's dot at %d tokens, not used\n",
+                                     type, impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
                     return;
                 }
         }
         ok[impl][k] = true;
+        if (impl == 2 && (dbg() || std::getenv("DS4_GG_VERBOSE")))
+            std::fprintf(stderr, "ds4: CPU lane type %d: strata_quant rows verified\n", type);
     });
     return ok[impl][k];
 }
@@ -201,7 +270,7 @@ static bool want_512(int type, int nt) {
     if (type == 29) return nt >= 2 || fam >= 0x1A;
     return false;
 }
-// 0: ggml-cpu's dot, 1: the AVX2 rows, 2: the AVX-512 rows
+// 0: ggml-cpu's dot, 1: the AVX2 rows, 2: the AVX-512 rows, 3: strata_quant
 static int use_iq256(int type, int nt) {
     if (g_iq256 < 0) {
         const char* v = std::getenv("DS4_GG_IQ256");
@@ -210,6 +279,15 @@ static int use_iq256(int type, int nt) {
         g_iq256 = !avx2 ? 0 : v == nullptr ? 2 : std::atoi(v) != 0 ? 1 : 0;
     }
     if (g_iq256 == 0) return 0;
+#if defined(STRATA_OWN_CPU_QUANT)
+    // DS4_QUANT_ROWS=1 enables both types; 16 or 11 isolates one for A/B.
+    static const int quant = [] {
+        const char* v = std::getenv("DS4_QUANT_ROWS");
+        return v && strata::kernels::cpu::cpu_avx2_ok() ? std::atoi(v) : 0;
+    }();
+    if ((quant == 1 || quant == type) && (type == GGML_TYPE_IQ2_XXS || (type == GGML_TYPE_Q3_K && nt == 1)) &&
+        own_ok(type, 2)) return 3;
+#endif
     if (want_512(type, nt) && own_ok(type, 1)) return 2;
     if (!strata::kernels::cpu::iq256x_supported(type)) return 0;
     if (g_iq256 == 2 && nt < min_tokens(type)) return 0;
@@ -219,6 +297,9 @@ static int use_iq256(int type, int nt) {
 static void dots(int type, const uint8_t* w, size_t rb, int n, const void* const* act, int nt, float* const* out, int r0, int r1) {
     if (nt > 0) {
         const int impl = use_iq256(type, nt);
+#if defined(STRATA_OWN_CPU_QUANT)
+        if (impl == 3 && quant_rows(type, w, rb, n, act, nt, out, r0, r1)) return;
+#endif
         if (impl == 2) {
             strata::kernels::cpu::iq512x_rows(type, w, rb, n, act, nt, out, r0, r1);
             return;

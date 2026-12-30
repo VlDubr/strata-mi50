@@ -44,7 +44,8 @@ static void fill_blocks(uint8_t* w, size_t bytes, int type, uint64_t seed) {
             for (int k = 0; k < 4; ++k) sc[k] = (uint16_t) ((sc[k] & 0x0fff) | ((d >> (4 * k)) & 0xf) << 12);
             std::memcpy(w + o + 48, sc, 8);
         } else {
-            std::memcpy(w + o, &d, sizeof d);
+            // Q3_K ends with its scale; leaving random half bits there can generate NaNs.
+            std::memcpy(w + o + (type == GGML_TYPE_Q3_K ? 108 : 0), &d, sizeof d);
         }
     }
 }
@@ -121,6 +122,27 @@ static int run_expert(int tg, int td, int threads, long mb, int nt, int reps) {
     return rc;
 }
 
+// Both dot paths consume the same activations. Check those bytes separately,
+// for the gate/up and down widths and for a non-Q8_K fallback.
+static bool exact_activations() {
+    for (const auto act : {GGML_TYPE_Q8_K, GGML_TYPE_Q8_0}) {
+        const auto* tc = ggml_get_type_traits_cpu(act);
+        if (!tc || !tc->from_float) return false;
+        for (const int n : {2304, 5120}) {
+            std::vector<float> x(n);
+            for (int i = 256; i < n; ++i) x[i] = std::sin(i * 0.13f);
+            std::vector<uint8_t> ref(ggml_row_size(act, n), 0xab), got = ref;
+            tc->from_float(x.data(), ref.data(), n);
+            gg_cpu_quant(act, x.data(), n, got.data());
+            if (ref != got) {
+                std::fprintf(stderr, "gg_cpu_quant differs from ggml-cpu for %s n=%d\n", ggml_type_name(act), n);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 int main(int argc, char** argv) {
     int type = 18, threads = 32, nt = 1, reps = 3;
     long mb = 3072;
@@ -141,8 +163,9 @@ int main(int argc, char** argv) {
         else if (a == "--dtype") dtype = (int) val();
         else if (a == "--dump" && i + 1 < argc) dump = argv[++i];
     }
-    if (expert) return run_expert(type, dtype < 0 ? type : dtype, threads, mb, nt, reps);
     ggml_cpu_init();
+    if (exact && !exact_activations()) return 1;
+    if (expert) return run_expert(type, dtype < 0 ? type : dtype, threads, mb, nt, reps);
     const int n = 5120;   // a gate / up row
     IqCpu f;
     std::string err;
@@ -165,7 +188,7 @@ int main(int argc, char** argv) {
             for (int k = 0; k < 4; ++k) sc[k] = (uint16_t) ((sc[k] & 0x0fff) | ((d >> (4 * k)) & 0xf) << 12);
             std::memcpy(&w[o + 48], sc, 8);
         } else {
-            std::memcpy(&w[o], &d, sizeof d);
+            std::memcpy(&w[o + (type == GGML_TYPE_Q3_K ? 108 : 0)], &d, sizeof d);
         }
     }
     std::vector<std::vector<uint8_t>> a((size_t) nt, std::vector<uint8_t>(f.act_bytes));

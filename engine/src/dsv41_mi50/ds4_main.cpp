@@ -423,6 +423,11 @@ static int cpipe_k_cfg() {
     return std::atoi(v);
 }
 
+static bool pipe_sample_batch_enabled() {
+    const char* v = std::getenv("DS4_PIPE_SAMPLE_BATCH");
+    return v && std::strcmp(v, "1") == 0;
+}
+
 bool read_pics(const std::string& path, std::vector<Pic>& v, std::string& err) {
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) {
@@ -2289,11 +2294,21 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     }
                     bool live[4] = {};
                     bool draining = false, fatal_err = false;
+                    const bool batch_on = pipe_sample_batch_enabled();
+                    bool batch[4] = {};
+                    std::vector<strata::ds4::Model::PipeSample> picks(batch_on ? (size_t) nn : 0);
                     for (int c = 0; c < K; ++c) {   // prime: every cohort's first step in flight
+                        batch[c] = batch_on && n_c[(size_t) c] > 1;
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
                             const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
                             sv[(size_t) c][(size_t) i] = a.seq;
                             tv[(size_t) c][(size_t) i] = a.tok;
+                            // pen_rows reuses the same pinned history buffer. Keep the serialized path if
+                            // any request in this cohort needs its own penalty history (including pen_n=-1).
+                            if (a.r.pen_n != 0 && (a.r.pen_repeat != 1.0f || a.r.pen_freq != 0.0f || a.r.pen_present != 0.0f))
+                                batch[c] = false;
+                            if (batch[c]) picks[(size_t) (r0[(size_t) c] + i)] = {
+                                a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
                         }
                         if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
                                               n_c[(size_t) c], err)) {
@@ -2309,17 +2324,26 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         if (fatal_err || !any_live) break;
                         if (!live[c]) { c = (c + 1) % K; continue; }
                         if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
+                        if (batch[c] && !m.sample_multi_pipe_batch(c, picks.data() + r0[(size_t) c], n_c[(size_t) c],
+                                                                   tv[(size_t) c].data(), err)) {
+                            fatal_err = true;
+                            break;
+                        }
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
                             Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                            penalties(a.r);
-                            const int tok = m.sample_multi_pipe(c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
-                                                                a.r.seed, a.counter++);
-                            if (tok < 0) {
-                                err = "sample_multi_pipe failed";
-                                fatal_err = true;
-                                break;
+                            if (batch[c]) {
+                                a.tok = tv[(size_t) c][(size_t) i];
+                                picks[(size_t) (r0[(size_t) c] + i)].counter = ++a.counter;
+                            } else {
+                                penalties(a.r);
+                                a.tok = m.sample_multi_pipe(c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
+                                                            a.r.seed, a.counter++);
+                                if (a.tok < 0) {
+                                    err = "sample_multi_pipe failed";
+                                    fatal_err = true;
+                                    break;
+                                }
                             }
-                            a.tok = tok;
                             a.cool = tried[(size_t) (r0[(size_t) c] + i)] != 0;
                         }
                         if (fatal_err) break;
@@ -3090,6 +3114,8 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                 live[c] = true;
             }
             double cp_max_d = 0;
+            const bool batch_on = pipe_sample_batch_enabled();
+            const std::vector<strata::ds4::Model::PipeSample> greedy_picks(batch_on ? (size_t) N : 0);
             int c = 0;
             for (;;) {
                 bool any_live = false;
@@ -3103,6 +3129,11 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                     break;
                 }
                 const int k = did[(size_t) c] + 1;   // (the global decode step this finish produced: 1..n-1)
+                const bool batch = batch_on && n_c[(size_t) c] > 1;
+                if (batch && !m.sample_multi_pipe_batch(c, greedy_picks.data(), n_c[(size_t) c], tv[(size_t) c].data(), err)) {
+                    fatal_err = true;
+                    break;
+                }
                 for (int i = 0; i < n_c[(size_t) c]; ++i) {
                     const int gi = r0[(size_t) c] + i;
                     // (while the tokens agree: the same history, so the same logits are due, as the together check)
@@ -3114,7 +3145,7 @@ int check_multi(strata::ds4::Model& m, const std::vector<int>& ids, int n) {
                         else
                             for (int v = 0; v < V; ++v) cp_max_d = std::max(cp_max_d, (double) std::fabs(a[v] - b[v]));
                     }
-                    const int tok = m.sample_multi_pipe(c, i, 0.0f, 1.0f, 0, 0.0f, 0, 0);
+                    const int tok = batch ? tv[(size_t) c][(size_t) i] : m.sample_multi_pipe(c, i, 0.0f, 1.0f, 0, 0.0f, 0, 0);
                     if (tok < 0) { err = "sample_multi_pipe failed"; fatal_err = true; break; }
                     cp[(size_t) gi].push_back(tok);
                 }

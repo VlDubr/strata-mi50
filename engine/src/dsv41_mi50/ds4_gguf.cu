@@ -1561,7 +1561,8 @@ void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s)
     check("moe_gate_up");
 }
 
-void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s) {
+void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s,
+              const unsigned* wait_ptr, unsigned wait_val) {
     if (!mx_geometry("moe_down", a.k, a.n_embd, a.n_ff) || h == nullptr) return;
     Scratch* sc = scratch(s);
     if (sc == nullptr) return;
@@ -1589,6 +1590,9 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
 #endif
             launch_groups<DownK>(m, a.n_embd, a.k, 1, s);
     }
+    // Only the combine reads CPU results. Let the independent GPU down projection
+    // finish before waiting on the same mailbox sequence as the window path.
+    if (wait_ptr != nullptr) strata_ds4_launch(mx_wait_kernel, 1, 32, 0, s, wait_ptr, wait_val);
     CombArgs c{};
     c.plan_ptr = a.plan_ptr;
     c.plan_w = a.plan_w;

@@ -242,6 +242,15 @@ public:
     /// one at a time from a single thread - never concurrently, and never re-enter before the previous call returns.
     int sample_multi_pipe(int slot, int i, float temperature, float top_p, int top_k, float min_p,
                           uint64_t seed, uint64_t counter);
+    /// Sample an entire ready cohort without penalties. Each request owns its RNG state.
+    /// As with sample_multi_pipe(), the caller must serialize use of the sampling stream.
+    struct PipeSample {
+        float temperature = 0.0f, top_p = 1.0f;
+        int top_k = 0;
+        float min_p = 0.0f;
+        uint64_t seed = 0, counter = 0;
+    };
+    bool sample_multi_pipe_batch(int slot, const PipeSample* picks, int n, int* out, std::string& err);
     bool pipe_multi_logits(int slot, std::vector<float>& out);
     bool pipe_multi_release(int slot, std::string& err);
     bool pipe_multi_leave(std::string& err);
