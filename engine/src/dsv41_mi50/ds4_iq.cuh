@@ -76,6 +76,9 @@ bool down(const Args& a, int groups, int ne_max, cudaStream_t s);
 /// rows take the token kernels' form (each weight read once, the rows' inputs rounded to int8 per 32 as the token path
 /// rounds them; STRATA_DS4_NO_LIGHT=1: never), the others GEMM tiles (tensor cores on CUDA, F16 operands).
 struct SetArgs {
+    // Optional device array in compacted expert order. A set can span
+    // resident prompt slots and the streaming ring on the same GPU.
+    const uint8_t* const* blobs = nullptr;
     const uint8_t* wbase = nullptr;
     size_t stride = 0;
     size_t tr[3] = {0, 0, 0};

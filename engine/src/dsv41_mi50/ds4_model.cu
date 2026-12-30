@@ -19,6 +19,7 @@
 #include "ds4_pick_rule.hpp"
 #include "ds4_experts_rule.hpp"
 #include "ds4_placement.hpp"
+#include "ds4_prompt_reuse.hpp"
 #include "ds4_engram_io.hpp"
 
 #include "ds4_gguf.cuh"
@@ -809,6 +810,8 @@ struct Chunk {
         int mi = 0;                                    // the device's member index in the layer's group
         bool direct = false;                           // (Metal) read straight into its ring slot: no staging, no DMA
         const uint8_t* src[3] = {nullptr, nullptr, nullptr};   // where its gate / up / down (its parts) lie once read
+        const uint8_t* reuse_from = nullptr;  // optional device-local source, never a speculative item
+        uint8_t* reuse_to = nullptr;          // unused resident slot to fill before publishing this ring item
         const uint8_t* ram = nullptr;                  // its RAM-tier blob, copied into staging (not pinned there)
         uint8_t* keep = nullptr;                       // (layer-major) its layer-cache slot: what is read kept there
         int64_t after = -1;                            // (layer-major) the items up to this one read first
@@ -825,6 +828,10 @@ struct Chunk {
     int S = 0;                               // staging slots, stage_stride apart
     std::vector<int64_t> stage_item;         // staging slot -> the item last read into it (-1: none)
     std::vector<cudaEvent_t> stage_ev, ring_fill, ring_free;   // a staging slot's DMA out; a ring slot's DMA in, its use
+    cudaEvent_t bounds_ready = nullptr;
+    uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
+    bool reuse_enabled = false;
+    bool prompt_direct = false;
     int spec_k = -1, spec_il = -1, n_spec = 0;   // the likely items queued last: (chunk, layer), how many, from where
     size_t spec_begin = 0;
     std::vector<int> fl_layers, fl_T;        // the device's trunk layers in order; the run's chunk sizes
@@ -965,6 +972,11 @@ struct Layer {
     // vram_base, [n_main, n_slots) in the tail region, xstep apart from xbase; pv_n: a run's VRAM slots - those past it
     // lie under the run's buffers (their experts streamed in like the CPU lane's, read back after it) - n_slots outside
     int n_main = 0, pv_n = 0;
+    // The pinned shadow holds the immutable originals of the last main slots.
+    // It is independent of the slots and profile used by the decode workers.
+    uint8_t* prompt_shadow = nullptr;
+    int prompt_slots = 0;
+    prompt::Reuse reuse;
     uint8_t* xbase = nullptr;
     size_t xstep = 0;
     std::vector<int> last_picks;                // the picks of a run's last rows through the layer, kPicks a row (warm_after)
@@ -1977,7 +1989,7 @@ struct Model::Impl {
         std::lock_guard<std::mutex> lk(prof_mu);
         const bool chunk_sample = prof_chunk;
         bool sample_ok = !prof_failed;
-        double sample_ms[6] = {};
+        double sample_ms[16] = {};
         std::vector<std::pair<int, cudaEvent_t>> last;
         int current_dev = -1;
         if (sample_ok) {
@@ -2007,7 +2019,7 @@ struct Model::Impl {
                         sample_ok = false;
                         break;
                     }
-                    sample_ms[m.stage] += ms;
+                    if (m.stage >= 0 && m.stage < 16) sample_ms[m.stage] += ms;
                     it->second = m.ev;
                 } else {
                     last.push_back({m.dev, m.ev});
@@ -2016,7 +2028,7 @@ struct Model::Impl {
         }
         if (sample_ok) {
             double* total = chunk_sample ? cprof_ms : st.prof_ms;
-            const int stages = chunk_sample ? 4 : 6;
+            const int stages = chunk_sample ? 16 : 6;
             for (int i = 0; i < stages; ++i) total[i] += sample_ms[i];
             for (const ProfMark& m : prof_marks) prof_pool[(size_t) m.dev].push_back(m.ev);
             prof_marks.clear();
@@ -2098,6 +2110,7 @@ struct Model::Impl {
         for (size_t i = 0; i < chunks.size(); ++i)
             if (chunks[i] && chunks[i]->blas) {
                 cudaSetDevice(devs[i].id);
+                if (chunks[i]->bounds_ready) cudaEventDestroy(chunks[i]->bounds_ready);
                 cublasDestroy(chunks[i]->blas);
             }
         quit.store(true);
@@ -3997,6 +4010,8 @@ struct Model::Impl {
                     cp->direct = std::getenv("DS4_FLOW_DIRECT") == nullptr || std::atoi(std::getenv("DS4_FLOW_DIRECT")) != 0;
 #endif
                     cp->dev = (int) di;
+                    if (env_tri("DS4_PROMPT_OVERLAP") == 1)
+                        CK(cudaEventCreateWithFlags(&cp->bounds_ready, cudaEventDisableTiming));
                     cp->io = std::make_unique<IoQueue>(n_readers);
                     cp->stage_item.assign((size_t) cp->S, -1);
                     cp->stage_ev.resize((size_t) cp->S);
@@ -4008,6 +4023,11 @@ struct Model::Impl {
                     // layer's bounds wait, which every copy from it precedes)
                     cp->bc_n = n_exp_max + 2;
                     cp->bc_w = cp->ring_n + 1;
+                    if (env_tri("DS4_PROMPT_DIRECT") == 1) {
+                        // Compact bounds, then an aligned array of device pointers.
+                        cp->prompt_direct = true;
+                        cp->bc_w = ((cp->bc_w + 1) & ~1) + 2 * cp->ring_n;
+                    }
                     if (!halloc(cp->bc_pin, (size_t) cp->bc_n * cp->bc_w, err) ||
                         !dalloc(devs[di], cp->bc_dev, (size_t) cp->bc_n * cp->bc_w, err))
                         return false;
@@ -4018,6 +4038,7 @@ struct Model::Impl {
                 bool all_flow = true;
                 for (const auto& cp : chunks) all_flow = all_flow && (cp == nullptr || cp->ring == nullptr || cp->flow);
                 if (all_flow && std::getenv("DS4_CHUNK_MIN") == nullptr) chunk_min = kFlowChunkMin;
+                if (all_flow && !init_prompt_shadow(err)) return false;
             }
             for (Layer& l : L) {
                 if (l.mtp) continue;
@@ -4882,6 +4903,119 @@ struct Model::Impl {
             if (member(L0, m).dev == c.dev) return m;
         return 0;
     }
+    // On the static GGUF path, an unused resident slot can hold a cold expert
+    // between chunks. Save its original once at model load. No extra VRAM or
+    // change to the routing table, virtual slots or summation order.
+    bool init_prompt_shadow(std::string& err) {
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* value = std::getenv("DS4_PROMPT_REUSE");
+        const int slots = value ? std::clamp(std::atoi(value), 0, 48) : 0;
+        if (!slots || o.expert_cache || !pk.gguf || !ram_pinned || !copy_mode || NH != 1 ||
+            g.dim != 5120 || g.ff != 2304 || g.n_exp != 384 || devs.size() != 4) return true;
+        size_t bytes = 0;
+        for (const Layer& l : L) {
+            if (l.mtp) continue;
+            if (l.nm != 1 || l.n_main != l.n_slots || l.n_main < slots || !l.vram_base ||
+                l.lay.fmt != gg::kFmtMXFP4 || gg::mx_experts(l.lay) ||
+                !chunks[l.dev]->flow || chunks[l.dev]->borrow || unit(l) != l.blob) return true;
+            bytes += slots * l.blob;
+        }
+        const uint64_t avail = ram_avail();
+        if (avail == ~uint64_t{0} || avail < bytes + (12ull << 30)) {
+            std::fprintf(stderr, "ds4: insufficient host memory for prompt reuse, disabled\n");
+            return true;
+        }
+        uint8_t* shadow = nullptr;
+        if (!halloc(shadow, bytes, err)) {
+            std::fprintf(stderr, "ds4: prompt reuse disabled: %s\n", err.c_str());
+            err.clear();
+            cudaGetLastError();
+            return true;
+        }
+        for (Layer& l : L) {
+            if (l.mtp) continue;
+            CK(cudaSetDevice(devs[l.dev].id));
+            l.prompt_shadow = shadow;
+            l.prompt_slots = slots;
+            CK(cudaMemcpy(shadow, l.vram_base + (l.n_main - slots) * l.blob, slots * l.blob, cudaMemcpyDeviceToHost));
+            shadow += slots * l.blob;
+        }
+        std::fprintf(stderr, "ds4: prompt reuse %d slots per layer, %zu bytes pinned and copied once at load\n",
+                     slots, bytes);
+#endif
+        return true;
+    }
+
+    static uint8_t* prompt_at(Layer& l, int j) {
+        return l.vram_base + (l.n_main - l.prompt_slots + j) * l.blob;
+    }
+
+    static bool prompt_restore(Chunk& c, Layer& l, int j, cudaStream_t s, std::string& err) {
+        CK(cudaMemcpyAsync(prompt_at(l, j), l.prompt_shadow + j * l.blob, l.blob, cudaMemcpyHostToDevice, s));
+        l.reuse.release(j);
+        c.wire += l.blob;
+        ++c.copies;
+        ++c.restores;
+        return true;
+    }
+
+    // The host knows this layer's bounds. A slot in use must contain its
+    // original before run_vram. Speculative reads may be in flight already,
+    // so only touch items appended by flow_rest, before their first pump.
+    bool prompt_plan(Dev& d, Chunk& c, Layer& l, int k, const std::vector<int>& b, std::string& err) {
+        const int remaining = (int) c.fl_T.size() - k - 1;
+        std::vector<int> spare, counts((size_t) l.n_exp, 0);
+        for (int j = l.prompt_slots - 1; j >= 0; --j) {
+            const int v = l.n_main - l.prompt_slots + j;
+            if (b[v + 1] != b[v]) {
+                if (l.reuse.owner(j) >= 0 && !prompt_restore(c, l, j, d.st, err)) return false;
+            } else if (l.reuse.owner(j) < 0) spare.push_back(j);
+        }
+        const size_t start = c.spec_begin + (size_t) c.n_spec;
+        const size_t end = c.base + c.items.size();
+        for (size_t i = start; i < end; ++i) {
+            auto& it = fit(c, i);
+            if (it.stage >= 0 || it.direct) continue;
+            counts[it.e] = b[it.v + 1] - b[it.v];
+            const int j = l.reuse.slot(it.e);
+            if (j >= 0) it.reuse_from = prompt_at(l, j);
+        }
+        for (const auto& a : l.reuse.choose(counts, spare, remaining)) {
+            for (size_t i = start; i < end; ++i) {
+                auto& it = fit(c, i);
+                if (it.e != a.first) continue;
+                it.reuse_to = prompt_at(l, a.second);
+                l.reuse.admit(a.first, a.second);
+                break;
+            }
+        }
+        return true;
+    }
+
+    // Called after the device workers join, including cancellation, yield
+    // and failed runs. No pending ring copy can outlive the restored weights.
+    bool prompt_finish(std::string& err) {
+        for (size_t di = 0; di < chunks.size(); ++di) {
+            if (!chunks[di] || !chunks[di]->fills) continue;
+            auto& c = *chunks[di];
+            Dev& d = devs[di];
+            CK(cudaSetDevice(d.id));
+            CK(cudaStreamSynchronize(c.cs));
+            CK(cudaStreamSynchronize(d.st));
+            for (int il : c.fl_layers) {
+                Layer& l = L[il];
+                for (int j = 0; j < l.prompt_slots; ++j)
+                    if (l.reuse.owner(j) >= 0 && !prompt_restore(c, l, j, d.st, err)) return false;
+            }
+        }
+        for (size_t di = 0; di < chunks.size(); ++di) {
+            if (!chunks[di] || !chunks[di]->fills) continue;
+            CK(cudaSetDevice(devs[di].id));
+            CK(cudaStreamSynchronize(devs[di].st));
+        }
+        return true;
+    }
+
     void flow_push(Chunk& c, const Layer& l, int mi, int k, int e, int v) {
         c.items.emplace_back();
         Chunk::Item& it = c.items.back();
@@ -5175,6 +5309,7 @@ struct Model::Impl {
             if (c.n_dma >= R) CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
             const Layer& l = L[(size_t) it.il];
             uint8_t* dst = c.ring + r * c.ring_stride;
+            if (c.prompt_direct && it.reuse_to) dst = it.reuse_to;
             const x3::ExpertLayout& lay = l.nm > 1 ? l.hlay : l.lay;
             if (it.direct) {   // (already in the slot)
                 CK(cudaEventRecord(c.ring_fill[r], c.cs));
@@ -5182,15 +5317,36 @@ struct Model::Impl {
                 ++c.n_dma;
                 continue;
             }
-            for (int p = 0; p < 2; ++p)
-                CK(cudaMemcpyAsync(dst + lay.trellis[p], it.src[p], mx_read_len(l, p), cudaMemcpyHostToDevice, c.cs));
-            if (l.nm > 1) {   // (the down's part: in each of its rows the member's blocks)
-                const int t2 = gg::expert_type(l.lay, 2);
-                const size_t dr = gg::type_row_bytes(t2, g.ff), dh = gg::type_row_bytes(t2, g.ff / l.nm);
-                CK(cudaMemcpy2DAsync(dst + lay.trellis[2], dh, it.src[2] + (size_t) it.mi * dh, dr, dh, (size_t) g.dim,
-                                     cudaMemcpyHostToDevice, c.cs));
-            } else
-                CK(cudaMemcpyAsync(dst + lay.trellis[2], it.src[2], mx_part_bytes(l, 2), cudaMemcpyHostToDevice, c.cs));
+            static const bool merge = env_tri("DS4_PROMPT_COALESCE") == 1;
+            const bool whole = merge && it.stage < 0 && copy_mode && ram_pinned && NH == 1 && l.nm == 1 &&
+                               l.blob <= c.ring_stride && cp_lay[l.il][3] == l.blob && !lay.trellis[0] &&
+                               it.src[1] == it.src[0] + lay.trellis[1] && it.src[2] == it.src[0] + lay.trellis[2];
+            if (it.reuse_from) {
+                if (!c.prompt_direct)
+                    CK(cudaMemcpyAsync(dst, it.reuse_from, l.blob, cudaMemcpyDeviceToDevice, c.cs));
+                ++c.hits;
+            } else if (whole) {
+                CK(cudaMemcpyAsync(dst, it.src[0], l.blob, cudaMemcpyHostToDevice, c.cs));
+                c.wire += l.blob;
+                ++c.copies;
+            } else {
+                for (int p = 0; p < 2; ++p)
+                    CK(cudaMemcpyAsync(dst + lay.trellis[p], it.src[p], mx_read_len(l, p), cudaMemcpyHostToDevice, c.cs));
+                if (l.nm > 1) {   // (the down's part: in each of its rows the member's blocks)
+                    const int t2 = gg::expert_type(l.lay, 2);
+                    const size_t dr = gg::type_row_bytes(t2, g.ff), dh = gg::type_row_bytes(t2, g.ff / l.nm);
+                    CK(cudaMemcpy2DAsync(dst + lay.trellis[2], dh, it.src[2] + (size_t) it.mi * dh, dr, dh, (size_t) g.dim,
+                                         cudaMemcpyHostToDevice, c.cs));
+                } else
+                    CK(cudaMemcpyAsync(dst + lay.trellis[2], it.src[2], mx_part_bytes(l, 2), cudaMemcpyHostToDevice, c.cs));
+                c.wire += mx_read_len(l, 0) + mx_read_len(l, 1) + mx_part_bytes(l, 2) / l.nm;
+                c.copies += 3;
+            }
+            if (it.reuse_to) {
+                ++c.fills;
+                if (!c.prompt_direct)
+                    CK(cudaMemcpyAsync(it.reuse_to, dst, l.blob, cudaMemcpyDeviceToDevice, c.cs));
+            }
             CK(cudaEventRecord(c.ring_fill[r], c.cs));
             if (it.stage >= 0) CK(cudaEventRecord(c.stage_ev[(size_t) it.stage], c.cs));
             c.stream_bytes += (double) unit(l);
@@ -5208,6 +5364,7 @@ struct Model::Impl {
             return false;
         }
         flow_rest(c, k, L0.il, b);
+        if (c.reuse_enabled && L0.prompt_slots && !prompt_plan(d, c, L0, k, b, err)) return false;
         const size_t lb = c.spec_begin, le = c.base + c.items.size(), n_lay = le - lb;
         int k2 = 0, il2 = 0;
         if (flow_next(c, k, L0.il, k2, il2)) flow_spec(c, k2, il2, fl_rows(c, k2, il2));
@@ -5239,8 +5396,30 @@ struct Model::Impl {
             bc[n] = b[(size_t) fit(c, i1 - 1).v + 1];
             if (bc[n] > bc[0]) {
                 CK(cudaStreamWaitEvent(s, c.ring_fill[(i1 - 1) % R], 0));
-                CK(cudaMemcpyAsync(bcd, bc, (size_t) (n + 1) * 4, cudaMemcpyHostToDevice, s));
-                if (!run_set(d, c, L0, c.ring + (i0 % R) * c.ring_stride, 0, c.ring_stride, bcd, bc, 0, n, T, err))
+                const uint8_t* base = c.ring + (i0 % R) * c.ring_stride;
+                const uint8_t **host = nullptr, **device = nullptr;
+                size_t bytes = (size_t) (n + 1) * sizeof(int);
+                if (c.prompt_direct && c.reuse_enabled && L0.prompt_slots) {
+                    // Keep the original bounds, batch boundaries and accumulation order.
+                    // Only mixed batches need the address array in the same DMA as bc.
+                    const int off = (n + 2) & ~1;
+                    for (int m = 0; m < n; ++m) {
+                        const auto& it = fit(c, i0 + (size_t) m);
+                        const uint8_t* p = it.reuse_from ? it.reuse_from : it.reuse_to;
+                        if (!p) continue;
+                        if (!host) {
+                            static_assert(sizeof(p) == 2 * sizeof(int));
+                            if (off > n + 1) bc[n + 1] = 0;
+                            host = reinterpret_cast<const uint8_t**>(bc + off);
+                            device = reinterpret_cast<const uint8_t**>(bcd + off);
+                            for (int j = 0; j < n; ++j) host[j] = base + (size_t) j * c.ring_stride;
+                            bytes = off * sizeof(int) + n * sizeof(p);
+                        }
+                        host[m] = p;
+                    }
+                }
+                CK(cudaMemcpyAsync(bcd, bc, bytes, cudaMemcpyHostToDevice, s));
+                if (!run_set(d, c, L0, base, 0, c.ring_stride, bcd, bc, 0, n, T, err, host, device))
                     return false;
             }
             for (size_t i = i0; i < i1; ++i) CK(cudaEventRecord(c.ring_free[i % R], s));
@@ -5252,6 +5431,14 @@ struct Model::Impl {
             v_done = v_to;
         }
         if (!run_vram(d, c, L0, L0, vx, b.data(), v_done, L0.pv_n, T, err)) return false;
+        // The last batch's release follows all direct reads in this layer.
+        // Only inactive resident slots remain. Restore them on the copy
+        // stream while the compute stream starts the next layer.
+        if (c.reuse_enabled && L0.prompt_slots && k + 1 == (int) c.fl_T.size()) {
+            if (c.prompt_direct && le > lb) CK(cudaStreamWaitEvent(c.cs, c.ring_free[(le - 1) % R], 0));
+            for (int j = 0; j < L0.prompt_slots; ++j)
+                if (L0.reuse.owner(j) >= 0 && !prompt_restore(c, L0, j, c.cs, err)) return false;
+        }
         while (c.base < c.n_comp && c.items.size() > 4096) {   // (done with: read, copied and used)
             c.items.pop_front();
             ++c.base;
@@ -5270,7 +5457,8 @@ struct Model::Impl {
     // the experts [i0, i1) of a sorted set (blobs at wbase + i * stride; bounds b on the host, d_bounds on the device)
     // over the chunk's rows, in pieces of at most C rows, each added into acc in pick order
     bool run_set(Dev& d, Chunk& c, const Layer& l, const uint8_t* wbase, int wb0, size_t stride, const int* d_bounds,
-                 const int* b, int i0, int i1, int T, std::string& err) {
+                 const int* b, int i0, int i1, int T, std::string& err, const uint8_t* const* host = nullptr,
+                 const uint8_t* const* device = nullptr) {
         const int D = g.dim, FF = l.ffn;
         while (i0 < i1) {
             int j = i0 + 1;
@@ -5332,15 +5520,16 @@ struct Model::Impl {
                     cudaEventRecord(ek.e0, d.st);
                 }
                 if (sa.lay.fmt == gg::kFmtMXFP4) {
-                    gg::set_gate_up(sa, c.x, D, c.row_tok + a, c.h16, FF, d.st);
+                    const auto* blobs = device ? device + i0 : nullptr;
+                    gg::set_gate_up(sa, c.x, D, c.row_tok + a, c.h16, FF, d.st, blobs);
                     for (const int i : fat)
-                        if (!fat_gate_up(c, sa, sa.wbase + (size_t) (i - i0) * stride, b[i], b[i + 1] - b[i], a, D, FF,
+                        if (!fat_gate_up(c, sa, host ? host[i] : sa.wbase + (size_t) (i - i0) * stride, b[i], b[i + 1] - b[i], a, D, FF,
                                          d.st, err))
                             return false;
                     if (ekp) cudaEventRecord(ek.e1, d.st);
-                    gg::set_down(sa, c.h16, FF, c.y, D, d.st);
+                    gg::set_down(sa, c.h16, FF, c.y, D, d.st, blobs);
                     for (const int i : fat)
-                        if (!fat_down(c, sa, sa.wbase + (size_t) (i - i0) * stride, b[i] - a, b[i + 1] - b[i], D, FF,
+                        if (!fat_down(c, sa, host ? host[i] : sa.wbase + (size_t) (i - i0) * stride, b[i] - a, b[i + 1] - b[i], D, FF,
                                       d.st, err))
                             return false;
                 } else {
@@ -5369,7 +5558,11 @@ struct Model::Impl {
                     std::fwrite(yv.data(), 4, yv.size(), dump_y);
                     std::fflush(dump_y);
                 }
-                moe_combine(c.acc, c.y, c.pos, c.rw, T, l.k_exp, a, a + nrows, D, d.st);
+                static const bool sparse = env_tri("DS4_PROMPT_SPARSE") == 1;
+                if (sparse && nrows * 2 < T)
+                    moe_combine_sparse(c.acc, c.y, c.pos, c.row_tok, c.rw, T, l.k_exp, a, a + nrows, D, d.st);
+                else
+                    moe_combine(c.acc, c.y, c.pos, c.rw, T, l.k_exp, a, a + nrows, D, d.st);
             }
             i0 = j;
         }
@@ -12608,6 +12801,9 @@ struct Model::Impl {
         CK(cudaMemcpyAsync(l.vs_dev, l.vs_pin, (size_t) l.n_exp * 4, cudaMemcpyHostToDevice, s));   // (this member's)
         moe_sort(c.ridx, T, l.k_exp, l.vs_dev, n_vs, c.bounds, c.row_tok, c.pos, s);
         CK(cudaMemcpyAsync(c.bounds_pin, c.bounds, (size_t) (n_vs + 1) * 4, cudaMemcpyDeviceToHost, s));
+        // Only the bounds are needed by flow_rest. Keep the shared GEMMs in
+        // stream order but overlap them with scheduling and the first DMA.
+        if (c.bounds_ready) CK(cudaEventRecord(c.bounds_ready, s));
         prof_mark(d, 10);
         // the shared expert into acc while the host waits for the bounds
         if (!gemm(d, c, l.s1, c.x16, D, T, c.sg, FF, 0.0f, err) || !gemm(d, c, l.s3, c.x16, D, T, c.su, FF, 0.0f, err))
@@ -12622,11 +12818,12 @@ struct Model::Impl {
         static const bool pump_wait = std::getenv("DS4_FLOW_PUMP_WAIT") == nullptr ||
                                       std::atoi(std::getenv("DS4_FLOW_PUMP_WAIT")) != 0;
         if (c.flow && pump_wait)
-            while (cudaStreamQuery(s) == cudaErrorNotReady) {
+            while ((c.bounds_ready ? cudaEventQuery(c.bounds_ready) : cudaStreamQuery(s)) == cudaErrorNotReady) {
                 if (!flow_pump(c, err)) return false;
                 std::this_thread::yield();
             }
-        CK(cudaStreamSynchronize(s));
+        if (c.bounds_ready) CK(cudaEventSynchronize(c.bounds_ready));
+        else CK(cudaStreamSynchronize(s));
         std::vector<int> b(c.bounds_pin, c.bounds_pin + n_vs + 1);
         if (dump_r != nullptr && mi == 0) {
             const size_t nk = (size_t) T * l.k_exp, np = (size_t) T * kPicks;
@@ -12709,7 +12906,8 @@ struct Model::Impl {
             static const bool ustat = std::getenv("DS4_UNPICKED_STAT") != nullptr;
             if (ustat && !l.mtp) g_unpicked_stat.add(T, n_picked, l.n_exp);
             st.experts += (int64_t) T * l.k_exp;
-            if (c.flow && wp.k + 1 == (int) c.fl_T.size()) {   // (a run's last chunk: its last rows' picks, warm_after)
+            if (c.flow && wp.k + 1 == (int) c.fl_T.size() &&
+                (devs.size() == 1 || std::getenv("DS4_WARM_GB") != nullptr)) {   // see warm_after
                 const int w = std::min(T, kWarmRows);
                 L0.last_picks.resize((size_t) w * kPicks);
                 CK(cudaMemcpy(L0.last_picks.data(), c.ridx + (size_t) (T - w) * kPicks, L0.last_picks.size() * 4,
@@ -12994,6 +13192,13 @@ struct Model::Impl {
             c.spec_k = c.spec_il = -1;
             c.wait_ms = 0;
             c.it_file = c.it_ram = c.it_spec = c.it_spec_unused = c.it_lc = 0;
+            c.wire = c.hits = c.fills = c.restores = c.copies = 0;
+            c.reuse_enabled = !c.lm && run.yoco < 0 && nk >= 4;
+            if (c.reuse_enabled)
+                for (int il : c.fl_layers) {
+                    Layer& l = L[il];
+                    if (l.prompt_slots) l.reuse.reset(l.n_exp, l.prompt_slots);
+                }
             c.lc_il = -1;
             c.lc_used = 0;
             c.lc_first = c.lc_chk = 0;
@@ -13983,6 +14188,12 @@ struct Model::Impl {
             if (all) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
+        if (!prompt_finish(err)) {
+            // Some resident slots may still contain prompt weights. A KV
+            // reset cannot repair them, so refuse further use of this model.
+            gpu_reset_err_ = err = "prompt weight restore failed: " + err;
+            return false;
+        }
         for (const std::string& e : errs)   // (a device's failure first: a Stop's early end is not one)
             if (!e.empty() && e != kHalted) {
                 err = e;
@@ -14081,6 +14292,10 @@ struct Model::Impl {
                 const double db = (double) (c.io->direct_bytes() - c.io_d0) / 1e9;
                 const double bb = (double) (c.io->buffered_bytes() - c.io_b0) / 1e9;
                 const double fb = db + bb, rb = (double) c.it_ram * (double) L[0].blob / 1e9;   // (a member: its parts)
+                std::fprintf(stderr, "ds4 prompt transfers, CUDA%d: tokens %d, H2D %llu bytes, %llu copies, "
+                                     "%llu local hits, %llu fills, %llu restores\n",
+                             devs[di].id, n, (unsigned long long) c.wire, (unsigned long long) c.copies,
+                             (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
                 char lcs[160] = "";
                 if (c.lm)
                     std::snprintf(lcs, sizeof lcs, ", %llu again from the layer cache (layer-major, %d chunks, %.1f GB "

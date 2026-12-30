@@ -84,6 +84,10 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     target_include_directories(ds4_route_guard_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories}
                                ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ggml ${_strata_ggml_root}/ggml/include)
     target_link_libraries(ds4_route_guard_test PRIVATE strata_dsv41_kernels ${_strata_gpu_runtime_target} Threads::Threads)
+    add_executable(ds4_sparse_combine_test EXCLUDE_FROM_ALL tests/dsv41/moe_combine_sparse_test.cu src/dsv41_mi50/ds4_kernels.cu)
+    target_include_directories(ds4_sparse_combine_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ggml ${_strata_ggml_root}/ggml/include)
+    target_link_libraries(ds4_sparse_combine_test PRIVATE strata_dsv41_kernels ${_strata_gpu_runtime_target} Threads::Threads)
     if(STRATA_NATIVE_EXPERTS)
       # the trellis experts (device kernels ds4_tq.cu, CPU lane ds4_tq_cpu.cpp) against a double reference; needs a GPU, no model
       # both test .cpp files launch kernels, so they compile as HIP on the AMD backend and as CUDA on the NVIDIA one
@@ -158,6 +162,9 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
       add_executable(ds4_placement_test tests/dsv41/ds4_placement_test.cpp)
       target_include_directories(ds4_placement_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/dsv41_mi50)
       target_compile_features(ds4_placement_test PRIVATE cxx_std_17)
+      add_executable(ds4_prompt_reuse_test tests/dsv41/ds4_prompt_reuse_test.cpp)
+      target_include_directories(ds4_prompt_reuse_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/dsv41_mi50)
+      target_compile_features(ds4_prompt_reuse_test PRIVATE cxx_std_17)
       add_executable(ds4_pool_test tests/dsv41/ds4_pool_test.cpp)
       target_include_directories(ds4_pool_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/dsv41_mi50)
       target_compile_features(ds4_pool_test PRIVATE cxx_std_17)

@@ -314,6 +314,10 @@ void moe_sort(const int* idx, int T, int k, const int* vs, int n_vs, int* bounds
 /// acc[t] += w[t][i] * y[pos[t][i] - r0] for each pick of t (in pick order) whose sorted row is in [r0, r1).
 void moe_combine(float* acc, const float* y, const int* pos, const float* w, int T, int k, int r0, int r1, int dim,
                  cudaStream_t s);
+/// Same pick order and arithmetic for a small subset of rows. row_tok and pos are the full outputs of moe_sort,
+/// while y starts at sorted row r0. Tokens outside the subset keep their accumulator bits untouched.
+void moe_combine_sparse(float* acc, const float* y, const int* pos, const int* row_tok, const float* w, int T, int k,
+                        int r0, int r1, int dim, cudaStream_t s);
 /// rows[t][0] = 1, the rest 0 (the first layer's pre-mix: stream 0).
 void init_pre(float* pre, int T, cudaStream_t s);
 

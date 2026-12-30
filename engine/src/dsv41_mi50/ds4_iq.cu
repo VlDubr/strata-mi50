@@ -770,7 +770,7 @@ __global__ void __launch_bounds__(kThreads) set_kernel(const SetArgs a) {
     load_tab<T>(tab);
     const int nr = min(RM, hi - r0);
     const int c0 = blockIdx.y * BN;
-    const uint8_t* blob = a.wbase + (size_t) e * a.stride;
+    const uint8_t* blob = a.blobs ? a.blobs[e] : a.wbase + (size_t) e * a.stride;
     const int K = GATE_UP ? a.n_embd : a.n_ff;
     const size_t rb = row_bytes_t<T>(K);
     const int tid = (int) threadIdx.x;
@@ -862,7 +862,7 @@ __global__ void __launch_bounds__(kThreads) set_tc_kernel(const SetArgs a) {
     load_tab<T>(tab);
     const int nr = min(BM, hi - r0);
     const int c0 = blockIdx.y * BN;
-    const uint8_t* blob = a.wbase + (size_t) e * a.stride;
+    const uint8_t* blob = a.blobs ? a.blobs[e] : a.wbase + (size_t) e * a.stride;
     const int K = GATE_UP ? a.n_embd : a.n_ff;
     const size_t rb = row_bytes_t<T>(K);
     const int tid = (int) threadIdx.x, warp = tid >> 5;
@@ -1010,7 +1010,7 @@ __device__ __forceinline__ void light_item(const SetArgs& a, const int8_t* __res
     const int lo = a.bounds[e] - a.row0, ne = a.bounds[e + 1] - a.bounds[e];
     if (ne <= 0 || ne > NE || row >= N) return;   // (ne: uniform, the tiles take an expert of more rows)
     const size_t rb = row_bytes_t<T>(K);
-    const uint8_t* blob = a.wbase + (size_t) e * a.stride;
+    const uint8_t* blob = a.blobs ? a.blobs[e] : a.wbase + (size_t) e * a.stride;
     const size_t q0 = (size_t) e * kLightRows;
     const uint8_t* w0 = blob + a.tr[GATE_UP ? 0 : 2] + (size_t) row * rb;
     const uint8_t* w1 = blob + a.tr[1] + (size_t) row * rb;
@@ -1074,7 +1074,7 @@ __global__ void __launch_bounds__(kThreads) light_kernel_rows(const SetArgs a, c
     const int K = GATE_UP ? a.n_embd : a.n_ff, N = GATE_UP ? a.n_ff : a.n_embd, nsb = K / 32;
     const int row = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
     if (row >= N) return;
-    const uint8_t* blob = a.wbase + (size_t) e * a.stride;
+    const uint8_t* blob = a.blobs ? a.blobs[e] : a.wbase + (size_t) e * a.stride;
     const size_t rb = row_bytes_t<T>(K);
     const uint8_t* w0 = blob + a.tr[GATE_UP ? 0 : 2] + (size_t) row * rb;
     const uint8_t* w1 = blob + a.tr[1] + (size_t) row * rb;
@@ -1207,6 +1207,7 @@ static int win_ne_cap() {
 }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_iq_hip_mi50.inc"
+#include "ds4_iq_hip_prompt.inc"
 #endif
 template <int T>
 void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
@@ -1249,6 +1250,18 @@ void dn_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     else launch_dn<T, 16>(a, groups, s);
 }
 #include "ds4_iq_hip.inc"
+template <int T, bool GU, int RM>
+void launch_set_tile(const SetArgs& a, dim3 grid, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr ((GU && (T == kIQ2_XXS || T == kIQ2_XS)) || (!GU && T == kQ3_K)) {
+        if (a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::tile_mode() & (GU ? 1 : 2))) {
+            strata_ds4_launch(mi50_iq::prompt_tile<T, GU, RM>, grid, kThreads, 0, s, a);
+            return;
+        }
+    }
+#endif
+    strata_ds4_launch(set_kernel<T, GU, RM>, grid, kThreads, 0, s, a);
+}
 template <int T, bool GU>
 void launch_set(const SetArgs& a, dim3 grid, cudaStream_t s) {
 #if defined(STRATA_USE_HIP)
@@ -1267,7 +1280,7 @@ void launch_set(const SetArgs& a, dim3 grid, cudaStream_t s) {
     }
     if (a.max_rows <= 32) {   // exact FP32 32-row intermediate tile (halves FMA work vs 64-row tile for 17..32 rows)
         grid.x = 1;
-        strata_ds4_launch(set_kernel<T, GU, 32>, grid, kThreads, 0, s, a);
+        launch_set_tile<T, GU, 32>(a, grid, s);
         return;
     }
     if (a.skip_le < 32 && (a.skip_ge == 0 || a.skip_ge > 33)) {
@@ -1276,13 +1289,13 @@ void launch_set(const SetArgs& a, dim3 grid, cudaStream_t s) {
         mid.skip_ge = a.skip_ge > 0 ? std::min(a.skip_ge, 33) : 33;
         dim3 gmid = grid;
         gmid.x = 1;
-        strata_ds4_launch(set_kernel<T, GU, 32>, gmid, kThreads, 0, s, mid);
+        launch_set_tile<T, GU, 32>(mid, gmid, s);
         SetArgs big = a;
         big.skip_le = std::max(a.skip_le, 32);
-        strata_ds4_launch(set_kernel<T, GU>, grid, kThreads, 0, s, big);
+        launch_set_tile<T, GU, BM>(big, grid, s);
         return;
     }
-    strata_ds4_launch(set_kernel<T, GU>, grid, kThreads, 0, s, a);
+    launch_set_tile<T, GU, BM>(a, grid, s);
 }
 // the light sets' int8 rows, per stream (kLightMaxExp kLightRows rows of k)
 struct LightBuf {
@@ -1320,6 +1333,15 @@ bool light_on() {   // STRATA_DS4_NO_LIGHT=1: every set through the GEMM tiles
 template <int T, bool GU>
 void launch_light(const SetArgs& a, const LightBuf& b, cudaStream_t s) {
     const int tiles = ((GU ? a.n_ff : a.n_embd) + kWarps - 1) / kWarps;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr ((GU && (T == kIQ2_XXS || T == kIQ2_XS)) || (!GU && T == kQ3_K)) {
+        if (a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::prompt_mode() & (GU ? 1 : 2))) {
+            const dim3 grid(tiles, a.n_exp);
+            strata_ds4_launch(mi50_iq::prompt_light<T, GU, 8>, grid, kThreads, 0, s, a, b.q, b.d);
+            return;
+        }
+    }
+#endif
     if (a.max_rows <= 4) {   // few rows: work items round a persistent grid (the codebook per block is then the cost)
         if constexpr (kPersist<T>)
             strata_ds4_launch(light_kernel<T, 4, GU>, items_grid<T>(a.n_exp * tiles, resident_ctas<light_kernel<T, 4, GU>>()), kThreads, 0, s, a, b.q, b.d);

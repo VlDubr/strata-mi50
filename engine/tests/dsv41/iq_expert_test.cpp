@@ -5,6 +5,7 @@
 // must equal ggml's weights times the same activations.
 //   iq_expert_test [--type 16,17,18,21,22,23,29] [--bench] [--iq256 0|1]
 //   ds4_iq_test --bench-mi50 [--dump ref | --cmp ref]
+//   ds4_iq_test --bench-mi50-prompt [--dump ref | --cmp ref]
 #include "../../src/dsv41_mi50/ds4_gguf_cpu.hpp"
 #include "../../src/dsv41_mi50/ds4_iq.cuh"
 
@@ -161,11 +162,102 @@ static void bits(const char* what, int type, const void* p, size_t bytes) {
         ++g_cmp_bad;
     }
 }
-// Run twice with DS4_WIN_NE=2, first DS4_MI50_IQ=0 --dump ref, then DS4_MI50_IQ=3 --cmp ref.
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// Run --bench-mi50-prompt --dump ref with DS4_MI50_PROMPT=0 DS4_MI50_TILES=0,
+// then --bench-mi50-prompt --cmp ref with either or both flags set to 3.
+// Same real mixed formats as bench_mi50, but through chunked prefill.
+// Empty experts, odd Q8 tails, a nonzero row0 and the Q8/FP32 cutoff are
+// deliberate. Down consumes independent F16 input so each operator is isolated.
+static void bench_mi50_prompt(int type, const uint8_t* data, size_t gu, size_t blob) {
+    constexpr int E = 5120, FF = 2304, NG = 7, T = 128, capacity = 384;
+    std::mt19937_64 rng(687 + type);
+    std::vector<float> x(T * E);
+    std::vector<uint16_t> h(capacity * FF);
+    std::vector<int> idx(capacity);
+    for (auto& v : x) v = ((int) (rng() % 8192) - 4096) * (1.f / 16384);
+    for (auto& v : h) v = f2h(((int) (rng() % 8192) - 4096 + 0.5f) * (1.f / 4096));
+    for (auto& v : idx) v = (int) (rng() % T);
+    auto* dx = up(x);
+    auto* dh = up(h);
+    auto* di = up(idx);
+    std::vector<uintptr_t> addresses(NG);
+    for (int e = 0; e < NG; ++e) addresses[e] = reinterpret_cast<uintptr_t>(data + e * blob);
+    auto* da = up(addresses);
+    iq::SetArgs a{};
+    a.wbase = data; a.stride = blob; a.tr[1] = gu; a.tr[2] = 2 * gu;
+    a.n_embd = E; a.n_ff = FF; a.n_exp = NG; a.row0 = 19; a.limit = 10.f;
+    a.tg = type; a.td = iq::kQ3_K; a.xf = dx; a.xh = dh; a.idx = di;
+    CK(hipMalloc(&a.h, capacity * FF * sizeof(uint16_t)));
+    CK(hipMalloc(&a.y, capacity * E * sizeof(float)));
+    hipEvent_t t0, t1;
+    CK(hipEventCreate(&t0)); CK(hipEventCreate(&t1));
+    const int cases[][NG] = {{0, 1, 2, 3, 4, 0, 1}, {1, 0, 3, 4, 5, 7, 8}, {0, 1, 3, 6, 9, 13, 16},
+                             {0, 1, 4, 7, 12, 16, 17}, {0, 3, 16, 17, 26, 31, 32}, {0, 17, 32, 33, 63, 64, 65}};
+    for (const auto& rows : cases) {
+        std::vector<int> bounds{a.row0};
+        for (int n : rows) bounds.push_back(bounds.back() + n);
+        const int count = bounds.back() - a.row0;
+        a.max_rows = *std::max_element(rows, rows + NG);
+        auto* db = up(bounds);
+        a.bounds = db;
+        for (int down : {0, 1}) {
+            const char* op = down ? "prompt_down" : "prompt_gate";
+            a.ldo = down ? E : FF; a.ldx = down ? FF : E;
+            const size_t size = (size_t) count * a.ldo * (down ? sizeof(float) : sizeof(uint16_t));
+            auto* dst = down ? (uint8_t*) a.y : (uint8_t*) a.h;
+            CK(hipMemset(dst, 0xff, size));
+            auto launch = [&] {
+                if (!(down ? iq::set_down(a, 0) : iq::set_gate_up(a, 0))) {
+                    std::printf("MI50 %s refused\n", op); std::exit(2);
+                }
+            };
+            for (int i = 0; i < 3; ++i) launch();
+            std::vector<float> us(5);
+            for (float& sample : us) {
+                CK(hipEventRecord(t0));
+                for (int i = 0; i < 10; ++i) launch();
+                CK(hipEventRecord(t1)); CK(hipEventSynchronize(t1));
+                CK(hipEventElapsedTime(&sample, t0, t1));
+                sample *= 100.f;
+            }
+            std::sort(us.begin(), us.end());
+            auto out = down_(dst, size);
+            unsigned long long hash = 14695981039346656037ull;
+            for (size_t i = 0; i < size; i += down ? 4 : 2) {
+                uint32_t word = 0; std::memcpy(&word, &out[i], down ? 4 : 2);
+                const uint32_t mask = down ? 0x7f800000u : 0x7c00u;
+                if ((word & mask) == mask) {
+                    std::printf("MI50 %s invalid output at byte %zu\n", op, i); std::exit(1);
+                }
+                hash = (hash ^ word) * 1099511628211ull;
+            }
+            bits(op, type, out.data(), size);
+            // A mixed batch uses an address table. Poison the fallback
+            // stride to detect any kernel that ignores this table.
+            a.blobs = reinterpret_cast<const uint8_t* const*>(da);
+            a.stride = 0;
+            CK(hipMemset(dst, 0xff, size));
+            launch();
+            if (down_(dst, size) != out) {
+                std::printf("MI50 %s indirect address mismatch\n", op);
+                std::exit(1);
+            }
+            a.blobs = nullptr;
+            a.stride = blob;
+            std::printf("MI50 %s/Q3_K max_rows=%d rows=%d %s hash=%016llx median_us=%.2f\n",
+                        iq::name(type), a.max_rows, count, op, hash, us[2]);
+        }
+        CK(hipFree(db));
+    }
+    CK(hipEventDestroy(t0)); CK(hipEventDestroy(t1));
+    CK(hipFree(da));
+    CK(hipFree(dx)); CK(hipFree(dh)); CK(hipFree(di)); CK(hipFree(a.h)); CK(hipFree(a.y));
+}
+
+// Run --bench-mi50 with DS4_WIN_NE=2, first DS4_MI50_IQ=0 --dump ref, then DS4_MI50_IQ=3 --cmp ref.
 // Five routed experts per token. In the two-token case three experts are shared and four
 // have one entry. Use independent Q8 inputs for down to isolate it from gate/up rounding.
-#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-static void bench_mi50(int type) {
+static void bench_mi50(int type, bool prompt) {
     constexpr int E = 5120, FF = 2304, M = 5, NG = 7, slots = 16;
     const size_t gu = FF * iq::row_bytes(type, E), dn = E * iq::row_bytes(iq::kQ3_K, FF);
     const size_t blob = 2 * gu + dn;
@@ -181,6 +273,11 @@ static void bench_mi50(int type) {
         }
     }
     auto* data = up(weights);
+    if (prompt) {
+        bench_mi50_prompt(type, data, gu, blob);
+        CK(hipFree(data));
+        return;
+    }
     std::vector<unsigned long long> ptrs(NG);
     for (int g = 0; g < NG; ++g) ptrs[g] = (unsigned long long) (data + g * blob);
     auto* ptr = up(ptrs);
@@ -421,11 +518,13 @@ static void bench_light(int type, int nexp, int rows, bool tiles = false) {
 }
 
 int main(int argc, char** argv) {
-    bool mi50 = false;
+    bool mi50 = false, mi50_prompt = false;
     std::vector<int> types = {16, 17, 22, 18, 21, 23, 29};
     std::vector<int> devs;
     for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--bench-mi50") {
+        if (std::string(argv[i]) == "--bench-mi50-prompt") {
+            mi50_prompt = true;
+        } else if (std::string(argv[i]) == "--bench-mi50") {
             mi50 = true;
         } else if (std::string(argv[i]) == "--bench-tiles") {   // [types] [n_exp] [rows list]: the prompt sets' tensor-core tiles
             std::vector<int> bt, rl = {32, 128};
@@ -471,12 +570,12 @@ int main(int argc, char** argv) {
         }
     }
     int fails = 0;
-    if (mi50) {
+    if (mi50 || mi50_prompt) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
         if ((g_dump && g_cmp) || devs.size() > 1) return 2;
         if (!devs.empty()) CK(hipSetDevice(devs[0]));
-        bench_mi50(iq::kIQ2_XXS);
-        bench_mi50(iq::kIQ2_XS);
+        bench_mi50(iq::kIQ2_XXS, mi50_prompt);
+        bench_mi50(iq::kIQ2_XS, mi50_prompt);
         if (g_dump && (std::ferror(g_dump) || std::fclose(g_dump))) return 2;
         if (g_cmp) {
             if (std::fgetc(g_cmp) != EOF || std::ferror(g_cmp)) ++g_cmp_bad;

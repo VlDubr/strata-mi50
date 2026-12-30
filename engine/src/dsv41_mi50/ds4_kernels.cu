@@ -2311,6 +2311,33 @@ __global__ void moe_combine_kernel(float* acc, const float* __restrict__ y, cons
     if (any) acc[(size_t) t * dim + e] = a;
 }
 
+#if !defined(STRATA_METAL)
+// A streamed set can have only a handful of picks among hundreds of tokens. Visit just its sorted rows.
+// Several of them may name the same token. Its first matching pick (in router order, not sorted order)
+// owns the entire reduction, so even the initial acc load is exclusive to that row.
+__global__ void moe_combine_sparse_kernel(float* acc, const float* __restrict__ y, const int* __restrict__ pos,
+                                         const int* __restrict__ row_tok, const float* __restrict__ w,
+                                         int T, int k, int r0, int r1, int dim) {
+    const int e = blockIdx.x * blockDim.x + threadIdx.x;
+    const int row = r0 + (int) blockIdx.y, t = row_tok[row];
+    if (e >= dim || (unsigned) t >= (unsigned) T) return;
+    const size_t p = (size_t) t * kPicks, dst = (size_t) t * dim + e;
+    float a = 0.0f;
+    bool owner = false;
+    for (int i = 0; i < k; ++i) {
+        const int r = pos[p + i];
+        if (r < r0 || r >= r1) continue;
+        if (!owner) {
+            if (r != row) return;
+            a = acc[dst];
+            owner = true;
+        }
+        a = __fmaf_rn(w[p + i], y[(size_t) (r - r0) * dim + e], a);
+    }
+    if (owner) acc[dst] = a;
+}
+#endif
+
 int cdiv(int a, int b) { return (a + b - 1) / b; }
 
 }  // namespace
@@ -2636,6 +2663,21 @@ void moe_combine(float* acc, const float* y, const int* pos, const float* w, int
 #endif
         strata_ds4_launch(moe_combine_kernel, dim3(cdiv(dim, kThreads), T), kThreads, 0, s, acc, y, pos, w, k, r0, r1, dim);
     }
+}
+
+void moe_combine_sparse(float* acc, const float* y, const int* pos, const int* row_tok, const float* w, int T, int k,
+                        int r0, int r1, int dim, cudaStream_t s) {
+    if (r1 <= r0 || T <= 0 || dim <= 0 || k <= 0) return;
+#if !defined(STRATA_METAL)
+    if (r1 - r0 <= 65535) {   // grid.y can be smaller than a whole chunk's T * k
+        strata_ds4_launch(moe_combine_sparse_kernel, dim3(cdiv(dim, kThreads), r1 - r0), kThreads, 0, s,
+                          acc, y, pos, row_tok, w, T, k, r0, r1, dim);
+        return;
+    }
+#else
+    (void) row_tok;
+#endif
+    moe_combine(acc, y, pos, w, T, k, r0, r1, dim, s);
 }
 
 void gemv_f16(const uint16_t* W, const float* x, int n, int k, int T, float alpha, float* y, cudaStream_t s) {
