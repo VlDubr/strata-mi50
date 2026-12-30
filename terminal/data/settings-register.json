@@ -13486,6 +13486,62 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DS4_PROMPT_BATCH",
+   "backends": [
+    "hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/dsv41_mi50/ds4_main.cpp",
+     "line": 2069,
+     "backend": "hip",
+     "fn": "env_count"
+    }
+   ],
+   "parse": "flag",
+   "default_state": "off",
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "",
+   "note": "Set to 1 to pipeline fresh DeepSeek prompts on four MI50s. Requires static expert placement, no drafter and parallel slots.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
+   "name": "STRATA_DS4_PROMPT_BATCH_MS",
+   "backends": [
+    "hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/dsv41_mi50/ds4_main.cpp",
+     "line": 2072,
+     "backend": "hip",
+     "fn": "getenv"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "50",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "",
+   "note": "Collection window in milliseconds for STRATA_DS4_PROMPT_BATCH on four MI50s. Default 50, range 0 to 250. Zero groups only requests already queued.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DS4_PROMPT_SKIP",
    "backends": [
     "cuda-hip"
