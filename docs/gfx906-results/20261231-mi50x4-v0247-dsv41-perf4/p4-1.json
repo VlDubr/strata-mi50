@@ -1,0 +1,1 @@
+{"gpu":true,"label":"p4reuse","bin":"p4","env":{"DS4_PROMPT_COALESCE":"1","DS4_PROMPT_OVERLAP":"1","DS4_PROMPT_SPARSE":"1","DS4_PROMPT_REUSE":"24"},"check":true}

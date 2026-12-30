@@ -1,0 +1,445 @@
+board=0
+T=17 k=5 dim=257 rows=[21,21) bit-identical
+T=17 k=1 dim=257 rows=[16,17) bit-identical
+T=37 k=5 dim=513 rows=[7,10) bit-identical
+T=681 k=5 dim=5120 rows=[1307,1339) bit-identical
+T=127 k=6 dim=259 rows=[1,58) bit-identical
+T=19 k=8 dim=129 rows=[0,152) bit-identical
+T=8193 k=8 dim=1 rows=[0,65544) bit-identical
+prompt=0 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.05
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=176.27
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=210.77
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=265.44
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=336.18
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=386.43
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1217.17
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=655.25
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2184.63
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=971.11
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5554.22
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2702.02
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.47
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=176.35
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=231.07
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=265.63
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=332.91
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=386.61
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1187.27
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=655.55
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2137.17
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=970.67
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5545.71
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2702.68
+prompt=3 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=108.91
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=139.07
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.39
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=237.14
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=293.50
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=369.86
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1172.07
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=627.51
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2161.56
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=954.96
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5553.42
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2702.90
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.26
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=138.98
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.16
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=237.01
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=311.60
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=369.63
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1157.30
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=627.54
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2122.12
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=954.15
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5547.50
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2702.98
+MI50 compare: 24 buffers, 0 errors
+prompt=0 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.19
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=176.34
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=211.09
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=265.60
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=336.34
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=386.82
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=842.37
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=568.45
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1404.90
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=737.92
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4181.08
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2333.33
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.57
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=176.35
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=230.75
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=265.39
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=332.85
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=387.07
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=847.14
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=568.70
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1413.22
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=737.75
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4199.82
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2332.39
+MI50 compare: 24 buffers, 0 errors
+prompt=3 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=108.86
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=138.99
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.09
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=237.02
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=296.26
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=369.63
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=795.87
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=540.62
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1381.76
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=721.47
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4180.31
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2333.43
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.33
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=138.98
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.26
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=237.17
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=313.25
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=369.84
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=818.64
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=541.04
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1397.97
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=721.31
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4199.50
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2332.87
+MI50 compare: 24 buffers, 0 errors
+board=1
+T=17 k=5 dim=257 rows=[21,21) bit-identical
+T=17 k=1 dim=257 rows=[16,17) bit-identical
+T=37 k=5 dim=513 rows=[7,10) bit-identical
+T=681 k=5 dim=5120 rows=[1307,1339) bit-identical
+T=127 k=6 dim=259 rows=[1,58) bit-identical
+T=19 k=8 dim=129 rows=[0,152) bit-identical
+T=8193 k=8 dim=1 rows=[0,65544) bit-identical
+prompt=0 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.35
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=176.91
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=211.28
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=267.26
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=337.70
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=389.46
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1219.46
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=656.96
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2190.72
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=974.72
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5569.27
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2711.01
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.89
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=177.60
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=231.84
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=267.09
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=333.76
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=389.55
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1188.94
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=657.86
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2143.31
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=974.94
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5558.24
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2710.10
+prompt=3 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=109.18
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=140.69
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.73
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=239.30
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=293.97
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=372.98
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1173.55
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=631.79
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2167.41
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=959.18
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5569.03
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2713.95
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.65
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=140.56
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.83
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=239.92
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=308.42
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=374.24
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1159.44
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=631.04
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2128.05
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=958.98
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5556.39
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2709.62
+MI50 compare: 24 buffers, 0 errors
+prompt=0 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.48
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=177.65
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=211.49
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=268.18
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=337.95
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=389.46
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=844.74
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=570.77
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1410.37
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=738.93
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4192.32
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2338.75
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.66
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=177.65
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=231.92
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=267.28
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=333.86
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=389.65
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=853.26
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=571.14
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1417.01
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=739.30
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4213.09
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2339.27
+MI50 compare: 24 buffers, 0 errors
+prompt=3 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=109.23
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=140.59
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.81
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=239.76
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=294.05
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=372.88
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=796.86
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=544.30
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1387.63
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=722.80
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4192.91
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2339.09
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.68
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=140.18
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.82
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=239.31
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=308.54
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=373.49
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=820.35
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=543.92
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1402.03
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=723.09
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4212.40
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2339.46
+MI50 compare: 24 buffers, 0 errors
+board=2
+T=17 k=5 dim=257 rows=[21,21) bit-identical
+T=17 k=1 dim=257 rows=[16,17) bit-identical
+T=37 k=5 dim=513 rows=[7,10) bit-identical
+T=681 k=5 dim=5120 rows=[1307,1339) bit-identical
+T=127 k=6 dim=259 rows=[1,58) bit-identical
+T=19 k=8 dim=129 rows=[0,152) bit-identical
+T=8193 k=8 dim=1 rows=[0,65544) bit-identical
+prompt=0 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=125.20
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=178.75
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=212.93
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=269.12
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=339.38
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=392.27
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1225.14
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=661.97
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2207.71
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=983.07
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5613.84
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2737.09
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=124.75
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=178.85
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=233.25
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=269.15
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=336.02
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=392.03
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1196.48
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=662.70
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2160.99
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=983.17
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5603.41
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2735.60
+prompt=3 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=110.34
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=140.90
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=191.44
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=240.54
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=297.31
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=375.26
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1181.30
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=635.66
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2183.59
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=966.43
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5614.66
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2737.91
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=121.02
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=140.88
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=203.04
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=240.66
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=311.74
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=375.41
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1166.78
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=635.62
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2146.45
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=966.99
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5605.68
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2737.41
+MI50 compare: 24 buffers, 0 errors
+prompt=0 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=125.22
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=178.83
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=213.10
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=269.30
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=339.12
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=391.89
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=851.07
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=575.47
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1416.77
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=747.62
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4234.93
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2364.85
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=124.83
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=178.69
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=233.14
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=269.02
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=335.90
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=392.43
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=859.25
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=574.61
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1425.15
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=748.21
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4253.96
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2364.39
+MI50 compare: 24 buffers, 0 errors
+prompt=3 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=110.42
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=140.90
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=191.66
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=240.62
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=299.09
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=375.25
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=804.13
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=547.57
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1393.14
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=736.32
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4236.98
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2364.69
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=120.72
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=140.90
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=202.80
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=240.53
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=311.89
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=375.46
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=827.73
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=547.66
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1409.25
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=731.46
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4258.18
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2365.17
+MI50 compare: 24 buffers, 0 errors
+board=3
+T=17 k=5 dim=257 rows=[21,21) bit-identical
+T=17 k=1 dim=257 rows=[16,17) bit-identical
+T=37 k=5 dim=513 rows=[7,10) bit-identical
+T=681 k=5 dim=5120 rows=[1307,1339) bit-identical
+T=127 k=6 dim=259 rows=[1,58) bit-identical
+T=19 k=8 dim=129 rows=[0,152) bit-identical
+T=8193 k=8 dim=1 rows=[0,65544) bit-identical
+prompt=0 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.16
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=176.64
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=211.20
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=265.90
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=336.54
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=387.17
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1217.94
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=655.38
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2186.67
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=972.58
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5557.59
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2703.54
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.41
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=176.64
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=231.06
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=265.81
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=332.99
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=387.65
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1187.57
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=656.22
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2138.93
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=972.30
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5545.23
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2705.15
+prompt=3 tiles=0
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=109.01
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=139.07
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.31
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=237.63
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=293.89
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=370.19
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=1172.96
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=629.14
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=2162.94
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=956.34
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=5556.87
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2704.94
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.42
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=139.15
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.45
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=237.54
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=308.00
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=370.35
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=1158.14
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=628.78
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=2123.18
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=956.27
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=5547.09
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2707.18
+MI50 compare: 24 buffers, 0 errors
+prompt=0 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=124.27
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=176.54
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=211.14
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=266.14
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=336.50
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=387.94
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=843.47
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=569.97
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1407.17
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=738.32
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4184.87
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2334.75
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=123.65
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=176.70
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=231.36
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=266.26
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=333.34
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=387.42
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=850.62
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=568.64
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1414.13
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=738.50
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4207.49
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2334.47
+MI50 compare: 24 buffers, 0 errors
+prompt=3 tiles=3
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_gate hash=0a04f0bad9489a67 median_us=108.98
+MI50 IQ2_XXS/Q3_K max_rows=4 rows=11 prompt_down hash=062e5432498fecb1 median_us=139.34
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_gate hash=07e3d6dbdeb3b9f3 median_us=189.46
+MI50 IQ2_XXS/Q3_K max_rows=8 rows=28 prompt_down hash=7757fc26f989064c median_us=237.97
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_gate hash=83c049057eb5dfdc median_us=293.95
+MI50 IQ2_XXS/Q3_K max_rows=16 rows=48 prompt_down hash=92087b9cc512dea2 median_us=370.53
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_gate hash=7240e90bb6aeee6c median_us=796.32
+MI50 IQ2_XXS/Q3_K max_rows=17 rows=57 prompt_down hash=82b36fdbfdf7165e median_us=541.84
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_gate hash=98d46b0cfe8a7b00 median_us=1383.10
+MI50 IQ2_XXS/Q3_K max_rows=32 rows=125 prompt_down hash=5bf8822a4de3c888 median_us=721.41
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_gate hash=f966b0d2ce40d910 median_us=4181.46
+MI50 IQ2_XXS/Q3_K max_rows=65 rows=274 prompt_down hash=64c1661974845b71 median_us=2335.12
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_gate hash=c7ef4c284e0f0eaa median_us=119.55
+MI50 IQ2_XS/Q3_K max_rows=4 rows=11 prompt_down hash=51f1e64c3504241d median_us=139.10
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_gate hash=d89870ae0e08f5b8 median_us=200.53
+MI50 IQ2_XS/Q3_K max_rows=8 rows=28 prompt_down hash=d5191ab7dd428528 median_us=237.50
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_gate hash=21c327cac4a5a8ae median_us=308.18
+MI50 IQ2_XS/Q3_K max_rows=16 rows=48 prompt_down hash=0d930f409d5a3a3a median_us=370.53
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_gate hash=901d54c12fd39ed6 median_us=819.49
+MI50 IQ2_XS/Q3_K max_rows=17 rows=57 prompt_down hash=a458ad3cf045ca10 median_us=541.90
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_gate hash=13aa023027a99f9b median_us=1399.33
+MI50 IQ2_XS/Q3_K max_rows=32 rows=125 prompt_down hash=ebf1874044d225b4 median_us=722.35
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_gate hash=7dce2823183fb5f4 median_us=4202.55
+MI50 IQ2_XS/Q3_K max_rows=65 rows=274 prompt_down hash=94b0cca6bb7942a3 median_us=2335.31
+MI50 compare: 24 buffers, 0 errors
+ds4 prompt reuse: passed

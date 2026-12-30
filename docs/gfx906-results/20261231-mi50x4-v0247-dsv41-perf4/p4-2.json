@@ -1,0 +1,1 @@
+{"label":"p4fast","bin":"p4","env":{"DS4_PROMPT_COALESCE":"1","DS4_PROMPT_OVERLAP":"1","DS4_PROMPT_SPARSE":"1","DS4_PROMPT_REUSE":"24","DS4_MI50_PROMPT":"3","DS4_MI50_TILES":"3"},"check":true,"extra_test":true}

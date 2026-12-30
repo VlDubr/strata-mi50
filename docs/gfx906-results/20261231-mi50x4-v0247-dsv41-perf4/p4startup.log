@@ -1,0 +1,8 @@
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 33.3 s
+ds4: the copied experts pinned in 9.9 s (read-only): the prompt path DMAs them in place
+ds4: prompt reuse 40 slots per layer, 18255052800 bytes pinned and copied once at load
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.45 GB (2680 of 3840 in VRAM), caches 0.69 GB, 596 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2634 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2628 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: 4717 routed experts on the CPU lane (53.9 GB): 4717 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
