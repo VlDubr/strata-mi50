@@ -1,0 +1,5 @@
+ds4 serve: stopped while reading the prompt of 5558 tokens, after 7896 ms
+maya ds4 serve: request 137: prompt 185 tokens = 0 reused + 185 read in 7901 ms (23.4 tok/s), 3 generated in 98 ms (30.75 tok/s, 3 conversations running; drafts 0 of 0 kept)
+maya ds4 serve: request 138: prompt 292 tokens = 0 reused + 292 read in 7900 ms (37.0 tok/s), 3 generated in 96 ms (31.25 tok/s, 2 conversations running; drafts 0 of 0 kept)
+maya ds4 serve: request 139: prompt 239 tokens = 0 reused + 239 read in 7900 ms (30.3 tok/s), 3 generated in 95 ms (31.70 tok/s, 1 conversations running; drafts 0 of 0 kept)
+maya ds4 serve: request 141: prompt 5558 tokens = 0 reused + 5558 read in 17539 ms (316.9 tok/s), 3 generated in 81 ms (37.18 tok/s, 1 conversations running; drafts 0 of 0 kept)

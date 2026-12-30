@@ -1,0 +1,44 @@
+ds4: prompt reuse 40 slots per layer, 18255052800 bytes pinned and copied once at load
+ds4: prompt path: the chunked pass from 96 tokens, windows of 16 below
+ds4 batch transfers, CUDA0: requests 4, H2D 17699051520 bytes, 1575 copies, 1012 local hits, 470 fills, 470 restores
+ds4 batch transfers, CUDA1: requests 4, H2D 27414650880 bytes, 2396 copies, 1416 local hits, 555 fills, 555 restores
+ds4 batch transfers, CUDA2: requests 4, H2D 34743859200 bytes, 2987 copies, 1318 local hits, 610 fills, 610 restores
+ds4 batch transfers, CUDA3: requests 4, H2D 28987361280 bytes, 2509 copies, 1014 local hits, 555 fills, 555 restores
+ds4 prompt batch: 4 requests, 7995 tokens, completed
+ds4 batch transfers, CUDA0: requests 3, H2D 5674106880 bytes, 504 copies, 297 local hits, 206 fills, 206 restores
+ds4 batch transfers, CUDA1: requests 3, H2D 11730954240 bytes, 1025 copies, 583 local hits, 362 fills, 362 restores
+ds4 batch transfers, CUDA2: requests 3, H2D 11441203200 bytes, 985 copies, 497 local hits, 339 fills, 339 restores
+ds4 batch transfers, CUDA3: requests 3, H2D 9767393280 bytes, 847 copies, 400 local hits, 307 fills, 307 restores
+ds4 prompt batch: 3 requests, 4925 tokens, completed
+ds4 serve: stopped while reading the prompt of 2278 tokens, after 9514 ms
+forward_chunks n 2278 nc 3 per 760 yoco -1 keep 0 skip_rows 0 (after 0, first point at row 1766)
+ds4 prompt transfers, CUDA0: tokens 2278, H2D 5034885120 bytes, 448 copies, 0 local hits, 0 fills, 0 restores
+ds4 prompt transfers, CUDA1: tokens 2278, H2D 9159966720 bytes, 800 copies, 0 local hits, 0 fills, 0 restores
+ds4 prompt transfers, CUDA2: tokens 2278, H2D 8892149760 bytes, 766 copies, 0 local hits, 0 fills, 0 restores
+ds4 prompt transfers, CUDA3: tokens 2278, H2D 6472488960 bytes, 559 copies, 0 local hits, 0 fills, 0 restores
+forward_chunks n 2543 nc 4 per 636 yoco -1 keep 0 skip_rows 0 (after 0, first point at row 2031)
+ds4 prompt transfers, CUDA0: tokens 2543, H2D 5158932480 bytes, 458 copies, 283 local hits, 155 fills, 155 restores
+ds4 prompt transfers, CUDA1: tokens 2543, H2D 11458990080 bytes, 1002 copies, 494 local hits, 263 fills, 263 restores
+ds4 prompt transfers, CUDA2: tokens 2543, H2D 9628600320 bytes, 829 copies, 450 local hits, 231 fills, 231 restores
+ds4 prompt transfers, CUDA3: tokens 2543, H2D 8213299200 bytes, 712 copies, 349 local hits, 194 fills, 194 restores
+ds4 batch transfers, CUDA0: requests 2, H2D 8394762240 bytes, 745 copies, 793 local hits, 284 fills, 284 restores
+ds4 batch transfers, CUDA1: requests 2, H2D 19425024000 bytes, 1703 copies, 1212 local hits, 414 fills, 414 restores
+ds4 batch transfers, CUDA2: requests 2, H2D 15545180160 bytes, 1340 copies, 1051 local hits, 376 fills, 376 restores
+ds4 batch transfers, CUDA3: requests 2, H2D 14018457600 bytes, 1214 copies, 843 local hits, 325 fills, 325 restores
+ds4 prompt batch: 2 requests, 5088 tokens, completed
+ds4 batch transfers, CUDA0: requests 8, H2D 21806346240 bytes, 1934 copies, 3673 local hits, 692 fills, 692 restores
+ds4 batch transfers, CUDA1: requests 8, H2D 63952220160 bytes, 5606 copies, 5416 local hits, 1173 fills, 1173 restores
+ds4 batch transfers, CUDA2: requests 8, H2D 54203258880 bytes, 4671 copies, 4768 local hits, 1183 fills, 1183 restores
+ds4 batch transfers, CUDA3: requests 8, H2D 46734243840 bytes, 4035 copies, 3944 local hits, 1017 fills, 1017 restores
+ds4 prompt batch: 8 requests, 20349 tokens, completed
+ds4 batch transfers, CUDA0: requests 4, H2D 9133793280 bytes, 812 copies, 1217 local hits, 314 fills, 314 restores
+ds4 batch transfers, CUDA1: requests 4, H2D 21475952640 bytes, 1877 copies, 2116 local hits, 512 fills, 512 restores
+ds4 batch transfers, CUDA2: requests 4, H2D 25067151360 bytes, 2164 copies, 1801 local hits, 564 fills, 564 restores
+ds4 batch transfers, CUDA3: requests 4, H2D 19879649280 bytes, 1716 copies, 1518 local hits, 470 fills, 470 restores
+ds4 prompt batch: 4 requests, 13108 tokens, completed
+ds4 serve: stopped while reading the prompt of 4237 tokens, after 25194 ms
+forward_chunks n 4237 nc 6 per 707 yoco -1 keep 0 skip_rows 0 (after 0, first point at row 3725)
+ds4 prompt transfers, CUDA0: tokens 4237, H2D 5208053760 bytes, 463 copies, 456 local hits, 172 fills, 172 restores
+ds4 prompt transfers, CUDA1: tokens 4237, H2D 11509401600 bytes, 1005 copies, 895 local hits, 318 fills, 318 restores
+ds4 prompt transfers, CUDA2: tokens 4237, H2D 13569638400 bytes, 1168 copies, 711 local hits, 293 fills, 293 restores
+ds4 prompt transfers, CUDA3: tokens 4237, H2D 10436290560 bytes, 905 copies, 617 local hits, 258 fills, 258 restores
