@@ -13,12 +13,19 @@ static int mode() {
     return flags;   // 1: IQ2 gate/up, 2: Q3_K down, 3: both
 }
 
-// GGUF blocks are aligned to two bytes. Never cast them to a more strictly
-// aligned pointer. Both reads are exactly within the selected block.
+// Plan entries contain device-global addresses,
+// but the int-to-pointer conversion hides their address space from HIP/LLVM.
+#if defined(__gfx906__)
+using Weight = const uint8_t __attribute__((address_space(1)));
+using Weight16 = const uint16_t __attribute__((address_space(1)));
+#else
+using Weight = const uint8_t;
+using Weight16 = const uint16_t;
+#endif
 template <class V>
-__device__ __forceinline__ V read_packed(const uint8_t* src) {
+__device__ __forceinline__ V weight2(Weight* src) {
     V v;
-    __builtin_memcpy(&v, src, sizeof(v));
+    __builtin_memcpy(&v, (Weight16*) src, sizeof(v));
     return v;
 }
 
@@ -33,9 +40,8 @@ __device__ __forceinline__ int apply_mask(uint32_t g, uint32_t mask) {
 }
 
 template <int T>
-__device__ __forceinline__ void unpack_iq2(const uint8_t* b, int ib, const uint2* grid,
+__device__ __forceinline__ void unpack_iq2(uint2 q, uint16_t dbits, int sc, const uint2* grid,
                                            const uint2* signs, Sub& s) {
-    const uint2 q = read_packed<uint2>(b + 2 + 8 * ib);
 #pragma unroll
     for (int l = 0; l < 4; ++l) {
         uint32_t code, sign;
@@ -54,11 +60,27 @@ __device__ __forceinline__ void unpack_iq2(const uint8_t* b, int ib, const uint2
     if constexpr (T == kIQ2_XXS) {
         s.s0 = s.s1 = 2 * (int) (q.y >> 28) + 1;
     } else {
-        const int sc = b[66 + ib];
         s.s0 = 2 * (sc & 15) + 1;
         s.s1 = 2 * (sc >> 4) + 1;
     }
-    s.d = h2f(b) * 0.125f;
+    s.d = __half2float(__ushort_as_half(dbits)) * 0.125f;
+}
+
+// Only logical lane 0 stores the output. After XOR 16 the contributors to
+// this lane fit in one DPP row. Rotating that row by 8 and 12 selects
+// the +8 and +4 operands at every lane whose sum will reach lane 0.
+__device__ __forceinline__ float reduce_gate(float v) {
+    v += __shfl_xor_sync(0xffffffffu, v, 16);
+#if defined(__gfx906__)
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false)); // row_ror:8
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x12c, 15, 15, false)); // row_ror:12
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));  // xor 2
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0xb1, 15, 15, false));  // xor 1
+#else
+#pragma unroll
+    for (int o = 8; o; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+#endif
+    return v;
 }
 
 template <int T, int NE>
@@ -77,7 +99,7 @@ __global__ void __launch_bounds__(kThreads) gate(const Args a) {
     const int row = blockIdx.x * kRows + (threadIdx.x >> 5);
     const int lane = threadIdx.x & 31, ib = lane & 7;
     const size_t offset = (size_t) row * row_bytes_t<T>(kDim);
-    const uint8_t *g = blob + a.tr[0] + offset, *u = blob + a.tr[1] + offset;
+    Weight *g = (Weight*) blob + a.tr[0] + offset, *u = (Weight*) blob + a.tr[1] + offset;
     for (int m = m0; m < m1; m += NE) {
         // Most groups in a window of two tokens contain just one entry.
         // Uniform register loads avoid staging entry indices through LDS.
@@ -89,28 +111,60 @@ __global__ void __launch_bounds__(kThreads) gate(const Args a) {
 #pragma unroll 1
         for (int j = 0; j < kDim / (32 * 32); ++j) {
             const int blk = (lane >> 3) + 4 * j, kb = lane + 32 * j;
-            Sub sg, su;
-            unpack_iq2<T>(g + blk * Ty<T>::B, ib, (const uint2*) tab, signs, sg);
-            unpack_iq2<T>(u + blk * Ty<T>::B, ib, (const uint2*) tab, signs, su);
+            // A single burst of independent weight and Q8 reads keeps the
+            // first scoreboard wait from serializing two matrices.
+            Weight *bg = g + blk * Ty<T>::B, *bu = u + blk * Ty<T>::B;
+            const uint2 qg = weight2<uint2>(bg + 2 + 8 * ib), qu = weight2<uint2>(bu + 2 + 8 * ib);
+            const uint16_t dg = weight2<uint16_t>(bg), du = weight2<uint16_t>(bu);
+            const int scg = T == kIQ2_XS ? bg[66 + ib] : 0;
+            const int scu = T == kIQ2_XS ? bu[66 + ib] : 0;
+            int4 lo[NE], hi[NE];
+            float dx[NE];
 #pragma unroll
             for (int i = 0; i < NE; ++i) {
                 if (m + i >= m1) continue;
                 const int xr = a.grp_ptr ? e[i] >> 3 : 0;
                 const int p = xr * (kDim / 32) + kb;
                 const int4* x = (const int4*) (a.xq + p * 32);
-                const int4 lo = x[0], hi = x[1];
-                const float scale = a.xd[p];
-                ag[i] = fmaf(scale, sub_dot<T>(sg, lo, hi), ag[i]);
-                au[i] = fmaf(scale, sub_dot<T>(su, lo, hi), au[i]);
+                lo[i] = x[0];
+                hi[i] = x[1];
+                dx[i] = a.xd[p];
+            }
+#if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
+            __builtin_amdgcn_sched_barrier(0);
+#endif
+            Sub sg, su;
+            unpack_iq2<T>(qg, dg, scg, (const uint2*) tab, signs, sg);
+#pragma unroll
+            for (int i = 0; i < NE; ++i) {
+                if (m + i < m1) ag[i] = fmaf(dx[i], sub_dot<T>(sg, lo[i], hi[i]), ag[i]);
+            }
+#if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
+            // Retire the decoded gate before expanding up. Keeping both
+            // decoded matrices live at once reduces occupancy on gfx906.
+            __builtin_amdgcn_sched_barrier(0);
+#endif
+            unpack_iq2<T>(qu, du, scu, (const uint2*) tab, signs, su);
+#pragma unroll
+            for (int i = 0; i < NE; ++i) {
+                if (m + i < m1) au[i] = fmaf(dx[i], sub_dot<T>(su, lo[i], hi[i]), au[i]);
             }
         }
 #pragma unroll
         for (int i = 0; i < NE; ++i) {
             if (m + i >= m1) continue;
-            const float gv = lanes_sum<1>(ag[i]), uv = lanes_sum<1>(au[i]);
+            const float gv = reduce_gate(ag[i]), uv = reduce_gate(au[i]);
             if (lane == 0) a.h[e[i] * kFf + row] = swiglu(gv, uv, a.limit);
         }
     }
+}
+
+__device__ __forceinline__ int sibling(int v) {
+#if defined(__gfx906__)
+    return __builtin_amdgcn_mov_dpp(v, 0xb1, 15, 15, false);  // quad_perm:[1,0,3,2]
+#else
+    return __shfl_xor_sync(0xffffffffu, v, 1);
+#endif
 }
 
 // Q3_K has two independently scaled halves per 32 weights. Give each
@@ -125,7 +179,7 @@ __global__ void __launch_bounds__(kThreads) down(const Args a) {
     const int row = blockIdx.x * kRows + (threadIdx.x >> 5);
     const int lane = threadIdx.x & 31, half_id = lane & 1;
     const int old_lane = lane >> 1, ib = old_lane & 7;
-    const uint8_t* w = blob + a.tr[2] + (size_t) row * row_bytes_t<kQ3_K>(kFf);
+    Weight* w = (Weight*) blob + a.tr[2] + (size_t) row * row_bytes_t<kQ3_K>(kFf);
     for (int m = m0; m < m1; m += NE) {
         int e[NE];
         float acc[NE] = {};
@@ -134,12 +188,30 @@ __global__ void __launch_bounds__(kThreads) down(const Args a) {
             e[i] = m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i;
 #pragma unroll 1
         for (int blk = old_lane >> 3; blk < kFf / 256; blk += 2) {
-            const uint8_t* b = w + blk * Ty<kQ3_K>::B;
-            const uint8_t* base = b + 16 * half_id;
-            const uint4 low = read_packed<uint4>(base + 32 + 32 * (ib >> 2));
-            const uint4 high = read_packed<uint4>(base);
-            const int scale = q3k_scale(b + 96, 2 * ib + half_id);
-            const float d = h2f(b + 108);
+            Weight* b = w + blk * Ty<kQ3_K>::B;
+            Weight* base = b + 16 * half_id;
+            const uint4 low = weight2<uint4>(base + 32 + 32 * (ib >> 2));
+            const uint4 high = weight2<uint4>(base);
+            // The scale index 2*ib+half_id equals lane mod 16. Use a variable
+            // shift instead of branching on the upper vs lower nibble.
+            const uint32_t l = b[96 + (lane & 7)] >> ((lane & 8) >> 1);
+            const uint32_t h = b[104 + (lane & 3)] >> ((lane & 12) >> 1);
+            const uint16_t dbits = weight2<uint16_t>(b + 108);
+            int4 act[NE];
+            float dx[NE];
+#pragma unroll
+            for (int i = 0; i < NE; ++i) {
+                if (m + i >= m1) continue;
+                const int p = e[i] * (kFf / 32) + blk * 8 + ib;
+                act[i] = ((const int4*) a.hq)[2 * p + half_id];
+                dx[i] = a.hd[p];
+            }
+#if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
+            // Issue the independent loads together before consuming any of them.
+            __builtin_amdgcn_sched_barrier(0);
+#endif
+            const int scale = (int) ((l & 15u) | ((h & 3u) << 4)) - 32;
+            const float d = __half2float(__ushort_as_half(dbits));
             const int shift = 2 * (ib & 3);
             const auto code = [=](uint32_t l, uint32_t h) {
                 return (int) (((l >> shift) & 0x03030303u) | (((~h >> ib) & 0x01010101u) * 0xFCu));
@@ -149,13 +221,12 @@ __global__ void __launch_bounds__(kThreads) down(const Args a) {
 #pragma unroll
             for (int i = 0; i < NE; ++i) {
                 if (m + i >= m1) continue;
-                const int p = e[i] * (kFf / 32) + blk * 8 + ib;
-                const int4 h = ((const int4*) a.hq)[2 * p + half_id];
+                const int4 h = act[i];
                 const int a0 = __dp4a(q1, h.y, __dp4a(q0, h.x, 0));
                 const int a1 = __dp4a(q3, h.w, __dp4a(q2, h.z, 0));
                 const int part = scale * (a0 + a1);
-                const int dot = part + __shfl_xor_sync(0xffffffffu, part, 1);
-                acc[i] = fmaf(a.hd[p], __fmul_rn(d, (float) dot), acc[i]);
+                const int dot = part + sibling(part);
+                acc[i] = fmaf(dx[i], __fmul_rn(d, (float) dot), acc[i]);
             }
         }
 #pragma unroll
@@ -165,7 +236,17 @@ __global__ void __launch_bounds__(kThreads) down(const Args a) {
             // Reference down_kernel uses XOR 8,4,2,1 on 16 lanes. Double
             // each distance so that the two copies never sum together.
 #pragma unroll
-            for (int o = 16; o >= 2; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
+            for (int o = 16; o >= 2; o >>= 1) {
+#if defined(__gfx906__)
+                // Only lane 0 is stored. The +4 source is needed for lanes
+                // 0 and 2, so a row rotate is sufficient for that step.
+                if (o == 8) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+                else if (o == 4) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x12c, 15, 15, false));
+                else if (o == 2) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
+                else
+#endif
+                    v += __shfl_xor_sync(0xffffffffu, v, o);
+            }
             if (lane == 0) a.part[e[i] * kDim + row] = v;
         }
     }
