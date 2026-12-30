@@ -1,0 +1,85 @@
+--- a/engine/src/dsv41_mi50/ds4_iq_hip_mi50.inc
++++ b/engine/src/dsv41_mi50/ds4_iq_hip_mi50.inc
+@@ -0,0 +1 @@
++// Test-only replacement for ds4_iq_hip_mi50.inc during the Q3_K operator A/B.
+@@ -113,0 +115,24 @@
++}
++
++// Variant B for the operator test. Plan entries contain device-global addresses,
++// but the int-to-pointer conversion hides their address space from HIP/LLVM.
++#if defined(__gfx906__)
++using Weight = const uint8_t __attribute__((address_space(1)));
++using Weight16 = const uint16_t __attribute__((address_space(1)));
++#else
++using Weight = const uint8_t;
++using Weight16 = const uint16_t;
++#endif
++template <class V>
++__device__ __forceinline__ V weight2(Weight* src) {
++    V v;
++    __builtin_memcpy(&v, (Weight16*) src, sizeof(v));
++    return v;
++}
++
++__device__ __forceinline__ int sibling(int v) {
++#if defined(__gfx906__)
++    return __builtin_amdgcn_mov_dpp(v, 0xb1, 15, 15, false);  // quad_perm:[1,0,3,2]
++#else
++    return __shfl_xor_sync(0xffffffffu, v, 1);
++#endif
+@@ -128 +153 @@
+-    const uint8_t* w = blob + a.tr[2] + (size_t) row * row_bytes_t<kQ3_K>(kFf);
++    Weight* w = (Weight*) blob + a.tr[2] + (size_t) row * row_bytes_t<kQ3_K>(kFf);
+@@ -137,6 +162,24 @@
+-            const uint8_t* b = w + blk * Ty<kQ3_K>::B;
+-            const uint8_t* base = b + 16 * half_id;
+-            const uint4 low = read_packed<uint4>(base + 32 + 32 * (ib >> 2));
+-            const uint4 high = read_packed<uint4>(base);
+-            const int scale = q3k_scale(b + 96, 2 * ib + half_id);
+-            const float d = h2f(b + 108);
++            Weight* b = w + blk * Ty<kQ3_K>::B;
++            Weight* base = b + 16 * half_id;
++            const uint4 low = weight2<uint4>(base + 32 + 32 * (ib >> 2));
++            const uint4 high = weight2<uint4>(base);
++            // The scale index 2*ib+half_id equals lane mod 16. Use a variable
++            // shift instead of branching on the upper vs lower nibble.
++            const uint32_t l = b[96 + (lane & 7)] >> ((lane & 8) >> 1);
++            const uint32_t h = b[104 + (lane & 3)] >> ((lane & 12) >> 1);
++            const uint16_t dbits = weight2<uint16_t>(b + 108);
++            int4 act[NE];
++            float dx[NE];
++#pragma unroll
++            for (int i = 0; i < NE; ++i) {
++                if (m + i >= m1) continue;
++                const int p = e[i] * (kFf / 32) + blk * 8 + ib;
++                act[i] = ((const int4*) a.hq)[2 * p + half_id];
++                dx[i] = a.hd[p];
++            }
++#if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
++            // Issue the independent loads together before consuming any of them.
++            __builtin_amdgcn_sched_barrier(0);
++#endif
++            const int scale = (int) ((l & 15u) | ((h & 3u) << 4)) - 32;
++            const float d = __half2float(__ushort_as_half(dbits));
+@@ -152,2 +195 @@
+-                const int p = e[i] * (kFf / 32) + blk * 8 + ib;
+-                const int4 h = ((const int4*) a.hq)[2 * p + half_id];
++                const int4 h = act[i];
+@@ -157,2 +199,2 @@
+-                const int dot = part + __shfl_xor_sync(0xffffffffu, part, 1);
+-                acc[i] = fmaf(a.hd[p], __fmul_rn(d, (float) dot), acc[i]);
++                const int dot = part + sibling(part);
++                acc[i] = fmaf(dx[i], __fmul_rn(d, (float) dot), acc[i]);
+@@ -168 +210,11 @@
+-            for (int o = 16; o >= 2; o >>= 1) v += __shfl_xor_sync(0xffffffffu, v, o);
++            for (int o = 16; o >= 2; o >>= 1) {
++#if defined(__gfx906__)
++                // Only lane 0 is stored. The +4 source is needed for lanes
++                // 0 and 2, so a row rotate is sufficient for that step.
++                if (o == 8) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
++                else if (o == 4) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x12c, 15, 15, false));
++                else if (o == 2) v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x4e, 15, 15, false));
++                else
++#endif
++                    v += __shfl_xor_sync(0xffffffffu, v, o);
++            }

@@ -1,0 +1,246 @@
+board=0
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.53
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.83
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.61
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=188.28
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.31
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.78
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=149.51
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=188.23
+mode=3
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.77
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=121.49
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=137.14
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.00
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.65
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=121.49
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.37
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=188.98
+MI50 compare: 8 buffers, 0 errors
+mode=2
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.55
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=121.50
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.96
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.05
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.30
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=121.53
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=149.58
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.00
+MI50 compare: 8 buffers, 0 errors
+mode=1
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.77
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.81
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=137.34
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=188.23
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.74
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.72
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.43
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=188.21
+MI50 compare: 8 buffers, 0 errors
+mode=0
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.51
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.83
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.68
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=188.25
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.30
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.82
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=149.08
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=188.31
+MI50 compare: 8 buffers, 0 errors
+board=1
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.51
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.28
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.55
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=187.79
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.77
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.26
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=148.65
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=188.11
+mode=3
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.68
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=121.23
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=136.73
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.60
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.49
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=121.46
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.47
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.96
+MI50 compare: 8 buffers, 0 errors
+mode=2
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.42
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=121.36
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.77
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=190.40
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.70
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=121.69
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=149.00
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=190.66
+MI50 compare: 8 buffers, 0 errors
+mode=1
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.71
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.81
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=136.78
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.38
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.75
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=124.08
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.72
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.77
+MI50 compare: 8 buffers, 0 errors
+mode=0
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.49
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.90
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=145.99
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.96
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.78
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=124.49
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=149.32
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.69
+MI50 compare: 8 buffers, 0 errors
+board=2
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=97.31
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=125.48
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=148.75
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=192.02
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=99.65
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=125.99
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.59
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=192.09
+mode=3
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=78.56
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.33
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=139.48
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=192.45
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=85.73
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.51
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=153.68
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=192.25
+MI50 compare: 8 buffers, 0 errors
+mode=2
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=97.43
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.22
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=148.21
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=191.86
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=99.67
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.67
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.71
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=192.33
+MI50 compare: 8 buffers, 0 errors
+mode=1
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=78.76
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=126.06
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=139.16
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=191.95
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=85.77
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=126.10
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=154.04
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=192.09
+MI50 compare: 8 buffers, 0 errors
+mode=0
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=97.71
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=125.57
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=148.50
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=191.21
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=99.61
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=126.01
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.83
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=192.08
+MI50 compare: 8 buffers, 0 errors
+board=3
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.15
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=123.18
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=146.29
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=188.41
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.24
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=123.63
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=150.76
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.26
+mode=3
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.75
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=121.65
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=137.99
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.98
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.70
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=122.01
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=152.37
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=190.42
+MI50 compare: 8 buffers, 0 errors
+mode=2
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.51
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=122.09
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=146.68
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=190.46
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.52
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=122.31
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=150.37
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=190.13
+MI50 compare: 8 buffers, 0 errors
+mode=1
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=77.75
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=124.65
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=138.13
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.37
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=84.85
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=124.56
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=151.78
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.10
+MI50 compare: 8 buffers, 0 errors
+mode=0
+MI50 IQ2_XXS/Q3_K n=1 m=5 gate_up hash=816896b93589cd7b median_us=96.58
+MI50 IQ2_XXS/Q3_K n=1 m=5 down    hash=960f6ce408c5f82d median_us=124.67
+MI50 IQ2_XXS/Q3_K n=2 m=5 gate_up hash=c3cb45f28242ae5b median_us=146.60
+MI50 IQ2_XXS/Q3_K n=2 m=5 down    hash=c5e5cc1ec264bbd5 median_us=189.70
+MI50 IQ2_XS/Q3_K n=1 m=5 gate_up hash=e424ebe4d9eb493e median_us=98.75
+MI50 IQ2_XS/Q3_K n=1 m=5 down    hash=322c3a4e54abfc07 median_us=124.57
+MI50 IQ2_XS/Q3_K n=2 m=5 gate_up hash=19fc31deaed5326e median_us=150.21
+MI50 IQ2_XS/Q3_K n=2 m=5 down    hash=10f5e03d724a83ac median_us=189.60
+MI50 compare: 8 buffers, 0 errors
+IQ2_XXS token gate_up          worst 5.21e-08 (tol 1e-05) ok
+IQ2_XXS token down             worst 3.59e-08 (tol 1e-06) ok
+IQ2_XXS set gate_up (f16)      worst 7.02e-03 (tol 1e-02) ok
+IQ2_XXS set down               worst 4.19e-04 (tol 3e-03) ok
+IQ2_XXS cpu gate_up vs ref     worst 5.59e-08 (tol 1e-05) ok
+IQ2_XXS cpu down vs ref        worst 3.35e-08 (tol 1e-05) ok
+IQ2_XXS cpu rows: ggml-cpu
+IQ2_XS  token gate_up          worst 4.63e-08 (tol 1e-05) ok
+IQ2_XS  token down             worst 4.60e-08 (tol 1e-06) ok
+IQ2_XS  set gate_up (f16)      worst 8.87e-03 (tol 1e-02) ok
+IQ2_XS  set down               worst 3.73e-04 (tol 3e-03) ok
+IQ2_XS  cpu gate_up vs ref     worst 3.54e-08 (tol 1e-05) ok
+IQ2_XS  cpu down vs ref        worst 6.41e-08 (tol 1e-05) ok
+IQ2_XS  cpu rows: ggml-cpu
+IQ2_S   token gate_up          worst 3.76e-08 (tol 1e-05) ok
+IQ2_S   token down             worst 2.95e-08 (tol 1e-06) ok
+IQ2_S   set gate_up (f16)      worst 7.23e-03 (tol 1e-02) ok
+IQ2_S   set down               worst 4.55e-04 (tol 3e-03) ok
+IQ2_S   cpu gate_up vs ref     worst 2.25e-08 (tol 1e-05) ok
+IQ2_S   cpu down vs ref        worst 3.01e-08 (tol 1e-05) ok
+IQ2_S   cpu rows: ggml-cpu
+IQ3_XXS token gate_up          worst 1.72e-08 (tol 1e-05) ok
+IQ3_XXS token down             worst 3.99e-08 (tol 1e-06) ok
+IQ3_XXS set gate_up (f16)      worst 5.11e-03 (tol 1e-02) ok
+IQ3_XXS set down               worst 1.86e-04 (tol 3e-03) ok
+IQ3_XXS cpu gate_up vs ref     worst 3.22e-08 (tol 1e-05) ok
+IQ3_XXS cpu down vs ref        worst 3.92e-08 (tol 1e-05) ok
+IQ3_XXS cpu rows: ggml-cpu
+IQ3_S   token gate_up          worst 3.97e-08 (tol 1e-05) ok
+IQ3_S   token down             worst 3.80e-08 (tol 1e-06) ok
+IQ3_S   set gate_up (f16)      worst 3.71e-03 (tol 1e-02) ok
+IQ3_S   set down               worst 3.08e-04 (tol 3e-03) ok
+IQ3_S   cpu gate_up vs ref     worst 1.93e-08 (tol 1e-05) ok
+IQ3_S   cpu down vs ref        worst 4.05e-08 (tol 1e-05) ok
+IQ3_S   cpu rows: ggml-cpu
+IQ4_XS  token gate_up          worst 6.50e-11 (tol 1e-05) ok
+IQ4_XS  token down             worst 5.02e-08 (tol 1e-06) ok
+IQ4_XS  set gate_up (f16)      worst 6.87e-04 (tol 1e-02) ok
+IQ4_XS  set down               worst 7.66e-05 (tol 3e-03) ok
+IQ4_XS  cpu gate_up vs ref     worst 2.59e-08 (tol 1e-05) ok
+IQ4_XS  cpu down vs ref        worst 3.43e-08 (tol 1e-05) ok
+IQ4_XS  cpu rows: ggml-cpu
+IQ1_M   token gate_up          worst 5.67e-08 (tol 1e-05) ok
+IQ1_M   token down             worst 4.80e-08 (tol 1e-06) ok
+IQ1_M   set gate_up (f16)      worst 8.15e-03 (tol 1e-02) ok
+IQ1_M   set down               worst 1.26e-03 (tol 3e-03) ok
+IQ1_M   cpu gate_up vs ref     worst 4.97e-08 (tol 1e-05) ok
+IQ1_M   cpu down vs ref        worst 5.10e-08 (tol 1e-05) ok
+IQ1_M   cpu rows: ggml-cpu
+ALL OK

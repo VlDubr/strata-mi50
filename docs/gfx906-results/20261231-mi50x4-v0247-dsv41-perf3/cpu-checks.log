@@ -1,0 +1,5 @@
+ds4 placement: 516 exhaustive comparisons passed
+batch=0
+PASS: 16384 batches (run, start/help/wait, start/wait, spin and sleep)
+batch=1
+PASS: 16384 batches (run, start/help/wait, start/wait, spin and sleep)

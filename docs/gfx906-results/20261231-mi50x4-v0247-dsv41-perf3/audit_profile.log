@@ -1,0 +1,7 @@
+Routed tokens since initial snapshot: 20490
+Estimated CPU picks per 200 at rounded budgets. Last column uses the same data as the updated profile.
+placement     historical  control  since-start
+original         6.002    25.103    24.716
+initial         13.153    16.002    19.279
+on-restart      13.338     6.436     8.787
+Estimated changes on restart: 235 evictions, 233 additions

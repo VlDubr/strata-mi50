@@ -1,0 +1,8 @@
+(10, 10, 10, 10) expected CPU ms 2.519, CPU picks 7.86, peak DMA 8.50 GB, picks per GPU [1.81, 2.26, 1.98, 1.81]
+(10, 9, 10, 11) expected CPU ms 2.567, CPU picks 8.01, peak DMA 11.14 GB, picks per GPU [1.81, 1.04, 2.02, 3.13]
+(11, 9, 10, 10) expected CPU ms 2.580, CPU picks 8.07, peak DMA 11.39 GB, picks per GPU [3.23, 1.05, 1.98, 1.81]
+(10, 9, 11, 10) expected CPU ms 2.588, CPU picks 8.06, peak DMA 11.93 GB, picks per GPU [1.81, 1.04, 3.4, 1.81]
+(10, 10, 9, 11) expected CPU ms 2.603, CPU picks 8.14, peak DMA 11.14 GB, picks per GPU [1.81, 2.26, 0.94, 3.13]
+(11, 10, 9, 10) expected CPU ms 2.614, CPU picks 8.19, peak DMA 11.39 GB, picks per GPU [3.23, 2.19, 0.96, 1.81]
+(11, 10, 10, 9) expected CPU ms 2.642, CPU picks 8.26, peak DMA 11.39 GB, picks per GPU [3.23, 2.19, 2.14, 0.7]
+(9, 10, 10, 11) expected CPU ms 2.648, CPU picks 8.24, peak DMA 11.14 GB, picks per GPU [0.76, 2.32, 2.02, 3.13]

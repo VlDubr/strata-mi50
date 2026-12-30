@@ -1,0 +1,155 @@
+== resident ==
+ds4: the copied experts pinned in 8.3 s (read-only): the prompt path DMAs them in place
+ds4: prompt path: the chunked pass from 96 tokens, windows of 16 below
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.45 GB (2680 of 3840 in VRAM), caches 0.69 GB, 596 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2634 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2628 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: 4717 routed experts on the CPU lane (53.9 GB): 4717 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+req stats: wall 32.9 ms a token; a round (1 rounds, 16.00 tokens each): wall 527.0 ms, layers 899.3, routing waits 0.0, CPU lane 217.4, head 829.6, draft 0.0; CPU picks a token 40.4 of 637.5
+req stats: wall 35.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 4526.8 ms, layers 336.9, routing waits 0.0, CPU lane 961.1, head 4173.0, draft 0.0; CPU picks a token 20.6 of 200.0
+req stats: wall 35.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 4505.5 ms, layers 297.1, routing waits 0.0, CPU lane 964.3, head 4212.3, draft 0.0; CPU picks a token 20.6 of 200.0
+req stats: wall 81.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 10414.0 ms, layers 126.2, routing waits 0.0, CPU lane 6976.7, head 3058.4, draft 0.0; CPU picks a token 196.2 of 1984.4
+req stats: wall 81.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 10376.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 77.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 9917.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 73.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 9457.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 70.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 8996.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 66.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 8537.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 63.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 8065.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 7606.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 7792.1 ms, layers 14.3, routing waits 0.0, CPU lane 6047.1, head 247.6, draft 0.0; CPU picks a token 172.1 of 1600.0
+req stats: wall 60.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 7753.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 7716.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 7678.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 7640.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 7602.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 7565.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 7527.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 34.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 4348.4 ms, layers 354.5, routing waits 0.0, CPU lane 432.2, head 4455.5, draft 0.0; CPU picks a token 10.0 of 260.9
+req stats: wall 33.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 4294.6 ms, layers 239.7, routing waits 0.0, CPU lane 328.4, head 4067.2, draft 0.0; CPU picks a token 6.9 of 200.0
+req stats: wall 73.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 9358.4 ms, layers 98.3, routing waits 0.0, CPU lane 4320.0, head 3202.8, draft 0.0; CPU picks a token 104.6 of 2006.2
+req stats: wall 72.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 9321.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 69.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 8853.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 65.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 8383.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 61.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 7899.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 7432.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 54.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 6959.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 6489.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 52.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 6728.3 ms, layers 13.0, routing waits 0.0, CPU lane 3594.2, head 247.5, draft 0.0; CPU picks a token 80.0 of 1600.0
+req stats: wall 52.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 6690.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 52.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 6653.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 6616.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 6578.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 6541.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 6504.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 6466.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 40.9 ms a token; a round (1 rounds, 64.00 tokens each): wall 2616.1 ms, layers 11853.3, routing waits 0.0, CPU lane 456.4, head 2478.3, draft 0.0; CPU picks a token 19.5 of 10825.0
+req stats: wall 40.8 ms a token; a round (1 rounds, 64.00 tokens each): wall 2611.4 ms, layers 163.3, routing waits 0.0, CPU lane 492.5, head 2472.2, draft 0.0; CPU picks a token 21.2 of 200.0
+== kernels ==
+ds4: the copied experts pinned in 10.2 s (read-only): the prompt path DMAs them in place
+ds4: prompt path: the chunked pass from 96 tokens, windows of 16 below
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.45 GB (2680 of 3840 in VRAM), caches 0.69 GB, 596 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2634 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2628 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: 4717 routed experts on the CPU lane (53.9 GB): 4717 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+req stats: wall 32.4 ms a token; a round (1 rounds, 16.00 tokens each): wall 518.3 ms, layers 625.5, routing waits 0.0, CPU lane 213.8, head 4271.3, draft 0.0; CPU picks a token 40.4 of 637.5
+req stats: wall 34.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 4453.5 ms, layers 324.0, routing waits 0.0, CPU lane 963.7, head 4116.9, draft 0.0; CPU picks a token 20.6 of 200.0
+req stats: wall 34.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 4449.9 ms, layers 275.4, routing waits 0.0, CPU lane 966.1, head 4178.3, draft 0.0; CPU picks a token 20.6 of 200.0
+req stats: wall 80.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 10355.0 ms, layers 131.3, routing waits 0.0, CPU lane 6960.8, head 3056.2, draft 0.0; CPU picks a token 196.2 of 1984.4
+req stats: wall 80.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 10317.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 77.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 9855.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 73.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 9393.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 69.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 8934.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 66.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 8475.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 62.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 8016.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 7544.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 7777.0 ms, layers 15.3, routing waits 0.0, CPU lane 6063.6, head 240.9, draft 0.0; CPU picks a token 172.1 of 1600.0
+req stats: wall 60.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 7739.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 7703.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 7666.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 7629.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 7592.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 7554.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 7517.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 33.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 4249.4 ms, layers 369.2, routing waits 0.0, CPU lane 439.0, head 4351.3, draft 0.0; CPU picks a token 10.0 of 260.9
+req stats: wall 32.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 4213.7 ms, layers 242.4, routing waits 0.0, CPU lane 334.3, head 3982.8, draft 0.0; CPU picks a token 6.9 of 200.0
+req stats: wall 72.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 9333.0 ms, layers 95.6, routing waits 0.0, CPU lane 4295.7, head 3194.5, draft 0.0; CPU picks a token 104.6 of 2006.2
+req stats: wall 72.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 9296.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 69.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 8828.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 65.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 8355.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 61.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 7888.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 7420.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 54.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 6952.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 6486.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 52.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 6701.0 ms, layers 12.7, routing waits 0.0, CPU lane 3535.8, head 242.6, draft 0.0; CPU picks a token 80.0 of 1600.0
+req stats: wall 52.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 6664.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 6628.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 6591.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 6555.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 6519.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 6481.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 6445.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+forward_chunks n 3401 nc 5 per 681 yoco -1 keep 0 skip_rows 0 (after 0, first point at row 2889)
+ds4 prompt stream, CUDA0: 3401 tokens in 11759 ms; 783 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 783 from RAM (8.7 GB); 16 likely ones queued early, 12 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA1: 3401 tokens in 11759 ms; 1773 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1773 from RAM (19.8 GB); 28 likely ones queued early, 18 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA2: 3401 tokens in 11759 ms; 1459 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1459 from RAM (16.3 GB); 20 likely ones queued early, 9 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA3: 3401 tokens in 11759 ms; 1174 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1174 from RAM (13.1 GB); 16 likely ones queued early, 7 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+req stats: wall 40.5 ms a token; a round (1 rounds, 64.00 tokens each): wall 2590.9 ms, layers 11896.2, routing waits 0.0, CPU lane 460.4, head 2431.8, draft 0.0; CPU picks a token 19.5 of 10825.0
+req stats: wall 40.3 ms a token; a round (1 rounds, 64.00 tokens each): wall 2578.2 ms, layers 147.9, routing waits 0.0, CPU lane 493.6, head 2451.5, draft 0.0; CPU picks a token 21.2 of 200.0
+== cost ==
+ds4: DS4_PLACE_COST group 0 profile estimate per token: CPU picks 1.812 -> 1.813, CPU dots 0.5547 -> 0.5533 ms, peak layer 61.7 -> 62.7 us
+ds4: DS4_PLACE_COST group 1 profile estimate per token: CPU picks 2.257 -> 2.268, CPU dots 0.7146 -> 0.7082 ms, peak layer 119.0 -> 86.1 us
+ds4: DS4_PLACE_COST group 2 profile estimate per token: CPU picks 1.980 -> 1.997, CPU dots 0.6695 -> 0.6642 ms, peak layer 93.8 -> 86.8 us
+ds4: DS4_PLACE_COST group 3 profile estimate per token: CPU picks 1.807 -> 1.822, CPU dots 0.5834 -> 0.5779 ms, peak layer 80.5 -> 68.3 us
+ds4: the copied experts pinned in 9.2 s (read-only): the prompt path DMAs them in place
+ds4: prompt path: the chunked pass from 96 tokens, windows of 16 below
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.46 GB (2677 of 3840 in VRAM), caches 0.69 GB, 594 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2631 of 3840 in VRAM), caches 0.78 GB, 594 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2625 of 3840 in VRAM), caches 0.78 GB, 588 MiB free
+ds4: 4726 routed experts on the CPU lane (53.9 GB): 4726 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+req stats: wall 32.2 ms a token; a round (1 rounds, 16.00 tokens each): wall 514.8 ms, layers 721.4, routing waits 0.0, CPU lane 195.9, head 873.8, draft 0.0; CPU picks a token 38.7 of 637.5
+req stats: wall 34.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 4467.3 ms, layers 322.6, routing waits 0.0, CPU lane 971.6, head 4137.9, draft 0.0; CPU picks a token 20.9 of 200.0
+req stats: wall 34.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 4444.7 ms, layers 243.3, routing waits 0.0, CPU lane 971.5, head 4206.3, draft 0.0; CPU picks a token 20.9 of 200.0
+req stats: wall 80.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 10250.0 ms, layers 143.4, routing waits 0.0, CPU lane 6752.0, head 3025.3, draft 0.0; CPU picks a token 191.7 of 1984.4
+req stats: wall 76.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 9792.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 76.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 9755.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 72.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 9294.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 68.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 8825.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 65.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 8367.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 61.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 7906.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 7451.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 60.0 ms a token; a round (1 rounds, 128.00 tokens each): wall 7674.3 ms, layers 14.0, routing waits 0.0, CPU lane 5932.8, head 243.6, draft 0.0; CPU picks a token 168.3 of 1600.0
+req stats: wall 59.7 ms a token; a round (1 rounds, 128.00 tokens each): wall 7636.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 7598.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 59.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 7561.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 7524.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 7487.3 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 7450.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 57.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 7410.0 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 36.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 4639.0 ms, layers 366.6, routing waits 0.0, CPU lane 438.4, head 4735.1, draft 0.0; CPU picks a token 10.3 of 260.9
+req stats: wall 34.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 4379.6 ms, layers 247.2, routing waits 0.0, CPU lane 336.0, head 4144.5, draft 0.0; CPU picks a token 7.1 of 200.0
+req stats: wall 76.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 9786.8 ms, layers 93.8, routing waits 0.0, CPU lane 4304.6, head 3191.4, draft 0.0; CPU picks a token 104.2 of 2006.2
+req stats: wall 72.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 9320.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 69.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 8840.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 65.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 8373.4 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 61.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 7904.6 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 58.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 7436.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 54.4 ms a token; a round (1 rounds, 128.00 tokens each): wall 6969.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 6499.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 52.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 6755.4 ms, layers 13.3, routing waits 0.0, CPU lane 3561.9, head 240.4, draft 0.0; CPU picks a token 80.8 of 1600.0
+req stats: wall 52.5 ms a token; a round (1 rounds, 128.00 tokens each): wall 6718.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 52.2 ms a token; a round (1 rounds, 128.00 tokens each): wall 6681.8 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.9 ms a token; a round (1 rounds, 128.00 tokens each): wall 6645.2 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.6 ms a token; a round (1 rounds, 128.00 tokens each): wall 6608.9 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.3 ms a token; a round (1 rounds, 128.00 tokens each): wall 6572.5 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 51.1 ms a token; a round (1 rounds, 128.00 tokens each): wall 6536.1 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+req stats: wall 50.8 ms a token; a round (1 rounds, 128.00 tokens each): wall 6499.7 ms, layers 0.0, routing waits 0.0, CPU lane 0.0, head 0.0, draft 0.0; CPU picks a token 0.0 of 0.0
+forward_chunks n 3401 nc 5 per 681 yoco -1 keep 0 skip_rows 0 (after 0, first point at row 2889)
+ds4 prompt stream, CUDA0: 3401 tokens in 11716 ms; 763 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 763 from RAM (8.5 GB); 17 likely ones queued early, 14 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA1: 3401 tokens in 11716 ms; 1746 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1746 from RAM (19.5 GB); 16 likely ones queued early, 11 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA2: 3401 tokens in 11716 ms; 1477 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1477 from RAM (16.5 GB); 24 likely ones queued early, 13 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+ds4 prompt stream, CUDA3: 3401 tokens in 11716 ms; 1143 experts streamed: 0 from the files (0.0 GB, 0.00 GB/s: 0.0 GB from the disk unbuffered, 0.0 GB through the page cache), 1143 from RAM (12.7 GB); 16 likely ones queued early, 9 of them unpicked; the compute waited 0 ms for reads; io threads busy 0 ms, copy_ahead staging 0 ms, DMA issues 0 ms, slot waits 0 ms
+req stats: wall 40.9 ms a token; a round (1 rounds, 64.00 tokens each): wall 2616.1 ms, layers 11847.6, routing waits 0.0, CPU lane 525.6, head 2465.1, draft 0.0; CPU picks a token 22.8 of 10825.0
+req stats: wall 40.7 ms a token; a round (1 rounds, 64.00 tokens each): wall 2604.4 ms, layers 161.8, routing waits 0.0, CPU lane 522.3, head 2462.2, draft 0.0; CPU picks a token 22.5 of 200.0

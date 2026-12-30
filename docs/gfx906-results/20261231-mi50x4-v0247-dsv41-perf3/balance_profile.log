@@ -1,0 +1,22 @@
+historical weight 0.00 cross-validation 13.199 historical 23.811
+historical weight 0.05 cross-validation 13.113 historical 16.479
+historical weight 0.10 cross-validation 13.209 historical 14.381
+historical weight 0.15 cross-validation 13.268 historical 13.153
+historical weight 0.20 cross-validation 13.280 historical 12.286
+historical weight 0.25 cross-validation 13.397 historical 11.522
+historical weight 0.30 cross-validation 13.565 historical 10.830
+historical weight 0.35 cross-validation 13.765 historical 10.360
+historical weight 0.40 cross-validation 13.907 historical 9.886
+historical weight 0.45 cross-validation 14.246 historical 9.519
+historical weight 0.50 cross-validation 14.591 historical 9.157
+historical weight 0.55 cross-validation 15.003 historical 8.741
+historical weight 0.60 cross-validation 15.382 historical 8.405
+historical weight 0.65 cross-validation 16.016 historical 8.089
+historical weight 0.70 cross-validation 16.636 historical 7.798
+historical weight 0.75 cross-validation 17.309 historical 7.518
+historical weight 0.80 cross-validation 18.292 historical 7.215
+historical weight 0.85 cross-validation 19.826 historical 6.862
+historical weight 0.90 cross-validation 21.677 historical 6.517
+historical weight 0.95 cross-validation 25.003 historical 6.172
+historical weight 1.00 cross-validation 29.835 historical 6.002
+Minimax expected CPU picks/200: 13.268, historical weight 0.15

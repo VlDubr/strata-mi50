@@ -1,0 +1,23 @@
+ds4: non-BOS expert guard ON (mode=auto, 22 experts across 19 layers, bos_id=0; DS4_NON_BOS_GUARD=0 to disable)
+ds4: the one-GPU decode path (in-place pulls, windows streamed, landings): off (v1.1.27's path: not NVIDIA + one GPU)
+ds4: experts per word: 5 (as asked; full quality: --experts 6)
+ds4: --parallel 8: 8 conversations at once, each its own rings and KV (2.65 GB more VRAM for the other 7, from the experts' room)
+ds4: the experts VRAM leaves over (~53.9 GB) are read in place from the model's files (--mmap-experts off copies them into RAM) (108.0 GB of RAM free to keep them: the most-routed 53.9 GB read ahead; prompts in chunks of 768)
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 33.4 s
+ds4: the copied experts pinned in 8.8 s (read-only): the prompt path DMAs them in place
+ds4: prompt path: the chunked pass from 96 tokens, windows of 16 below
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 596 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.45 GB (2680 of 3840 in VRAM), caches 0.69 GB, 596 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2634 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2628 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: 4717 routed experts on the CPU lane (53.9 GB): 4717 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+multi check: conversation 0 (56 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 1 (51 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 2 (46 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 3 (41 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 4 (36 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 5 (31 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 6 (26 prompt tokens): 10 tokens the same alone and together
+multi check: conversation 7 (21 prompt tokens): 10 tokens the same alone and together
+multi check: 8 conversations x 10 tokens: logits bit for bit in 72 of 72 rows (max |d| 0); tokens the same: yes; alone 22.46 tok/s, together 57.37 tok/s in all (x2.55)
+multi check: 8 conversations x 10 tokens continuous pipe (K=4): logits bit for bit in 72 of 72 rows (max |d| 0); tokens the same: yes; continuous pipe 67.43 tok/s in all (x1.18)

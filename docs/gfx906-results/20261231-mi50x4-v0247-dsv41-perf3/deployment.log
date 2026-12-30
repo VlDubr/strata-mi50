@@ -1,0 +1,7 @@
+ds4: CUDA0 layers [0, 9]: weights 1.42 GB, experts 30.33 GB (2701 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: CUDA1 layers [10, 19]: weights 1.40 GB, experts 30.45 GB (2680 of 3840 in VRAM), caches 0.69 GB, 596 MiB free
+ds4: CUDA2 layers [20, 29]: weights 1.30 GB, experts 30.53 GB (2634 of 3840 in VRAM), caches 0.78 GB, 590 MiB free
+ds4: CUDA3 layers [30, 39] + head: weights 1.74 GB, experts 30.07 GB (2628 of 3840 in VRAM), caches 0.78 GB, 592 MiB free
+ds4: 4717 routed experts on the CPU lane (53.9 GB): 4717 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+strata-gfx906:0.2.47-mi50-dsv41-perf2 true healthy
+45618d4d6ab6c074d6700de344240b62d672088713b2f6dec24d6bd3be7439da  /opt/strata/engine/strata-dsv41

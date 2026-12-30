@@ -1,0 +1,126 @@
+pool=0
+PASS: 16384 batches (run, start/help/wait, start/wait, spin and sleep)
+pool=1
+PASS: 16384 batches (run, start/help/wait, start/wait, spin and sleep)
+threads=1 zen2=0
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 1 threads 1: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.032 s = 8.0 GB/s | Strata AVX2 rows 0.031 s = 8.3 GB/s (x1.05) | plain read 15.0 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=1 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+type 11 nt 1 threads 1: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.032 s = 7.9 GB/s | Strata AVX2 rows 0.030 s = 8.7 GB/s (x1.10) | plain read 14.9 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=1 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+type 11 nt 1 threads 1: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.032 s = 7.9 GB/s | Strata AVX2 rows 0.030 s = 8.6 GB/s (x1.09) | plain read 14.8 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=1 zen2=0
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 1 threads 1: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.032 s = 7.9 GB/s | Strata AVX2 rows 0.033 s = 7.7 GB/s (x0.97) | plain read 14.3 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=16 zen2=0
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 1 threads 16: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.006 s = 42.8 GB/s | Strata AVX2 rows 0.006 s = 42.3 GB/s (x0.99) | plain read 47.5 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=16 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+type 11 nt 1 threads 16: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.006 s = 41.3 GB/s | Strata AVX2 rows 0.006 s = 41.0 GB/s (x0.99) | plain read 45.9 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=16 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+type 11 nt 1 threads 16: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.006 s = 44.1 GB/s | Strata AVX2 rows 0.006 s = 42.9 GB/s (x0.97) | plain read 47.8 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+threads=16 zen2=0
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 1 threads 16: 0.26 GB of weights (258584 rows)
+  ggml-cpu rows 0.006 s = 42.7 GB/s | Strata AVX2 rows 0.006 s = 41.8 GB/s (x0.98) | plain read 46.5 GB/s
+  results: 0 of 258584 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 7.36e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.47e+01
+OK
+[0/2] Re-checking globbed directories...
+ninja: no work to do.
+batch=0 zen2=0
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.314 ms an expert (35.6 GB/s) + 0.000 a call | read into pinned memory 1.643 ms (1 thread), 0.873 (2 at once) | a 12 GB/s link: 1.220 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.299 ms t3 0.926 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.316 ms an expert (37.6 GB/s) + 0.035 a call | read into pinned memory 1.829 ms (1 thread), 0.937 (2 at once) | a 12 GB/s link: 1.303 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.352 ms t3 0.984 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.320 ms an expert (39.4 GB/s) + 0.019 a call | read into pinned memory 1.065 ms (1 thread), 0.617 (2 at once) | a 12 GB/s link: 1.258 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.340 ms t3 0.981 ms
+batch=0 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.311 ms an expert (35.9 GB/s) + 0.022 a call | read into pinned memory 1.530 ms (1 thread), 0.913 (2 at once) | a 12 GB/s link: 1.234 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.333 ms t3 0.955 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.327 ms an expert (36.4 GB/s) + 0.032 a call | read into pinned memory 1.755 ms (1 thread), 1.010 (2 at once) | a 12 GB/s link: 1.341 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.359 ms t3 1.013 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.334 ms an expert (37.8 GB/s) + 0.006 a call | read into pinned memory 1.114 ms (1 thread), 0.663 (2 at once) | a 12 GB/s link: 1.273 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.340 ms t3 1.008 ms
+batch=1 zen2=0
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.291 ms an expert (38.3 GB/s) + 0.033 a call | read into pinned memory 1.513 ms (1 thread), 0.920 (2 at once) | a 12 GB/s link: 1.236 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.324 ms t3 0.907 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.311 ms an expert (38.3 GB/s) + 0.049 a call | read into pinned memory 1.778 ms (1 thread), 0.896 (2 at once) | a 12 GB/s link: 1.289 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.360 ms t3 0.981 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.303 ms an expert (41.7 GB/s) + 0.038 a call | read into pinned memory 1.049 ms (1 thread), 0.612 (2 at once) | a 12 GB/s link: 1.256 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.341 ms t3 0.947 ms
+batch=1 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.303 ms an expert (36.9 GB/s) + 0.019 a call | read into pinned memory 1.476 ms (1 thread), 0.952 (2 at once) | a 12 GB/s link: 1.262 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.322 ms t3 0.927 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.323 ms an expert (36.8 GB/s) + 0.038 a call | read into pinned memory 1.738 ms (1 thread), 0.996 (2 at once) | a 12 GB/s link: 1.327 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.361 ms t3 1.008 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.320 ms an expert (39.4 GB/s) + 0.042 a call | read into pinned memory 1.145 ms (1 thread), 0.632 (2 at once) | a 12 GB/s link: 1.263 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.362 ms t3 1.002 ms
+batch=1 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.303 ms an expert (36.8 GB/s) + 0.018 a call | read into pinned memory 1.624 ms (1 thread), 0.937 (2 at once) | a 12 GB/s link: 1.247 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.321 ms t3 0.928 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.303 ms an expert (39.2 GB/s) + 0.043 a call | read into pinned memory 1.724 ms (1 thread), 0.999 (2 at once) | a 12 GB/s link: 1.329 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.346 ms t3 0.953 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.306 ms an expert (41.2 GB/s) + 0.033 a call | read into pinned memory 1.014 ms (1 thread), 0.643 (2 at once) | a 12 GB/s link: 1.266 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.340 ms t3 0.952 ms
+batch=1 zen2=0
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.315 ms an expert (35.4 GB/s) + 0.027 a call | read into pinned memory 1.638 ms (1 thread), 0.903 (2 at once) | a 12 GB/s link: 1.230 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.343 ms t3 0.973 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.319 ms an expert (37.2 GB/s) + 0.029 a call | read into pinned memory 1.688 ms (1 thread), 0.977 (2 at once) | a 12 GB/s link: 1.316 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.348 ms t3 0.987 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.324 ms an expert (39.0 GB/s) + 0.019 a call | read into pinned memory 1.076 ms (1 thread), 0.621 (2 at once) | a 12 GB/s link: 1.259 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.343 ms t3 0.991 ms
+batch=0 zen2=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+ds4: CPU lane type 11: Zen2 Q3_K rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.333 ms an expert (33.5 GB/s) + 0.000 a call | read into pinned memory 1.604 ms (1 thread), 0.922 (2 at once) | a 12 GB/s link: 1.237 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 1 1 1 1 1 | t1 0.330 ms t3 0.995 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.336 ms an expert (35.4 GB/s) + 0.024 a call | read into pinned memory 1.744 ms (1 thread), 0.992 (2 at once) | a 12 GB/s link: 1.323 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.360 ms t3 1.032 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.314 ms an expert (40.3 GB/s) + 0.037 a call | read into pinned memory 1.143 ms (1 thread), 0.665 (2 at once) | a 12 GB/s link: 1.274 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.351 ms t3 0.978 ms
+batch=0 zen2=0
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+CPU lane: 16 threads (16 physical cores), MXFP4 rows avx2, IQ gate rows 48, 5 rounds of 7 calls
+iq2_xxs_q3 expert 11.2 MB: CPU lane 0.308 ms an expert (36.2 GB/s) + 0.035 a call | read into pinned memory 1.555 ms (1 thread), 0.908 (2 at once) | a 12 GB/s link: 1.232 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.343 ms t3 0.959 ms
+iq2_xs_q3 expert 11.9 MB: CPU lane 0.318 ms an expert (37.4 GB/s) + 0.044 a call | read into pinned memory 1.748 ms (1 thread), 1.019 (2 at once) | a 12 GB/s link: 1.350 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.362 ms t3 0.998 ms
+iq2_s_q3 expert 12.6 MB: CPU lane 0.322 ms an expert (39.2 GB/s) + 0.037 a call | read into pinned memory 1.059 ms (1 thread), 0.654 (2 at once) | a 12 GB/s link: 1.270 ms an expert streamed -> of 0..8 picks in RAM it streams 0 0 0 0 0 1 1 1 1 | t1 0.358 ms t3 1.002 ms
