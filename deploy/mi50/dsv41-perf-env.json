@@ -1,0 +1,11 @@
+{
+  "DS4_GG_Q8K_AVX2": "1",
+  "DS4_GG_IQ256": "1",
+  "DS4_OVERLAP_DOWN": "1",
+  "DS4_QUANT_ROWS": "16",
+  "DS4_IQ_GATE_ROWS": "48",
+  "DS4_PIPE_SAMPLE_BATCH": "1",
+  "DS4_SPLIT": "10,10,10,10",
+  "DS4_RING_MB": "128",
+  "DS4_ATTN_SLAB": "768"
+}

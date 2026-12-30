@@ -34,11 +34,11 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 
 ## Highlights
 
-| Model on 4× MI50 32 GB | Quantization | One request | Aggregate decode | Tested configuration |
+| Model on 4× MI50 32 GB | Quantization | One request | Aggregate throughput | Tested configuration |
 | --- | --- | ---: | ---: | --- |
 | [Qwen3.8-Flash-Next](#performance) | `UD-Q5_K_XL` | 86.4 tok/s | 112.8–124.8 tok/s · N=10 | 262,144 tokens per conversation |
 | [GLM-5.3-Flash](#glm-53-flash) | `UD-Q4_K_XL` | 36 tok/s | 37 tok/s · N=4 | 131,072 tokens · vision and tools |
-| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 30.3 tok/s | **115.1 tok/s · N=8** | Stage 2B · vision and SSD KV cache |
+| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 26.8 tok/s | **106.8 tok/s · N=8** | 128-token HTTP test · vision and SSD KV cache |
 
 > [!NOTE]
 > Each row uses its own workload and release. N counts concurrent requests. All measurements used MI50 32 GB cards. Support for gfx906 is experimental and MI60 remains untested.
@@ -46,83 +46,40 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 - **Qwen throughput.** Two tuning rounds raised mean decode across three fixed prompts from 55.9 to 86.4 tok/s (+55%) with byte-identical greedy output. Eight greedy prompts also matched byte for byte in solo and batch runs.
 - **Qwen capacity.** Four groups of three slots keep all 24,576 experts in VRAM at full context. For one request, [tensor parallelism](#all-cards-split-tensor-parallel) reached 94–99 tok/s using direct writes between GPUs.
 - **GLM on four cards.** The 320B model uses a multi-token prediction head and CPU experts. Single-request decode exceeded 3× llama.cpp throughput on the same hardware.
-- **DeepSeek concurrency.** Overlapping successive decode steps raised eight-stream throughput from 77.8 to 115.1 tok/s. Maximum time to first token held at 2.82 s.
+- **DeepSeek concurrency.** Balanced layer placement and the updated pack engine raised eight-stream throughput from 85.1 to 106.8 tok/s on the same HTTP test.
 
 > [!TIP]
 > Start with the [Qwen Docker guide](#quick-start) or jump to the [DeepSeek settings](#deepseek-v41-flash) or [GLM deployment](#glm-53-flash). Build for `gfx906` directly. Leave `HSA_OVERRIDE_GFX_VERSION` unset and avoid RDNA wheels.
 
 ## DeepSeek-V4.1-Flash
 
-**Stage 2B · `IQ2_XS` · 2026-12-16**
+**IQ2_XS · 2026-12-30 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0**
 
-`DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO`
+The deployed `DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO` pack serves eight
+requests with a 262,144-token context per conversation. It keeps five routed
+experts per token, Vision and a 32 GiB MFlashKV SSD store. The four GPUs
+each handle ten layers. All 4,715 CPU experts fit in 53.9 GB of pinned RAM.
 
-Stage 2 pipelines micro-batches within one decode step. Stage 2B lets the next step start while other requests are still moving through the four GPUs. At N=8 each stream averaged **14.4 tok/s**.
+| Concurrent requests | Decode per stream | Total throughput | Previous service after restart |
+| ---: | ---: | ---: | ---: |
+| 1 | 26.8 tok/s | **26.7 tok/s** | 24.0 tok/s |
+| 2 | 25.0 tok/s | **49.1 tok/s** | 42.9 tok/s |
+| 4 | 21.4 tok/s | **83.7 tok/s** | 66.0 tok/s |
+| 8 | 13.7 tok/s | **106.8 tok/s** | 85.1 tok/s |
 
-The live HTTP test used eight diverse prompts, 220 tokens per request, `temp=0.3`, Vision and MFlashKV `O_DIRECT`. Rates are **per request / aggregate** in tok/s. TTFT is the longest wait for the first token at N=8. The earlier baseline used a different suite and configuration.
+Each value is the median of three streaming HTTP runs with 128 tokens per
+request. The total includes prompt time. This test repeats the same group
+of prompts at each concurrency. Single-stream decode reached **26.8
+tok/s**. Fresh prefill reached **295.3 new tokens/s** (3,401 prompt tokens,
+zero cached). Warm acceptance took **60.5 ms** for the same prompt
+(**56,215 tokens/s effective**, counting 3,400 reused tokens).
 
-| Stage | N=1 | N=2 | N=4 | N=8 | Max TTFT |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Baseline | — | — / 24.5 | — / 33.9 | — / 27.3 | 20.9 s |
-| Stage 1 | 27.9 | 17.8 / 35.6 | 10.7 / 42.7 | 6.2 / 49.8 | 4.37 s |
-| Stage 2 | 30.2 | 21.2 / 42.4 | 14.5 / 57.9 | 9.7 / 77.8 | 2.82 s |
-| **Stage 2B** | **30.3** | **26.2 / 52.4** | **21.2 / 84.8** | **14.4 / 115.1** | **2.82 s** |
-
-**Cold prefill** processed 8,444 tokens in 22.92 s (**368.4 tok/s**). Decode then ran at 28.1 tok/s. **Warm restore** from the MFlashKV SSD took **0.13 s** for the same context (~67K tok/s effective, counting cached tokens).
-
-<details>
-<summary><b>Benchmark settings and deployed environment</b></summary>
-
-The earlier run used `--experts 8 --parallel 4 --dspark on`. Stage 1 used `DS4_BATCH_ATTN=0`, `PIPE=0` and `--threads off`. Stage 2 enabled `--threads on` and the HIP defaults `DS4_BATCH_ATTN=1` and `DS4_PIPE_MB=auto`. Stage 2B added `DS4_CPIPE_K=auto` in the four-card configuration. The binary defaults to `0`.
-
-**Deployed profile** · 4× AMD Instinct MI50 32 GB (gfx906), AMD EPYC 7302 (16 cores / 32 threads), 107 GB RAM, ROCm 10.0, DPM `high`. VRAM held 10,714 / 15,360 experts (69.8%, 79.6% on GPU 0). All 4,646 / 4,646 CPU experts occupied 53.2 GB of pinned RAM.
-
-The arguments below show the measured settings. Replace `file:…` with the SSD path for the 32 GiB `O_DIRECT` cache.
-
-```text
-DS4_SPLIT=9,10,11,10
-DS4_FAT_ROWS=24
-DS4_BATCH_ATTN=1
-DS4_PIPE_MB=auto
-DS4_CPIPE_K=auto
-
---parallel 8 --dspark none --experts 5 --tp 1 --threads on
---cpu-threads 16 --prefill-chunk 768 --mmap-experts off
---no-expert-cache --ssd-cache 0 --vision on --kv-ssd file:…
-```
-
-</details>
-
-<details>
-<summary><b>How the four-GPU pipeline works</b></summary>
-
-- **Foundation** [`b201a9afb`](https://github.com/VlDubr/strata-mi50/commit/b201a9afb) introduced `DS4_FAT_ROWS=24`, a 32-row prompt tile, int8 activation sums for `Q5_K`, `Q4_K` and `Q2_K`, `mv_kernel` specializations for `NC=2,6,8`, 2+2 DSpark drafting and bit-exact AVX2 multi-token `Q3_K`.
-- **Stage 1** [`52661cce6`](https://github.com/VlDubr/strata-mi50/commit/52661cce6) parallelized `moe_win_group_kernel` across 128 threads and capped `DS4_WIN_NE` at a default of 4 on HIP. It skips unnecessary quantization using `active_k`, bypasses indexer projection and scoring when all compressed keys fit, truncates `draft_multi` at `max_k` and adds optional `DS4_PLACE_GLOBAL=1`.
-- **Stage 2** [`91c40449c`](https://github.com/VlDubr/strata-mi50/commit/91c40449c) added HIP `__nanosleep` backoff to all five GPU spin waits. With that change, `--threads on` went from a 28% slowdown to the fastest multi-GPU path. The scheduler uses `kRing=256`, out-of-order `serve_lane()`, a mailbox bypass when all experts fit in VRAM and automatic `ahead_mode=0` when all CPU experts fit in RAM. Batched `attn_core_multi` reads `i_wq_b`, `i_wproj` and `i_wk` once per layer across conversations. Two slots overlap micro-batches within a step.
-- **Stage 2B** [`843d96da4`](https://github.com/VlDubr/strata-mi50/commit/843d96da4) keeps four slots active across steps with `Dev::hand[4]`, `Src::x_stage[4]`, `eg_pipe[4]` and dedicated `sample_st` and `pipe_ev[4]` on `head_dev`. Each slot cycles through `FREE → IN_FLIGHT → READY → FREE`. The pipeline drains gracefully on `EOS`, `max_tokens`, `STOP`, `GEN` and `QUIT`.
-
-</details>
-
-<details>
-<summary><b>Bitwise checks and live HTTP stress tests</b></summary>
-
-With `--multi-check --n 20`, every row matched bit for bit (`max |d| = 0`).
-
-- `--parallel 4` · **76/76** rows for K=2, K=3 (1+1+2) and K=4 (1+1+1+1).
-- `--parallel 8` · **152/152** rows for K=3 (2+3+3) and K=4 (2+2+2+2). This check reached **105.85 tok/s**, 4.21× the solo rate of 25.17 tok/s.
-
-In the same container, solo HTTP responses matched **4/4** concurrent responses character for character (N=4, `DS4_CPIPE_K=auto`), both without penalties and with `seed=42, presence_penalty=0.5, frequency_penalty=0.3`. Hardware tests also covered mid-flight `STOP`, staggered arrivals (2 → +4) and MFlashKV `O_DIRECT` transitions.
-
-</details>
-
-### Earlier DSpark baseline · IQ2_XXS
-
-The v0.2.29 [DeepSeek launcher](deploy/mi50/run-dsv41.sh) ran `strata-dsv41` with 131,072 tokens of context, `--parallel 4`, DSpark, lazy Vision loading and DSML tool calls. The single-slot 4K greedy sweep reached **38.8 tok/s**. The live four-slot API delivered **33.4–57.6 tok/s** for one stream and **41.95 tok/s** total for four. Cold 16K–32K prefill reached **271–276 tok/s** (`cached_tokens: 0`).
-
-> [!NOTE]
-> `-DSTRATA_ENABLE_MFLASHKV=ON` enables SSD KV offload and persistent slots in 4 KiB blocks. Only `file:` with `O_DIRECT` was hardware-tested on four MI50s. For `mflashkv:` RawLocal, verification covered URI parsing and compilation of `mflashkv_target.ko` only. No live or mock IOCTL tests were run.
-
-[Benchmark data](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) · [v0.2.29](docs/GFX906.md#upstream-v0229-synchronization-2026-12-10)
+The [report and raw measurements](docs/gfx906-results/20261230-mi50x4-v0247-dsv41/README.md)
+compare the old image, upstream, balanced placement, DSpark and the
+optimized pack engine. See the [build recipe](deploy/mi50/Dockerfile.dsv41-perf),
+[environment overrides](deploy/mi50/dsv41-perf-env.json) and
+[launcher](deploy/mi50/run-dsv41.sh). The [December 16 run](docs/GFX906.md#deepseek-stage-2b-on-four-mi50s-2026-12-16)
+used longer outputs and a different workload.
 
 ## Performance
 
@@ -522,6 +479,7 @@ Upstream's other engine switches and their gfx906 status:
 | Document | What is in it |
 | --- | --- |
 | [docs/GFX906.md](docs/GFX906.md) | The fork's log: every upstream merge and its conflicts, every measurement, every decision |
+| [DeepSeek V4.1 Flash IQ2_XS measurements](docs/gfx906-results/20261230-mi50x4-v0247-dsv41/README.md) | 2026-12-30 · upstream comparison, placement tests and live HTTP measurements |
 | [docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) | v0.2.29 4× MI50 results: MFlashKV `file:` `O_DIRECT` A/B + DeepSeek-V4.1 `IQ2_XXS` tuning & live E2E |
 | [docs/GLM5.md](docs/GLM5.md) | GLM-5.3-Flash: design, deployment, tests, where the decode time goes |
 | [docs/gfx906-results/](docs/gfx906-results/) | Raw results and scripts behind the numbers |

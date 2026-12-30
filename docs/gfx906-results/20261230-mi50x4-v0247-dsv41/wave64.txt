@@ -1,0 +1,72 @@
+device=AMD Instinct MI60 / MI50 arch=gfx906:sramecc+:xnack- physical_wave=64
+shape=32,1,1 threads=32 ballot_errors=0 other_errors=0
+shape=64,1,1 threads=64 ballot_errors=0 other_errors=0
+shape=96,1,1 threads=96 ballot_errors=0 other_errors=0
+shape=128,1,1 threads=128 ballot_errors=0 other_errors=0
+shape=256,1,1 threads=256 ballot_errors=0 other_errors=0
+shape=16,4,2 threads=128 ballot_errors=0 other_errors=0
+shape=8,4,4 threads=128 ballot_errors=0 other_errors=0
+checks=29952 ballot_errors=0 other_errors=0
+wall_clock_mhz=25.0009 host_elapsed_ms=100.189
+dot4_bench rep=0 ms=0.3150 Gdot4_per_s=852.0679
+dot4_bench rep=1 ms=0.3147 Gdot4_per_s=852.9342
+dot4_bench rep=2 ms=0.3162 Gdot4_per_s=849.0467
+dot4_bench rep=3 ms=0.3168 Gdot4_per_s=847.3314
+dot4_bench rep=4 ms=0.3157 Gdot4_per_s=850.3377
+dot4_bench rep=5 ms=0.3157 Gdot4_per_s=850.3404
+dot4_bench rep=6 ms=0.3146 Gdot4_per_s=853.3653
+PASS: independent wave64 half-warp parity and timed dot4 CPU reference
+device=AMD Instinct MI60 / MI50 arch=gfx906:sramecc+:xnack- physical_wave=64
+shape=32,1,1 threads=32 ballot_errors=0 other_errors=0
+shape=64,1,1 threads=64 ballot_errors=0 other_errors=0
+shape=96,1,1 threads=96 ballot_errors=0 other_errors=0
+shape=128,1,1 threads=128 ballot_errors=0 other_errors=0
+shape=256,1,1 threads=256 ballot_errors=0 other_errors=0
+shape=16,4,2 threads=128 ballot_errors=0 other_errors=0
+shape=8,4,4 threads=128 ballot_errors=0 other_errors=0
+checks=29952 ballot_errors=0 other_errors=0
+wall_clock_mhz=25.0008 host_elapsed_ms=100.156
+dot4_bench rep=0 ms=0.3171 Gdot4_per_s=846.4791
+dot4_bench rep=1 ms=0.3186 Gdot4_per_s=842.6527
+dot4_bench rep=2 ms=0.3166 Gdot4_per_s=847.7623
+dot4_bench rep=3 ms=0.3195 Gdot4_per_s=840.1183
+dot4_bench rep=4 ms=0.3166 Gdot4_per_s=847.7623
+dot4_bench rep=5 ms=0.3179 Gdot4_per_s=844.3491
+dot4_bench rep=6 ms=0.3178 Gdot4_per_s=844.7716
+PASS: independent wave64 half-warp parity and timed dot4 CPU reference
+device=AMD Instinct MI60 / MI50 arch=gfx906:sramecc+:xnack- physical_wave=64
+shape=32,1,1 threads=32 ballot_errors=0 other_errors=0
+shape=64,1,1 threads=64 ballot_errors=0 other_errors=0
+shape=96,1,1 threads=96 ballot_errors=0 other_errors=0
+shape=128,1,1 threads=128 ballot_errors=0 other_errors=0
+shape=256,1,1 threads=256 ballot_errors=0 other_errors=0
+shape=16,4,2 threads=128 ballot_errors=0 other_errors=0
+shape=8,4,4 threads=128 ballot_errors=0 other_errors=0
+checks=29952 ballot_errors=0 other_errors=0
+wall_clock_mhz=25.0011 host_elapsed_ms=100.161
+dot4_bench rep=0 ms=0.3181 Gdot4_per_s=843.9243
+dot4_bench rep=1 ms=0.3202 Gdot4_per_s=838.4416
+dot4_bench rep=2 ms=0.3198 Gdot4_per_s=839.2804
+dot4_bench rep=3 ms=0.3184 Gdot4_per_s=843.0762
+dot4_bench rep=4 ms=0.3174 Gdot4_per_s=845.6258
+dot4_bench rep=5 ms=0.3190 Gdot4_per_s=841.3850
+dot4_bench rep=6 ms=0.3205 Gdot4_per_s=837.6044
+PASS: independent wave64 half-warp parity and timed dot4 CPU reference
+device=AMD Instinct MI60 / MI50 arch=gfx906:sramecc+:xnack- physical_wave=64
+shape=32,1,1 threads=32 ballot_errors=0 other_errors=0
+shape=64,1,1 threads=64 ballot_errors=0 other_errors=0
+shape=96,1,1 threads=96 ballot_errors=0 other_errors=0
+shape=128,1,1 threads=128 ballot_errors=0 other_errors=0
+shape=256,1,1 threads=256 ballot_errors=0 other_errors=0
+shape=16,4,2 threads=128 ballot_errors=0 other_errors=0
+shape=8,4,4 threads=128 ballot_errors=0 other_errors=0
+checks=29952 ballot_errors=0 other_errors=0
+wall_clock_mhz=25.0006 host_elapsed_ms=100.170
+dot4_bench rep=0 ms=0.3168 Gdot4_per_s=847.3341
+dot4_bench rep=1 ms=0.3158 Gdot4_per_s=849.9096
+dot4_bench rep=2 ms=0.3155 Gdot4_per_s=850.7716
+dot4_bench rep=3 ms=0.3130 Gdot4_per_s=857.7281
+dot4_bench rep=4 ms=0.3149 Gdot4_per_s=852.5008
+dot4_bench rep=5 ms=0.3141 Gdot4_per_s=854.6695
+dot4_bench rep=6 ms=0.3141 Gdot4_per_s=854.6722
+PASS: independent wave64 half-warp parity and timed dot4 CPU reference

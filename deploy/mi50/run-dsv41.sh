@@ -14,16 +14,21 @@
 # HSA_ENABLE_SDMA=1: --prompt-ring's copies go on the copy engines, beside the kernels.
 set -e
 NAME="${STRATA_CONTAINER:-strata-dsv41}"
-IMAGE="${IMAGE:-strata-gfx906:0.2.34-mi50-dsv41}"
+IMAGE="${IMAGE:-strata-gfx906:0.2.47-mi50-dsv41-perf1}"
 CFG="${DSV41_CONFIG:-/data/config/dsv41.json}"
 RENDER_GID="$(getent group render | cut -d: -f3)"   # (the host's render group, the way run.sh passes it)
-for other in strata-mi50 strata-split strata-glm5 strata-dsv41; do
+for other in strata-mi50 strata-split strata-glm5 strata-dsv41 strata-qwen4; do
   [ "$other" = "$NAME" ] && continue   # (a renamed STRATA_CONTAINER still checks the default container beside it)
   if [ "$(docker inspect -f '{{.State.Running}}' "$other" 2>/dev/null)" = "true" ]; then
     echo "$other is running: stop it first (docker stop $other)" >&2
     exit 1
   fi
 done
+# Check the local build before replacing any existing service.
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  echo "Missing $IMAGE. Build deploy/mi50/Dockerfile.dsv41-perf first or set IMAGE to an installed tag." >&2
+  exit 1
+fi
 docker rm -f "$NAME" >/dev/null 2>&1 || true   # only this container
 i=0; while docker inspect "$NAME" >/dev/null 2>&1 && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done   # removal can lag
 docker run -d --name "$NAME" --restart unless-stopped \

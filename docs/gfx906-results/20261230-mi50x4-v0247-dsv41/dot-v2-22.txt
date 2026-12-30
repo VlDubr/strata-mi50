@@ -1,0 +1,6 @@
+ds4: CPU Q8_K AVX2 verified
+type 22 nt 1 threads 16: 0.10 GB of weights (58536 rows)
+  ggml-cpu rows 0.003 s = 31.9 GB/s | Strata AVX2 rows 0.003 s = 32.7 GB/s (x1.03) | plain read 42.4 GB/s
+  results: 0 of 58536 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 4.61e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 1.16e+02
+OK

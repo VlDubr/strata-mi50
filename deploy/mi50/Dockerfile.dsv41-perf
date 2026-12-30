@@ -1,0 +1,21 @@
+# Rebuild only the MI50 pack engine. Keep the existing API, tokenizer, paths
+# and authentication in BASE. Build from the repository root.
+ARG BASE=strata-gfx906:0.2.34-mi50-dsv41
+FROM ${BASE} AS build
+ARG BUILD_JOBS=12
+ARG BUILD_ID=unknown
+COPY engine/ /src/engine/
+COPY terminal/tools/trellis/ /src/terminal/tools/trellis/
+RUN cmake -S /src/engine -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DSTRATA_ENABLE_HIP=ON -DSTRATA_ENABLE_CUDA=OFF \
+        -DSTRATA_EXPERIMENTAL_GFX906=ON -DCMAKE_HIP_ARCHITECTURES=gfx906 \
+        -DSTRATA_BUILD_DSV41=ON -DSTRATA_DSV41_MI50=ON \
+        -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON \
+        -DSTRATA_ENABLE_MFLASHKV=ON -DSTRATA_BUILD_TESTS=ON \
+        -DSTRATA_BUILD_ID="${BUILD_ID}" -DCMAKE_PREFIX_PATH=/opt/rocm \
+        -DCMAKE_C_COMPILER=/usr/bin/cc -DCMAKE_CXX_COMPILER=/usr/bin/c++ \
+        -DCMAKE_HIP_COMPILER=/opt/rocm/llvm/bin/clang++ \
+    && cmake --build /build -j "${BUILD_JOBS}" --target strata-dsv41
+
+FROM ${BASE}
+COPY --from=build /build/strata-dsv41 /opt/strata/engine/strata-dsv41

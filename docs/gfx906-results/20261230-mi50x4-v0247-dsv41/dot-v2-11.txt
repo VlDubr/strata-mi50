@@ -1,0 +1,7 @@
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: strata_quant rows verified
+type 11 nt 1 threads 16: 0.10 GB of weights (43632 rows)
+  ggml-cpu rows 0.003 s = 38.0 GB/s | Strata AVX2 rows 0.003 s = 36.5 GB/s (x0.96) | plain read 45.5 GB/s
+  results: 0 of 43632 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 6.89e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 8.62e+01
+OK
