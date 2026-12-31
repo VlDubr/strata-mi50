@@ -1802,6 +1802,65 @@ __global__ void __launch_bounds__(kThreads) f16_rows_kernel(const uint8_t* __res
         *reinterpret_cast<uint4*>(dst + (size_t) r * ldd + (size_t) q * 8) = u.v;
     }
 }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// A 1214 expert matrix in either orientation has 1,474,560 groups of eight
+// weights. Five passes per block amortize the IQ2 table load. Both the
+// packed input and the half output are contiguous for these shapes.
+static constexpr int kMi50F16Groups = mi50_iq::kDim * mi50_iq::kFf / 8;
+static constexpr int kMi50F16Blocks = kMi50F16Groups / (5 * kThreads);
+static_assert(kMi50F16Blocks * kThreads * 5 == kMi50F16Groups);
+
+template <int T>
+__global__ void __launch_bounds__(kThreads) mi50_f16_rows_kernel(const uint8_t* __restrict__ w,
+                                                                  uint16_t* __restrict__ dst) {
+    static_assert(kQK<T> == 256);
+    __shared__ __align__(16) uint32_t tab[Ty<T>::TAB > 0 ? Ty<T>::TAB : 1];
+    if constexpr (Ty<T>::TAB > 0) {
+        load_tab<T>(tab);
+        __syncthreads();
+    }
+#pragma unroll 1
+    for (int i = blockIdx.x * kThreads + threadIdx.x; i < kMi50F16Groups; i += kMi50F16Blocks * kThreads) {
+        // Every row starts on a block boundary. deq8 derives its block
+        // and sub-block from the global index without a row division.
+        float w8[8];
+        deq8<T>(w, i >> 2, i & 3, tab, w8);
+        union {
+            uint4 v;
+            uint16_t h[8];
+        } u;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) u.h[j] = __half_as_ushort(__float2half_rn(w8[j]));
+        reinterpret_cast<uint4*>(dst)[i] = u.v;
+    }
+}
+
+static bool mi50_f16_rows(int type, int k, int n, int ldd) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_F16_ROWS");
+        return v && v[0] == '1' && !v[1];
+    }();
+    if (!enabled || k != ldd) return false;
+    const bool down = type == kQ3_K && k == mi50_iq::kFf && n == mi50_iq::kDim;
+    const bool gu = (type == kIQ2_XXS || type == kIQ2_XS || type == kIQ2_S) &&
+                    k == mi50_iq::kDim && n == mi50_iq::kFf;
+    if (!down && !gu) return false;
+    // An opt-in HIP binary may also contain wave32 targets.
+    static thread_local int last = -1;
+    static thread_local bool match = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0) return false;
+    if (dev != last) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
+        match = std::strncmp(p.gcnArchName, "gfx906", 6) == 0 &&
+                (!p.gcnArchName[6] || p.gcnArchName[6] == ':');
+        last = dev;
+    }
+    return match;
+}
+#endif
+
 __global__ void __launch_bounds__(kThreads) gather_f16_kernel(const uint16_t* __restrict__ x, int ldx,
                                                                const int* __restrict__ idx, int n, int k,
                                                                uint16_t* __restrict__ dst) {
@@ -1836,6 +1895,20 @@ bool f16_rows_ok(int type) {   // (the DS4_IQ_SWITCH list)
 }
 bool f16_rows(int type, const uint8_t* w, int k, int n, uint16_t* dst, int ldd, cudaStream_t s) {
     if (k % 256 != 0 || n < 1 || ldd % 8 != 0 || ((uintptr_t) dst & 15) != 0) return false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (mi50_f16_rows(type, k, n, ldd)) {
+#define FR_MI50_(T) strata_ds4_launch(mi50_f16_rows_kernel<T>, kMi50F16Blocks, kThreads, 0, s, w, dst)
+        switch (type) {
+            case kIQ2_XXS: FR_MI50_(kIQ2_XXS); break;
+            case kIQ2_XS:  FR_MI50_(kIQ2_XS);  break;
+            case kIQ2_S:   FR_MI50_(kIQ2_S);   break;
+            case kQ3_K:    FR_MI50_(kQ3_K);    break;
+            default: return false;
+        }
+#undef FR_MI50_
+        return cudaGetLastError() == cudaSuccess;
+    }
+#endif
     const unsigned blocks = grid_for((long long) n * (k / 8));
 #define FR_(T) strata_ds4_launch(f16_rows_kernel<T>, blocks, kThreads, 0, s, w, k, n, dst, ldd)
     DS4_IQ_SWITCH(type, FR_)
