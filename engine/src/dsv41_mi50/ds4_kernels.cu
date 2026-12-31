@@ -505,6 +505,32 @@ __global__ void __launch_bounds__(kThreads) gemv_f32_kernel(const float* __restr
     if (lane == 0) y[(size_t) t * ldy + row] = acc;
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_router_mi50.inc"
+
+static bool mi50_prompt_router(const float* W, const float* x, int n, int k, int T, int ldy) {
+    if (T < 96 || T > 4096 || n != 384 || k != 5120 || ldy != 1024 ||
+        ((reinterpret_cast<uintptr_t>(W) | reinterpret_cast<uintptr_t>(x)) & 15)) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_ROUTER");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!enabled) return false;
+    static thread_local int last = -1;
+    static thread_local bool match = false;
+    int dev = -1;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0) return false;
+    if (dev != last) {
+        cudaDeviceProp p{};
+        if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
+        match = std::strncmp(p.gcnArchName, "gfx906", 6) == 0 &&
+                (!p.gcnArchName[6] || p.gcnArchName[6] == ':');
+        last = dev;
+    }
+    return match;
+}
+#endif
+
 // ---------------------------------------------------------------- the router
 // A pick that never came out: every score left is NaN (the gate's input went non-finite), so nothing beat -FLT_MAX and the
 // index is still the 0x7fffffff it started as - and the next line read sc[0x7fffffff] (shared memory), then vram[0x7fffffff] /
@@ -2695,6 +2721,12 @@ void gemv_f16_rows(const uint16_t* W, const float* x, size_t ldx, int n, int k, 
 }
 
 void gemv_f32(const float* W, const float* x, int n, int k, int T, float* y, int ldy, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (mi50_prompt_router(W, x, n, k, T, ldy)) {
+        mi50_router<4, 8, 256, false>(W, x, T, y, s);
+        return;
+    }
+#endif
 #if defined(STRATA_METAL)
     if (T > 0 && ::strata::dsv41::metal_host::gemv_f32(W, x, n, k, T, y, ldy)) return;
 #endif
