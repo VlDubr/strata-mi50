@@ -71,15 +71,17 @@ struct Model {
     int decoded = 0, calls = 0, checked = 0;
     bool sustained() const { return mode.rfind("sustain", 0) == 0; }
     int admission_ms() const {
+        if (mode == "save-burst") return 80;
         if (mode == "slow-burst") return 32;
         return mode == "burst" || mode == "small-burst" ? 13 : 0;
     }
     int seq_count() const {
-        return mode == "burst" || mode == "slow-burst" || mode == "pair" || mode == "overflow" || sustained() ? 8 : 3;
+        return mode == "burst" || mode == "slow-burst" || mode == "save-burst" ||
+               mode == "pair" || mode == "overflow" || sustained() ? 8 : 3;
     }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
-    const auto& seq_tokens(int s) const { return decoding ? parked_history[s] : empty; }
+    const auto& seq_tokens(int s) const { return decoding || mode == "save-burst" ? parked_history[s] : empty; }
     const auto& tokens() const { return seq_tokens(slot); }
     int restorable(int64_t prefix) const { return decoding ? (int) prefix : -1; }
     int dim() const { return 5120; }
@@ -498,6 +500,19 @@ class AdmissionTest(unittest.TestCase):
         events = self.check_run([gen(1, short=True, tokens=10), gen(2), gen(3)],
                                 mode='burst', window=50, stream_rounds=4, serial=(1,), batches=[(2, 3)])
         self.assertFalse(any(x.startswith('WAIT ') for x in events))
+
+    def test_slow_save_leaves_time_for_the_next_long_arrival(self):
+        # All slots contain a previous conversation. Each save consumes
+        # 80 ms, but the entire burst must still stop waiting at 200 ms.
+        history = [f'history {i} 2048 100' for i in range(8)]
+        lines = [gen(i) for i in range(1, 9)]
+        events = self.check_run(history + lines, mode='save-burst', window=50, stream_rounds=4,
+                                batches=[tuple(range(1, 9))])
+        self.assertEqual([x for x in events if x.startswith('WAIT ')], ['WAIT 50', 'WAIT 40'])
+        for n in (160, 2547):
+            events = self.check_run(history + [gen(1, size=n)], mode='save-burst', window=50, stream_rounds=4,
+                                    serial=(1,))
+            self.assertEqual([x for x in events if x.startswith('WAIT ')], ['WAIT 50'] if n > 768 else [])
 
     def test_mixed(self):
         for first, mode in [(gen(1, short=True), 'ok'), (gen(1, shared=True), 'ok'),

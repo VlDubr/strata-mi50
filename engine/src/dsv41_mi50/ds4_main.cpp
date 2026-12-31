@@ -2026,6 +2026,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             Prompt P;
             int seq = 0;
             double t1 = 0;
+            bool replacing_slot = false;
             long long produced = 0, limit = 0, d_off = 0, d_acc = 0;
             const char* finish = "length";
             bool cool = false, done = false;
@@ -2616,6 +2617,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             bind(best);
             seq_used[(size_t) best] = ++use_clock;
+            a->replacing_slot = prompt_batch && slot_max > 0 && m.tokens().size() >= slot_min;
             if (acts.empty()) m.begin_request();   // (DISK_SKIP_AUTO: between requests only - none runs now)
             const long long rid = r.rid;
             if (!prompt_begin(r, geni, " " + std::to_string(rid), a->P)) {
@@ -2890,7 +2892,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         // even if the fourth misses the initial deadline.
                         // Wait at most one quiet window between arrivals,
                         // with a fixed deadline for the entire burst.
-                        const bool burst = stream_rounds && nseq >= 4 && read_line.size() >= 2 &&
+                        // Saving a previous conversation can consume the
+                        // first window before the reader posts its second
+                        // GEN. Allow one quiet interval after that save,
+                        // still bounded by the original burst deadline.
+                        const bool burst = stream_rounds && nseq >= 4 &&
+                            (read_line.size() >= 2 || read_line.front()->replacing_slot) &&
                             std::all_of(read_line.begin(), read_line.end(), [&](const Act* a) {
                                 return !a->P.done && a->r.ids.size() >= long_limit;
                             });
