@@ -49,6 +49,23 @@ extern const uint32_t iq1s_grid_gpu[];  // unused for IQ2 and Q3_K
 void __syncthreads() {}
 struct Index { int x = 0, y = 0; };
 Index blockIdx, threadIdx, blockDim;
+using cudaStream_t = void*;
+struct dim3 { int x,y; dim3(int a, int b) : x(a), y(b) {} };
+int expected_grid;
+using Kernel = void(*)();
+Kernel selected;
+bool probing = false;
+template<class A>
+void strata_ds4_launch(void (*kernel)(A), dim3 grid, int nt, int shared, cudaStream_t stream, const A& a) {
+    if (probing) {
+        assert(!selected && grid.y == 17 && !shared && !stream);
+        selected = reinterpret_cast<Kernel>(kernel);
+        return;
+    }
+    assert(nt == blockDim.x && shared == 0 && !stream);
+    assert(grid.x == expected_grid && grid.y == 1);
+    kernel(a);
+}
 struct uint2 { uint32_t x, y; };
 struct int4 { int x, y, z, w; };
 struct uint4 { uint32_t x, y, z, w; };
@@ -95,18 +112,44 @@ def harness():
     kernels = kernels.replace("#if defined(__gfx906__)\nusing Weight", "#if 0\nusing Weight")
     kernels = kernels.replace("#if defined(__gfx906__) &&", "#if 0 &&")
     kernels = kernels.replace("#if defined(__gfx906__)", "#if 1")
-    return PRELUDE + kernels + CHECK
+    cu = (ENGINE / "src/dsv41_mi50/ds4_iq.cu").read_text(encoding="utf-8")
+    selector = sweep.part(cu, "static bool mi50_decode(int bit)", '#include "ds4_iq_hip.inc"')
+    return PRELUDE + kernels + PROBE + selector + CHECK
+
+
+PROBE = r"""
+// Run the actual host dispatcher with mixed-device and failed-query stubs.
+// Record the selected specialization without executing a simulated wave.
+#define STRATA_USE_HIP 1
+#define STRATA_EXPERIMENTAL_GFX906 1
+const int cudaSuccess = 0;
+int device, cap;
+int win_ne_cap() { return cap; }
+struct cudaDeviceProp { const char* gcnArchName; };
+int cudaGetDevice(int* d) { *d = device; return device < 0; }
+int cudaGetDeviceProperties(cudaDeviceProp* p, int d) {
+    const char* names[] = {"gfx906", "gfx90a", "gfx906:sramecc+:xnack-", "gfx9060"};
+    if (d >= 4) return 1;
+    p->gcnArchName = names[d];
+    return 0;
+}
+void generic() { assert(!selected); selected = generic; }
+template<int T, int NE> void launch_gu(const Args&, int, cudaStream_t) { generic(); }
+template<int T, int NE> void launch_dn(const Args&, int, cudaStream_t) { generic(); }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+"""
 
 
 CHECK = r"""
 using namespace mi50_iq;
 
-template<int T, int NE, int NT, bool Wave>
+template<int T, int NE, int NT, bool Wave, bool Production = false>
 void simulate(Args a, bool original, float* buffer) {
     constexpr bool dn = T == kQ3_K;
     const int rows = original ? kRows : NT / (Wave && !dn ? 64 : 32);
     blockDim.x = original ? kThreads : NT;
     a.h = a.part = buffer;
+    expected_grid = (dn ? kDim : kFf) / rows;
     // Cover the last 16 rows of a real projection, including the last
     // partial iteration in down. The extra passes fill LDS and shuffles.
     for (int i = 16; i > 0; i -= rows) {
@@ -114,14 +157,16 @@ void simulate(Args a, bool original, float* buffer) {
         for (int wave = 0; wave < 9; ++wave) {
             ++epoch;
             for (threadIdx.x = 0; threadIdx.x < blockDim.x; ++threadIdx.x) {
-                if constexpr (dn) {
+                if constexpr (Production) {
+                    launch_decode<T, NE>(a, 1, nullptr);
+                } else if constexpr (dn) {
                     if (original) down<NE>(a);
                     else if constexpr (Wave) quad_down<NE, NT, 1, true>(a);
                     else tune_down<NE, NT, 1, true>(a);
                 } else {
-                    if (original) gate<T, NE>(a);
+                    if (original) reference_gate<T, NE>(a);
                     else if constexpr (Wave) wave_gate<T, NE, NT, 1, true>(a);
-                    else tune_gate<T, NE, NT, 1, true>(a);
+                    else gate<T, NE, NT, 1, true>(a);
                 }
             }
         }
@@ -170,9 +215,58 @@ void test() {
         TRY(64, false); TRY(128, false); TRY(256, false); TRY(512, false);
         TRY(64, true); TRY(128, true); TRY(256, true); TRY(512, true);
 #undef TRY
+        if constexpr (T != kIQ2_XS || NE != 1) {
+            constexpr int nt = T == kQ3_K ? 128 : T == kIQ2_XS ? 512 : 256;
+            std::fill(got.begin(), got.end(), -1000.f);
+            simulate<T, NE, nt, false, true>(a, false, got.data());
+            assert(std::memcmp(got.data(), ref.data(), got.size() * sizeof(float)) == 0);
+        }
     }
 }
-int main() {
+template<int T>
+void probe(Args a, int ne, Kernel expect) {
+    selected = nullptr;
+    if constexpr (T == kQ3_K) dn_ne<T>(a, 17, ne, nullptr);
+    else gu_ne<T>(a, 17, ne, nullptr);
+    assert(selected == expect);
+}
+
+int main(int argc, char** argv) {
+    if (argc == 3) {
+        probing = true;
+        const int iq = std::atoi(argv[1]), flags = std::atoi(argv[2]);
+        Args a{};
+        a.n_embd = 5120; a.n_ff = 2304;
+        for (int d : {0, 1, 2, 3, 4, -1, 0}) {
+            device = d;
+            const int use = (d == 0 || d == 2) && iq == 3 ? flags : 0;
+            const auto one = (iq & 1) ? (Kernel) gate<kIQ2_XXS, 1> : generic;
+            const auto two = (iq & 1) ? (Kernel) gate<kIQ2_XXS, 2> : generic;
+            const auto xs1 = (iq & 1) ? (Kernel) gate<kIQ2_XS, 1> : generic;
+            const auto xs2 = (iq & 1) ? (Kernel) gate<kIQ2_XS, 2> : generic;
+            const auto q1 = (iq & 2) ? (Kernel) down<1> : generic;
+            const auto q2 = (iq & 2) ? (Kernel) down<2> : generic;
+            cap = 4;
+            probe<kIQ2_XXS>(a, 1, (use & 2) ? (Kernel) gate<kIQ2_XXS, 1, 256, 5, true> : one);
+            probe<kIQ2_XXS>(a, 2, (use & 2) ? (Kernel) gate<kIQ2_XXS, 2, 256, 1, false> : two);
+            probe<kIQ2_XS>(a, 1, xs1);
+            probe<kIQ2_XS>(a, 2, (use & 2) ? (Kernel) gate<kIQ2_XS, 2, 512, 1, false> : xs2);
+            probe<kQ3_K>(a, 1, (use & 1) ? (Kernel) quad_down<1, 128, 1, false> : q1);
+            probe<kQ3_K>(a, 2, (use & 1) ? (Kernel) quad_down<2, 128, 1, false> : q2);
+            probe<kIQ2_XXS>(a, 3, generic);
+            probe<kQ3_K>(a, 3, generic);
+            Args other = a;
+            other.n_ff -= 256;
+            probe<kIQ2_XXS>(other, 2, generic);
+            other = a; other.n_embd -= 256;
+            probe<kQ3_K>(other, 1, generic);
+            cap = 1;
+            probe<kIQ2_XXS>(a, 2, one);
+            probe<kIQ2_XS>(a, 2, xs1);
+            probe<kQ3_K>(a, 2, (use & 1) ? (Kernel) quad_down<1, 128, 1, false> : q1);
+        }
+        return 0;
+    }
     test<kIQ2_XXS, 1>(); test<kIQ2_XXS, 2>();
     test<kIQ2_XS, 1>(); test<kIQ2_XS, 2>();
     test<kQ3_K, 1>(); test<kQ3_K, 2>();
@@ -190,6 +284,14 @@ class GPUDecodeTest(unittest.TestCase):
                             "-I", ENGINE / "include", "-x", "c++", "-", "-o", str(exe)],
                            input=harness(), text=True, check=True)
             subprocess.run([exe], check=True)
+            for iq in range(4):
+                for flag in (None, "0", "1", "2", "3", "4", "12", "x"):
+                    env = dict(os.environ, DS4_MI50_IQ=str(iq))
+                    env.pop("DS4_MI50_DECODE", None)
+                    if flag is not None:
+                        env["DS4_MI50_DECODE"] = flag
+                    expected = flag if flag in ("1", "2", "3") else "0"
+                    subprocess.run([exe, str(iq), expected], env=env, check=True)
 
 
 if __name__ == "__main__":

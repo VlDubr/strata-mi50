@@ -1,5 +1,6 @@
 // Compare separate and fused publication on an idle gfx906 device.
-// hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iengine/src/dsv41_mi50 -Iengine/include/strata/hip_compat tools/mi50_publish_hip.cpp "$OBJ"/ds4_kernels.cu.o -o /tmp/publish
+// hipcc -O3 -std=c++17 --offload-arch=gfx906 -Iengine/src/dsv41_mi50 -Iengine/include/strata/hip_compat -c tools/mi50_publish_hip.cpp -o /tmp/publish.o
+// hipcc --offload-arch=gfx906 /tmp/publish.o "$OBJ"/ds4_kernels.cu.o -o /tmp/publish
 // /tmp/publish 0
 #include "ds4_kernels.cuh"
 
