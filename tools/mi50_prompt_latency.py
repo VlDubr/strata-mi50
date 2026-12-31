@@ -12,6 +12,8 @@ of each request. The group wall clock includes any deliberate stagger.
 max_gap measures the largest gap between nonempty SSE content events.
 Use --cases late_mixed stream16 stream32 stream64 for a mid-read interruption of
 two long prompts and three checks around a 32-round priority budget.
+Use --cases late_seven for seven long prompts and one late request
+that takes the last free slot.
 """
 import argparse
 import http.client
@@ -34,6 +36,8 @@ CASES = {
     "late_short": (450, ("Glacier",), (("Harbor", 15, "96412"),)),
     "mixed": (0, ("Indigo", "Jasmine"), (("Kestrel", 0, "83654"), ("Lantern", 15, "51238"))),
     "late_mixed": (450, ("Muse", "Nickel"), (("Omega", 0, "58320"), ("Panda", 15, "42916"))),
+    "late_seven": (450, ("Limestone", "Elm", "Piston", "Topaz", "Mirage", "Oxygen", "Cedar"),
+                   (("Pavilion", 0, "76215"),)),
     "stream16": (0, ("Quarry",), (("Robin", 0, None),)),
     "stream32": (0, ("Savanna",), (("Tulip", 0, None),)),
     "stream64": (0, ("Velocity",), (("Wicker", 0, None),)),

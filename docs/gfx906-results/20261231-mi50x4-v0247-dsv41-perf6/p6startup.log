@@ -1,0 +1,62 @@
+11:01:29 begin strata-gfx906:0.2.47-mi50-dsv41-perf6b 56850
+11:01:38 quarantined rejected benchmark slot
+11:02:22 cooling 70850
+11:02:30 resuming 68850
+11:02:33 cooling 70850
+11:02:35 resuming 67850
+11:02:38 cooling 70850
+11:02:40 resuming 68850
+11:02:48 cooling 70850
+11:02:50 resuming 68850
+11:02:51 cooling 70850
+11:02:54 resuming 68850
+11:02:55 cooling 70850
+11:02:57 resuming 68850
+11:02:59 cooling 70850
+11:03:01 resuming 68850
+11:03:03 cooling 70850
+11:03:05 resuming 68850
+11:03:07 cooling 70850
+11:03:09 resuming 68850
+11:03:10 cooling 70850
+11:03:13 resuming 68850
+11:03:14 cooling 70850
+11:03:16 resuming 68850
+11:03:17 cooling 70850
+11:03:19 resuming 68850
+11:03:22 cooling 70850
+11:03:24 resuming 68850
+11:03:26 cooling 70850
+11:03:28 resuming 68850
+11:03:30 cooling 70850
+11:03:32 resuming 68850
+11:03:47 cooling 70850
+11:03:49 resuming 67850
+11:03:51 cooling 70850
+11:03:53 resuming 67850
+11:03:56 cooling 70850
+11:03:58 resuming 68850
+11:04:00 cooling 70850
+11:04:02 resuming 68850
+11:04:04 cooling 70850
+11:04:06 resuming 68850
+11:04:08 cooling 70850
+11:04:10 resuming 68850
+11:04:12 cooling 70850
+11:04:14 resuming 68850
+11:04:16 cooling 70850
+11:04:37 resuming 68850
+11:04:38 cooling 70850
+11:04:40 resuming 68850
+11:04:42 cooling 70850
+11:04:44 resuming 68850
+11:04:45 cooling 70850
+11:05:06 resuming 68850
+11:05:08 cooling 70850
+11:05:10 resuming 68850
+11:05:11 model I/O complete 69850 peak 72850
+11:05:55 loaded {'serving': 8, 'requested': 8}
+11:06:43 exact tiny []
+11:06:43 exact short []
+11:06:43 exact late_short []
+11:06:43 activated strata-gfx906:0.2.47-mi50-dsv41-perf6b
