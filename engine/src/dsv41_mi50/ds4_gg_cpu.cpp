@@ -20,6 +20,7 @@
 #endif
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
 #include "ds4_q3_zen2.hpp"
+#include "ds4_cpu12_q3.hpp"
 #include "ds4_xxs_zen2.hpp"
 #define DS4_HAVE_Q3_ZEN2 1
 #define DS4_HAVE_XXS_ZEN2 1
@@ -175,8 +176,8 @@ static bool quant_rows(int type, const uint8_t* w, size_t rb, int n, const void*
 #endif
 
 static bool own_ok(int type, int impl) {
-    static std::once_flag once[5][32];
-    static bool ok[5][32];
+    static std::once_flag once[6][32];
+    static bool ok[6][32];
     const int k = type & 31;
     std::call_once(once[impl][k], [&] {
         ok[impl][k] = false;
@@ -203,7 +204,8 @@ static bool own_ok(int type, int impl) {
             }
         }
         for (int nt : {1, 2, 3, 4, 5, 6, 8, 16, 33}) {
-            if ((impl == 4 && nt > 2) || (impl >= 2 && type == GGML_TYPE_Q3_K && nt > 1)) break;
+            if (impl == 5 && nt != 2) continue;
+            if ((impl == 4 && nt > 2) || ((impl == 2 || impl == 3) && type == GGML_TYPE_Q3_K && nt > 1)) break;
             std::vector<std::vector<uint8_t>> a((size_t) nt, std::vector<uint8_t>(ab));
             std::vector<const void*> ap((size_t) nt);
             std::vector<std::vector<float>> o0((size_t) nt, std::vector<float>(rows)), o1 = o0;
@@ -225,6 +227,11 @@ static bool own_ok(int type, int impl) {
             } else
 #endif
 #if defined(DS4_HAVE_Q3_ZEN2)
+            if (impl == 5) {
+                if (rb != q3_pair::row_bytes || ab != 292 * q3_pair::blocks || tc->vec_dot_type != GGML_TYPE_Q8_K)
+                    return;
+                q3_pair::rows(w.data(), ap.data(), p1.data(), 0, rows);
+            } else
             if (impl == 3) {
                 if (rb != q3_zen2::row_bytes || ab != 292 * q3_zen2::blocks || tc->vec_dot_type != GGML_TYPE_Q8_K)
                     return;
@@ -242,7 +249,7 @@ static bool own_ok(int type, int impl) {
                 if (std::memcmp(o0[(size_t) t].data(), o1[(size_t) t].data(), rows * sizeof(float)) != 0) {
                     if (impl >= 2 || dbg() || std::getenv("DS4_GG_VERBOSE"))
                         std::fprintf(stderr, "ds4: CPU lane type %d: %s rows differ from ggml-cpu's dot at %d tokens, not used\n",
-                                     type, impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" :
+                                     type, impl == 5 ? "AVX2 Q3_K pair" : impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" :
                                      impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
                     return;
                 }
@@ -250,7 +257,7 @@ static bool own_ok(int type, int impl) {
         ok[impl][k] = true;
         if (impl >= 2 && (dbg() || std::getenv("DS4_GG_VERBOSE")))
             std::fprintf(stderr, "ds4: CPU lane type %d: %s rows verified\n", type,
-                         impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" : "strata_quant");
+                         impl == 5 ? "AVX2 Q3_K pair" : impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" : "strata_quant");
     });
     return ok[impl][k];
 }
@@ -418,6 +425,20 @@ void gg_cpu_gate_up(const IqCpu& f, const uint8_t* gate, const uint8_t* up, cons
 
 void gg_cpu_down(const IqCpu& f, const uint8_t* down, const void* const* hq, int nt, float* const* out, int r0, int r1) {
 #if defined(DS4_HAVE_Q3_ZEN2)
+    if (nt == 2 && f.td == GGML_TYPE_Q3_K && f.n_ff == 2304 && f.d_row == q3_pair::row_bytes &&
+        f.d_act == GGML_TYPE_Q8_K && iq256_mode() != 0) {
+        static const bool enabled = [] {
+            const char* v = std::getenv("DS4_Q3_PAIR");
+            const char* iq = std::getenv("DS4_GG_IQ256");
+            return v && std::strcmp(v, "1") == 0 && (!iq || std::atoi(iq) != 0) &&
+                   strata::kernels::cpu::cpu_avx2_ok() && ggml_cpu_has_fma() && ggml_cpu_has_f16c() &&
+                   own_ok(GGML_TYPE_Q3_K, 5);
+        }();
+        if (enabled) {
+            q3_pair::rows(down, hq, out, r0, r1);
+            return;
+        }
+    }
     if (f.td == GGML_TYPE_Q3_K && f.n_ff == 2304 && nt == 1 && iq256_mode() != 0 &&
         f.d_row == q3_zen2::row_bytes && f.d_act == GGML_TYPE_Q8_K) {
         static const bool enabled = [] {

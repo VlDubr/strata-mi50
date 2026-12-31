@@ -72,6 +72,12 @@ void hc_mix(const float* h, const float* fn, int hcdim, int n_mix, int T, float 
 void hc_mix_split(const float* h, const float* fn, int hcdim, int n_mix, int T, float eps, float* mixes, unsigned* cnt,
                   const float* scale, const float* base, int hc, int iters, float hc_eps, float* pre, float* post,
                   float* comb, cudaStream_t s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+/// 1214 decode only. prev is the preceding sublayer's pre and must not alias pre.
+void hc_decode(const float* h, const float* fn, int T, float eps, float* mixes, unsigned* cnt,
+               const float* scale, const float* base, int iters, float hc_eps, float* pre, float* post,
+               float* comb, const float* prev, const float* norm, float* x, cudaStream_t s);
+#endif
 void hc_split(const float* mixes, const float* scale, const float* base, int hc, int iters, float hc_eps, int T,
               float* pre, float* post, float* comb, cudaStream_t s);
 /// the same two in one dispatch (the Metal kernel ds4_hc_mix_split); the CUDA path calls hc_mix then hc_split.

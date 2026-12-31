@@ -269,8 +269,25 @@ __global__ void __launch_bounds__(kThreads) hc_mix_kernel(const float* __restric
     if (threadIdx.x == 0) mixes[(size_t) t * 32 + m] = acc * rsqrtf(ss / (float) hcdim + eps);
 }
 
+// The Sinkhorn loop only exchanges values within a 4x4 lane tile.
+// DPP handles the two row permutations. DS swizzle XORs bits 2 or 3
+// within each logical warp without reading across its boundary.
+template<int Offset, bool Fast>
+__device__ __forceinline__ float hc_xor(float v) {
+#if defined(__gfx906__) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr (Fast) {
+        if constexpr (Offset == 1 || Offset == 2)
+            return __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), Offset == 1 ? 0xb1 : 0x4e, 15, 15, false));
+        else
+            return __int_as_float(__builtin_amdgcn_ds_swizzle(__float_as_int(v), 31 | (Offset << 10)));
+    }
+#endif
+    return __shfl_xor_sync(0xffffffffu, v, Offset);
+}
+
 // a warp a token: lane j * hc + k holds comb[j][k] (hc <= 4: lanes 0..15; wider streams fall back to lane 0 alone).  The body is
 // a device function (hc_mix_kernel's last block runs it too); mx is the token's 32 mixes
+template<bool Fast = false>
 __device__ __forceinline__ void hc_split_body(const float* mx, int t, int lane, const float* __restrict__ scale,
                                               const float* __restrict__ base, int hc, int iters, float eps, float* pre,
                                               float* post, float* comb) {
@@ -286,15 +303,15 @@ __device__ __forceinline__ void hc_split_body(const float* mx, int t, int lane, 
         const bool on = lane < 16;
         float c = on ? mx[8 + lane] * scale[2] + base[8 + lane] : -FLT_MAX;
         auto row_sum = [&](float v) {
-            v += __shfl_xor_sync(0xffffffffu, v, 1);
-            return v + __shfl_xor_sync(0xffffffffu, v, 2);
+            v += hc_xor<1, Fast>(v);
+            return v + hc_xor<2, Fast>(v);
         };
         auto col_sum = [&](float v) {
-            v += __shfl_xor_sync(0xffffffffu, v, 4);
-            return v + __shfl_xor_sync(0xffffffffu, v, 8);
+            v += hc_xor<4, Fast>(v);
+            return v + hc_xor<8, Fast>(v);
         };
-        float m = fmaxf(c, __shfl_xor_sync(0xffffffffu, c, 1));
-        m = fmaxf(m, __shfl_xor_sync(0xffffffffu, m, 2));
+        float m = fmaxf(c, hc_xor<1, Fast>(c));
+        m = fmaxf(m, hc_xor<2, Fast>(m));
         c = on ? expf(c - m) : 0.0f;
         c = c / row_sum(c) + eps;                       // softmax over each row, + eps
         c = on ? c : 0.0f;
@@ -406,6 +423,10 @@ __global__ void __launch_bounds__(1024) hc_pre_norm_kernel(const float* __restri
     n = 0;
     for (int e = threadIdx.x; e < dim; e += blockDim.x, ++n) x[e] = w != nullptr ? r[n] * inv * w[e] : r[n];
 }
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_hc_hip_decode.inc"
+#endif
 
 __global__ void hc_post_kernel(const float* __restrict__ y, const float* __restrict__ res,
                                const float* __restrict__ post, const float* __restrict__ comb, int dim, int hc,
@@ -2650,6 +2671,15 @@ void hc_mix_split(const float* h, const float* fn, int hcdim, int n_mix, int T, 
     strata_ds4_launch(hc_mix_split_kernel, dim3(n_mix, T), mix_threads, 0, s, h, fn, hcdim, eps, mixes, cnt, scale, base, hc, iters, hc_eps, pre,
                                                             post, comb);
 }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+void hc_decode(const float* h, const float* fn, int T, float eps, float* mixes, unsigned* cnt,
+               const float* scale, const float* base, int iters, float hc_eps, float* pre, float* post,
+               float* comb, const float* prev, const float* norm, float* x, cudaStream_t s) {
+    strata_ds4_launch(hc_decode_kernel<true>, dim3(25, T), 1024, 0, s, h, fn, eps, mixes, cnt, scale,
+                      base, iters, hc_eps, pre, post, comb, prev, norm, x);
+}
+#endif
+
 void hc_split(const float* mixes, const float* scale, const float* base, int hc, int iters, float hc_eps, int T,
               float* pre, float* post, float* comb, cudaStream_t s) {
 #if defined(STRATA_METAL)

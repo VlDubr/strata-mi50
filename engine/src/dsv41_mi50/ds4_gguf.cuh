@@ -72,12 +72,22 @@ x3::Mat view(const x3::Mat& m, int c0, int nc);
 /// bits (a Q8_0 weight rounded to them).
 void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s);
 
+/// Optional decode destination. When applied, the combine writes the four
+/// updated streams directly to out and leaves the intermediate MoE output untouched.
+struct HCPost {
+    const float* residual;
+    const float* post;
+    const float* comb;
+    float* out;
+    bool applied = false;
+};
+
 /// x3::moe_gate_up / moe_down / win_experts / set_gate_up / set_down for a GGUF's experts (lay.fmt == kFmtMXFP4; the
 /// roles' types in lay.K, see expert_type).
 void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s);
 void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s,
-              const unsigned* wait_ptr = nullptr, unsigned wait_val = 0);
-bool win_experts(const x3::WinArgs& a, cudaStream_t s);
+              const unsigned* wait_ptr = nullptr, unsigned wait_val = 0, HCPost* post = nullptr);
+bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post = nullptr);
 void set_gate_up(const x3::SetArgs& a, const float* x, int ldx, const int* row_idx, uint16_t* h16, int ldh,
                  cudaStream_t s, const uint8_t* const* blobs = nullptr);
 void set_down(const x3::SetArgs& a, const uint16_t* h16, int ldh, float* y, int ldy, cudaStream_t s, const uint8_t* const* blobs = nullptr);

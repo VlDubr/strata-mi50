@@ -19,7 +19,8 @@ def harness():
     load = model.index('#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)',
                        model.index('devs.resize(ids.size())'))
     xfer = model.index('Xfer hand_xfer(')
-    attn = model.index('hc_pre_norm(d.h, d.pre, l.attn_norm')
+    guard = model.index('const bool hc_pair =')
+    attn = model.index('if (hc_pair)', guard)
     ffn = model.index('float* const next_pre =', attn)
     post = model.index('hc_post(d.moe_out, d.h,', ffn)
     sync = model.index('hc_post(d.moe_out, d.h,', post + 1)
@@ -27,7 +28,8 @@ def harness():
             .replace('@LOAD@', model[load:model.index('CK(cudaStreamCreateWithFlags', load)])
             .replace('@XFER@', header[first:header.index('\n};', first)] + '\n};')
             .replace('@HAND@', model[xfer:model.index('\n    }', xfer)] + '\n    }')
-            .replace('@ATTN@', model[attn:model.index('dump_sub(d, "attn_x"', attn)])
+            .replace('@GUARD@', model[guard:model.index(';', guard) + 1])
+            .replace('@ATTN@', model[attn:model.index('else', attn)])
             .replace('@FFN@', model[ffn:model.index('dump_sub(d, "f_post"', ffn)])
             .replace('@ASYNC@', model[post:model.index('prof_mark(d, 5)', post)])
             .replace('@SYNC@', model[sync:model.index('if (phases && T == 1)', sync)]))
@@ -45,7 +47,9 @@ constexpr int H = 4, D = 16, cap = 16, cudaMemcpyDeviceToDevice = 2, cudaSuccess
 struct Dev {
     @FLAGS@
     int id, mix = 0, hccnt = 0, f_post = 0, f_comb = 0, x = 0, moe_out = 0;
-    float pre[cap*8], a_pre[cap*8], f_pre[cap*8], topk[cap*4]{}, cand[cap*4]{};
+    int a_post = 0, a_comb = 0;
+    float p[cap*8], ap[cap*8], fp[cap*8], topk[cap*4]{}, cand[cap*4]{};
+    float *pre = p, *a_pre = ap, *f_pre = fp;
     float a[cap*H*D]{}, b[cap*H*D]{}, *h = a, *h2 = b;
 };
 struct cudaDeviceProp { const char* gcnArchName; };
@@ -70,6 +74,8 @@ struct Trial {
         assert(d.direct_pre == (ok && !dump_s && (mask & 1)));
         assert(d.direct_multi == (ok && (mask & 2)));
         assert(d.fuse_publish == (ok && (mask & 4)));
+        assert(d.hc_decode == (ok && !dump_s && (mask & 8)));
+        assert(d.hc_post_decode == (ok && !dump_s && (mask & 16)));
         std::fill_n(d.pre, cap*8, -10.0f);
         std::fill_n(d.f_pre, cap*8, -20.0f);
         std::fill_n(d.a_pre, cap*8, -30.0f);
@@ -95,7 +101,13 @@ struct Trial {
                 int il;
                 bool mtp;
                 int attn_norm = 1, ffn_norm = 2, hcf_fn = 3, hcf_scale = 4, hcf_base = 5;
+                int hca_fn = 6, hca_scale = 7, hca_base = 8;
             } l{layer, layer % 3 == 1};
+            auto pair_ok = [&](int D, int H) { @GUARD@ return hc_pair; };
+            const bool hc_pair = pair_ok(5120, 4);
+            assert(hc_pair == (d.hc_decode && !g.glm5 && !l.mtp && T <= 2));
+            assert(!pair_ok(5120, 2) && !pair_ok(4096, 4));
+            int fused = 0;
             const bool direct = d.direct_pre && !l.mtp && !g.glm5;
             int copies = 0;
             auto check = [&](const float* values, int n) {
@@ -114,6 +126,17 @@ struct Trial {
                 for (int t = 0; t < T; ++t)
                     for (int i = 0; i < H; ++i) dst[t*8+i] = float(layer * 1000 + t*8+i);
             };
+            auto hc_decode = [&](float* src, int fn, int tokens, int, int, int, int, int, int, int,
+                                 float* dst, int, int, const float* prev, int norm, int, int stream) {
+                assert(tokens == T && stream == s && prev != dst && src == d.h);
+                assert((++fused == 1) == (fn == l.hca_fn));
+                if (fn == l.hca_fn) assert(dst == d.a_pre && prev == d.pre && norm == 1);
+                else {
+                    assert(dst == (direct ? d.pre : d.f_pre) && prev == d.a_pre && norm == 2);
+                    hc_mix_split(src, fn, 0, 0, T, 0, 0, 0, 0, 0, 0, 0, 0, dst, 0, 0, stream);
+                }
+                hc_pre_norm(src, prev, norm, D, H, T, 0, 0, stream);
+            };
             auto dump_sub = [&](Dev&, const char* name, int, int, int, const float* data, size_t bytes) {
                 if (!std::strcmp(name, "f_pre")) {
                     check(data, layer);
@@ -129,8 +152,9 @@ struct Trial {
                 std::memcpy(dst, src, bytes);
                 ++copies;
             };
-            if (!g.glm5) { @ATTN@ }
+            if (!g.glm5) { @ATTN@ else hc_pre_norm(d.h, d.pre, l.attn_norm, D, H, T, 0, 0, s); }
             @FFN@
+            assert(fused == (hc_pair ? 2 : 0));
             if (async) { @ASYNC@ }
             else { @SYNC@ }
             assert(copies == (!direct && !g.glm5));
@@ -159,21 +183,21 @@ class DirectPreTest(unittest.TestCase):
         flags = ['-std=c++17', '-O1']
         if os.environ.get('UBSAN') == '1':
             flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
-        names = ['DS4_MI50_' + key for key in ('DIRECT_PRE', 'DIRECT_MULTI', 'FUSE_PUBLISH')]
+        names = ['DS4_MI50_' + key for key in ('DIRECT_PRE', 'DIRECT_MULTI', 'FUSE_PUBLISH', 'HC_DECODE', 'HC_POST')]
         hip, target = '-DSTRATA_USE_HIP', '-DSTRATA_EXPERIMENTAL_GFX906'
         with tempfile.TemporaryDirectory(prefix='strata-pre-') as tmp:
             binary = Path(tmp) / 'pre'
             for defines in ([hip], [target], [hip, target]):
                 subprocess.run([CXX, *flags, *defines, '-x', 'c++', '-', '-o', str(binary)],
                                input=harness(), text=True, check=True)
-                for mask in range(8):
+                for mask in range(32):
                     with self.subTest(defines=defines, mask=mask):
                         env = os.environ.copy()
                         for bit, key in enumerate(names):
                             if not mask:
                                 env.pop(key, None)
                             else:
-                                env[key] = '1' if mask & (1 << bit) else ('0', '11', 'on')[bit]
+                                env[key] = '1' if mask & (1 << bit) else ('0', '11', 'on')[bit % 3]
                         expected = mask if len(defines) == 2 else 0
                         subprocess.run([str(binary), str(expected)], cwd=tmp, env=env, timeout=10, check=True)
 

@@ -774,6 +774,27 @@ __global__ void __launch_bounds__(128) mx_combine_kernel(const CombArgs a) {
                 a.sh_out != nullptr ? a.sh_out[(size_t) t * a.n_embd + r] : 0.0f);
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_post_hip_decode.inc"
+#endif
+
+void launch_combine(const CombArgs& c, int T, HCPost* post, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (post && c.n_embd == 5120 && c.k == 5 && T >= 1 && T <= 2 && post->residual &&
+        post->post && post->comb && post->out && post->residual != post->out) {
+        // One reduction per channel. Larger blocks reduce the number
+        // of independent requests for the CPU mailbox flag.
+        constexpr int threads = 256;
+        strata_ds4_launch((mx_post_kernel<threads, 4>), dim3(5120 / threads, T), threads, 0, s, c, *post);
+        post->applied = true;
+        return;
+    }
+#else
+    (void) post;
+#endif
+    strata_ds4_launch(mx_combine_kernel, dim3((unsigned) ((c.n_embd + 127) / 128), (unsigned) T), 128, 0, s, c);
+}
+
 __global__ void mx_wait_kernel(const unsigned* p, unsigned v) {
     if (threadIdx.x != 0) return;
     while (*(volatile const unsigned*) p != v) {
@@ -1562,7 +1583,8 @@ void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s)
 }
 
 void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s,
-              const unsigned* wait_ptr, unsigned wait_val) {
+              const unsigned* wait_ptr, unsigned wait_val, HCPost* post) {
+    if (post) post->applied = false;
     if (!mx_geometry("moe_down", a.k, a.n_embd, a.n_ff) || h == nullptr) return;
     Scratch* sc = scratch(s);
     if (sc == nullptr) return;
@@ -1609,11 +1631,12 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     if (!::strata::dsv41::metal_host::mx_combine(c.plan_ptr, c.plan_w, c.part, c.cpu_part, c.cpu_stride,
                                                  c.cpu_flag, c.sh_out, c.out, c.out_stride, 1, c.k, c.n_embd))
 #endif
-    strata_ds4_launch(mx_combine_kernel, dim3((unsigned) ((a.n_embd + 127) / 128), 1), 128, 0, s, c);
+    launch_combine(c, 1, post, s);
     check("moe_down");
 }
 
-bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
+bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
+    if (post) post->applied = false;
     if (a.T < 1 || a.T > kMaxEnt || !mx_geometry("win_experts", a.k, a.n_embd, a.n_ff) || a.h == nullptr ||
         a.part == nullptr || a.out == nullptr) {
         std::fprintf(stderr, "ds4 gguf win_experts: not covered (T %d)\n", a.T);
@@ -1695,7 +1718,7 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s) {
     if (!::strata::dsv41::metal_host::mx_combine(c.plan_ptr, c.plan_w, c.part, c.cpu_part, c.cpu_stride,
                                                  c.cpu_flag, c.sh_out, c.out, c.out_stride, a.T, c.k, c.n_embd))
 #endif
-    strata_ds4_launch(mx_combine_kernel, dim3((unsigned) ((a.n_embd + 127) / 128), (unsigned) a.T), 128, 0, s, c);
+    launch_combine(c, a.T, post, s);
     check("win_experts");
     return true;
 }

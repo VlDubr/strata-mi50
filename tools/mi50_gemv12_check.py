@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Replay 1214 GEMV candidates against the engine in a simulated wave64.
+
+Run with CXX=clang++ UBSAN=1 python3 -B tools/mi50_gemv12_check.py
+"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+if __package__:
+    from . import mi50_gemv12, test_mi50_gpu11
+else:
+    import mi50_gemv12
+    import test_mi50_gpu11
+
+ENGINE = Path(__file__).resolve().parents[1] / "engine"
+
+
+def harness():
+    src = mi50_gemv12.source(ENGINE)
+    # DPP exchanges are done in the same inline function in every round.
+    # Eight rounds of up to 20 exchanges fit in the enlarged history.
+    sim = test_mi50_gpu11.PRELUDE.replace("[48]", "[192]").replace("k < 48", "k < 192")
+    sim = sim.replace("grid.y == 17", "grid.y == expected_jobs && grid.x == expected_grid && nt == blockDim.x")
+    sim = sim.replace("int expected_grid;", "int expected_grid, expected_jobs;")
+    kernels = src[src.index("constexpr int kQ5_K ="):src.index("void check(hipError_t err)")]
+    kernels = kernels.replace("#if defined(__gfx906__)", "#if 1")
+    # Exercise the actual dispatch, including the unmodified generic path.
+    cu = (ENGINE / "src/dsv41_mi50/ds4_iq.cu").read_text(encoding="utf-8")
+    a = cu.index("template <int T>\nvoid mv_nc(")
+    selector = cu[a:cu.index("\n}", a) + 2]
+    return sim + PRELUDE + kernels + selector + TEST
+
+
+PRELUDE = r"""
+
+#define STRATA_USE_HIP 1
+#define STRATA_EXPERIMENTAL_GFX906 1
+// Simulated GPU selection across valid, incompatible and failed queries.
+int device;
+constexpr int cudaSuccess = 0;
+struct cudaDeviceProp { const char* gcnArchName; int warpSize; };
+int cudaGetDevice(int* d) { *d = device; return device < 0; }
+int cudaGetDeviceProperties(cudaDeviceProp* p, int d) {
+    const char* names[] = {"gfx906", "gfx90a", "gfx906:sramecc+:xnack-", "gfx9060", "gfx906"};
+    if (d >= 5) return 1;
+    p->warpSize = d == 4 ? 32 : 64;
+    p->gcnArchName = names[d];
+    return 0;
+}
+struct int2 { int x,y; };
+int2 make_int2(int x, int y) { return {x,y}; }
+uint4 make_uint4(uint32_t x, uint32_t y, uint32_t z, uint32_t w) { return {x,y,z,w}; }
+// Unused by Q5_K, required only to parse the other template branches.
+float __uint_as_float(unsigned) { std::abort(); }
+int __vsub4(int, int) { std::abort(); }
+int __byte_perm(int, int, int) { std::abort(); }
+"""
+
+
+TEST = r"""
+template<int NC, int NT, int M, int K = 0>
+void simulate(Jobs jobs, float* out) {
+    blockDim.x = NT;
+    blockIdx.y = 1;
+    MvJob& a = jobs.j[1];
+    a.y = out;
+    for (blockIdx.x = 0; blockIdx.x * (NT / 32) < a.n; ++blockIdx.x)
+        for (int step = 0; step < 8; ++step) {
+            ++epoch;
+            for (threadIdx.x = 0; threadIdx.x < NT; ++threadIdx.x) {
+                if constexpr (M < 0) mv_kernel<kQ5_K, NC>(jobs);
+                else mi50_gemv::q5<NC, NT, M, K>(jobs);
+            }
+        }
+}
+
+template<int K, int NC>
+void test(std::mt19937& rng) {
+    constexpr int n = 17, stride = K / 256 * 176;
+    constexpr int guard = 9, ycs = n + 3;
+    std::vector<uint8_t> w(n * stride);
+    for (auto& i : w) i = (uint8_t) rng();
+    for (size_t i = 0; i < w.size(); i += 176) {
+        uint16_t scale[2] = {(uint16_t) (0x0800u + rng()%0x3000u), (uint16_t) (0x0800u + rng()%0x3000u)};
+        std::memcpy(&w[i], scale, 4);
+    }
+    std::vector<int8_t> q(K * NC);
+    std::vector<int16_t> xs(q.size()/16);
+    std::vector<float> d(q.size()/32), bias(n);
+    for (auto& x : q) x = (int8_t) rng();
+    for (int i = 0; i < (int) xs.size(); ++i)
+        for (int k = 0; k < 16; ++k) xs[i] += q[16*i + k];
+    for (auto& x : d) x = (1 + rng()%1000) * 0.000317f;
+    for (auto& x : bias) x = (int32_t) rng() * 0x1p-22f;
+    Jobs j{};
+    MvJob& a = j.j[1];
+    a.type = kQ5_K; a.k = K; a.n = n; a.ncol = NC; a.ld = stride;
+    a.w = w.data(); a.xq = q.data(); a.xd = d.data(); a.xs = xs.data(); a.ycs = ycs;
+    constexpr float empty = 1e30f;
+    std::vector<float> ref(ycs * NC + 2 * guard, empty), got(ref.size());
+    a.bias = NC > 1 ? bias.data() : nullptr;
+    a.alpha = NC > 1 ? -0.75f : 1.0f;
+    simulate<NC, kThreads, -1>(j, ref.data()+guard);
+    for (int i = 0; i < (int) ref.size(); ++i) {
+        const int row = i - guard;
+        const bool active = row >= 0 && row < ycs * NC && row%ycs < n;
+        assert(std::isfinite(ref[i]) && (ref[i] != empty) == active);
+    }
+#define TRY(nt,mask,fixed) do { \
+    std::fill(got.begin(), got.end(), empty); \
+    simulate<NC, nt, mask, fixed>(j, got.data()+guard); \
+    assert(std::memcmp(got.data(), ref.data(), got.size()*sizeof(float)) == 0); \
+} while (false)
+    TRY(64,0,0); TRY(128,0,0); TRY(256,0,0); TRY(512,0,0);
+    TRY(128,1,0); TRY(128,2,0); TRY(128,3,0); TRY(128,4,0);
+    TRY(128,5,0); TRY(128,6,0); TRY(128,7,0);
+    TRY(64,7,0); TRY(256,7,0); TRY(512,7,0); TRY(256,3,0);
+    TRY(128,0,K); TRY(128,3,K); TRY(128,7,K);
+    TRY(64,8,0); TRY(128,8,0); TRY(256,8,0); TRY(512,8,0);
+    TRY(128,9,0); TRY(128,10,0); TRY(128,11,0); TRY(128,12,0);
+    TRY(128,13,0); TRY(128,14,0); TRY(128,15,0);
+    TRY(128,24,0); TRY(128,25,0); TRY(128,26,0); TRY(128,27,0); TRY(128,31,0);
+    TRY(128,8,K); TRY(128,11,K); TRY(128,15,K); TRY(128,24,K); TRY(128,27,K); TRY(128,31,K);
+#undef TRY
+}
+
+void test_guard(int flags) {
+    for (int d : {0, 1, 2, 3, 4, 5, -1, 0}) {
+        device = d;
+        for (int nc : {0, 1, 2, 3, 4, 8})
+            assert(mi50_gemv::enabled(nc) ==
+                   ((d == 0 || d == 2) && (nc == 1 || nc == 2) && (flags & nc)));
+    }
+    alignas(16) uint8_t test[64] = {};
+    struct Shape { int k, n, nj; };
+    for (auto shape : {Shape{1280,32768,1}, Shape{4096,1024,8}, Shape{8192,5120,1},
+                       Shape{5120,2304,2}, Shape{2304,5120,1}, Shape{5120,129280,1}}) {
+        for (int nc : {1, 2}) {
+            const int k = shape.k, n = shape.n, nj = shape.nj;
+            Jobs jobs{};
+            for (int j = 0; j < nj; ++j) {
+                MvJob& v = jobs.j[j];
+                v.k = k; v.n = n; v.type = kQ5_K; v.ncol = nc; v.ld = k / 256 * 176;
+                v.w = test; v.xq = (int8_t*) test; v.xd = (float*) test;
+                v.xs = (int16_t*) test; v.y = (float*) test;
+            }
+            assert(mi50_gemv::eligible(jobs,nj,n,nc));
+            probing = true;
+            selected = nullptr;
+            blockDim.x = k == 8192 && nc == 1 ? 64 : 128;
+            expected_grid = n / (blockDim.x / 32);
+            expected_jobs = nj;
+            assert(nc == 1 ? mi50_gemv::dispatch<1>(jobs,nj,n,nullptr)
+                           : mi50_gemv::dispatch<2>(jobs,nj,n,nullptr));
+            assert(selected);
+            const auto chosen = selected;
+            const auto generic = nc == 1 ? reinterpret_cast<Kernel>(mv_kernel<kQ5_K,1>)
+                                         : reinterpret_cast<Kernel>(mv_kernel<kQ5_K,2>);
+            auto verify = [&](const Jobs& x, bool fast) {
+                selected = nullptr;
+                blockDim.x = fast ? (k == 8192 && nc == 1 ? 64 : 128) : kThreads;
+                expected_grid = n / (blockDim.x / 32);
+                mv_nc<kQ5_K>(x,nj,n,nc,nullptr);
+                assert(selected == (fast ? chosen : generic));
+            };
+            verify(jobs,flags & nc);
+            device = 1;
+            verify(jobs,false);
+            device = 0;
+            assert(!mi50_gemv::eligible(jobs,0,n,nc));
+            assert(!mi50_gemv::eligible(jobs,nj,n-1,nc));
+            assert(!mi50_gemv::eligible(jobs,nj,n,3));
+#define BAD(expr) do { Jobs x = jobs; auto& v = x.j[nj-1]; expr; \
+    assert(!mi50_gemv::eligible(x,nj,n,nc)); verify(x,false); } while(false)
+            BAD(v.type = kQ4_K); BAD(v.ncol = 3-nc); BAD(v.xs = nullptr);
+            BAD(++v.ld); BAD(++v.w); BAD(++v.xq); BAD(++v.k); BAD(--v.n);
+            BAD(v.w = nullptr); BAD(v.xd = nullptr); BAD(v.y = nullptr);
+#undef BAD
+            probing = false;
+        }
+    }
+}
+int main(int argc, char** argv) {
+    if (argc > 1) { test_guard(std::atoi(argv[1])); return 0; }
+    std::mt19937 rng(1214);
+#define ONE(k) test<k,1>(rng); test<k,2>(rng)
+    ONE(1280); ONE(4096); ONE(8192); ONE(5120); ONE(2304);
+#undef ONE
+}
+"""
+
+
+class Gemv(unittest.TestCase):
+    def test_wave_replay(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "gemv12"
+            flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if os.environ.get("UBSAN") else []
+            subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-O1", "-fno-strict-aliasing",
+                            "-ffp-contract=off", *flags, "-I", ENGINE / "include", "-x", "c++", "-", "-o", str(exe)],
+                           input=harness(), text=True, check=True)
+            subprocess.run([exe], check=True, timeout=60)
+            for flag in (None, "0", "1", "2", "3", "4", "11", "x", ""):
+                env = dict(os.environ)
+                env.pop("DS4_MI50_GEMV", None)
+                if flag is not None:
+                    env["DS4_MI50_GEMV"] = flag
+                subprocess.run([exe, flag if flag in ("1", "2", "3") else "0"], env=env, check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

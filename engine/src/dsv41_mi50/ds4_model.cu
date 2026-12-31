@@ -654,7 +654,7 @@ constexpr int kPipeSlots = 4;
 
 struct Dev {
     int id = 0;
-    bool direct_pre = false, direct_multi = false, fuse_publish = false;
+    bool direct_pre = false, direct_multi = false, fuse_publish = false, hc_decode = false, hc_post_decode = false;
     cudaStream_t st = nullptr;
     cudaEvent_t ev = nullptr, ev2 = nullptr;   // (ev2: the lookahead's guesses are on the host)
     int* ridx_a = nullptr;                      // (Metal) the next layers' guessed picks (2 x kPicks)
@@ -2963,7 +2963,9 @@ struct Model::Impl {
             const char* direct_pre = std::getenv("DS4_MI50_DIRECT_PRE");
             const char* direct_multi = std::getenv("DS4_MI50_DIRECT_MULTI");
             const char* fuse_publish = std::getenv("DS4_MI50_FUSE_PUBLISH");
-            if ((direct_pre || direct_multi || fuse_publish) && pk.gguf && !g.glm5) {
+            const char* hc_decode = std::getenv("DS4_MI50_HC_DECODE");
+            const char* hc_post_decode = std::getenv("DS4_MI50_HC_POST");
+            if ((direct_pre || direct_multi || fuse_publish || hc_decode || hc_post_decode) && pk.gguf && !g.glm5) {
                 cudaDeviceProp prop{};
                 if (cudaGetDeviceProperties(&prop, d.id) == cudaSuccess &&
                     std::strncmp(prop.gcnArchName, "gfx906", 6) == 0 &&
@@ -2971,6 +2973,8 @@ struct Model::Impl {
                     d.direct_pre = direct_pre && !std::strcmp(direct_pre, "1") && !dump_s;
                     d.direct_multi = direct_multi && !std::strcmp(direct_multi, "1");
                     d.fuse_publish = fuse_publish && !std::strcmp(fuse_publish, "1");
+                    d.hc_decode = hc_decode && !std::strcmp(hc_decode, "1") && !dump_s;
+                    d.hc_post_decode = hc_post_decode && !std::strcmp(hc_post_decode, "1") && !dump_s;
                 }
             }
 #endif
@@ -16767,6 +16771,10 @@ struct Model::Impl {
         dump_sub(d, "h_in", l.il, p0, T, d.h, (size_t) T * H * D * 4);
         if (g.glm5 && !glm5_attn(l, d, p0, T, err)) return false;
         if (g.glm5 && l.dense) return glm5_dense_ffn(l, d, T, err);
+        // Attention consumes the incoming pre and publishes a_pre. FFN
+        // consumes a_pre and publishes the pre for the following layer.
+        const bool hc_pair = d.hc_decode && !g.glm5 && !l.mtp && H == 4 && D == 5120 && T >= 1 && T <= 2 &&
+                             l.attn_norm && l.ffn_norm && d.pre != d.a_pre && d.f_pre != d.a_pre;
         if (!g.glm5) {
         dump_sub(d, "ring_in", l.il, p0, T, l.win, (size_t) g.win * kv_row_bytes(kKvFp8, HD));
         // attention
@@ -16774,14 +16782,20 @@ struct Model::Impl {
         hc_mix_split(d.h, l.hca_fn, H * D, (2 + H) * H, T, g.eps, d.mix, l.hca_scale, l.hca_base, H,
                      g.sinkhorn, g.hc_eps, d.a_pre, d.a_post, d.a_comb, s);
 #else
-        hc_mix_split(d.h, l.hca_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hca_scale, l.hca_base, H, g.sinkhorn, g.hc_eps,
-                     d.a_pre, d.a_post, d.a_comb, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (hc_pair)
+            hc_decode(d.h, l.hca_fn, T, g.eps, d.mix, d.hccnt, l.hca_scale, l.hca_base, g.sinkhorn, g.hc_eps,
+                      d.a_pre, d.a_post, d.a_comb, d.pre, l.attn_norm, d.x, s);
+        else
+#endif
+            hc_mix_split(d.h, l.hca_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hca_scale, l.hca_base, H, g.sinkhorn, g.hc_eps,
+                         d.a_pre, d.a_post, d.a_comb, s);
 #endif
         dump_sub(d, "a_mix", l.il, p0, T, d.mix, (size_t) T * 32 * 4);
         dump_sub(d, "a_pre", l.il, p0, T, d.a_pre, (size_t) T * 8 * 4);
         dump_sub(d, "a_post", l.il, p0, T, d.a_post, (size_t) T * 8 * 4);
         dump_sub(d, "a_comb", l.il, p0, T, d.a_comb, (size_t) T * 64 * 4);
-        hc_pre_norm(d.h, d.pre, l.attn_norm, D, H, T, g.eps, d.x, s);
+        if (!hc_pair) hc_pre_norm(d.h, d.pre, l.attn_norm, D, H, T, g.eps, d.x, s);
         dump_sub(d, "pre_in", l.il, p0, T, d.pre, (size_t) T * 8 * 4);
         dump_sub(d, "attn_x", l.il, p0, T, d.x, (size_t) T * D * 4);
         {
@@ -16873,10 +16887,16 @@ struct Model::Impl {
         hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, l.hcf_scale, l.hcf_base, H,
                      g.sinkhorn, g.hc_eps, next_pre, d.f_post, d.f_comb, s);
 #else
-        hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps,
-                     next_pre, d.f_post, d.f_comb, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (hc_pair)
+            hc_decode(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, g.sinkhorn, g.hc_eps,
+                      next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm, d.x, s);
+        else
 #endif
-        hc_pre_norm(d.h, g.glm5 ? d.f_pre : d.a_pre, l.ffn_norm, D, H, T, g.eps, d.x, s);
+            hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps,
+                         next_pre, d.f_post, d.f_comb, s);
+#endif
+        if (!hc_pair) hc_pre_norm(d.h, g.glm5 ? d.f_pre : d.a_pre, l.ffn_norm, D, H, T, g.eps, d.x, s);
         dump_sub(d, "f_pre", l.il, p0, T, next_pre, (size_t) T * 8 * 4);
         dump_sub(d, "f_post", l.il, p0, T, d.f_post, (size_t) T * 8 * 4);
         dump_sub(d, "f_comb", l.il, p0, T, d.f_comb, (size_t) T * 64 * 4);
@@ -16918,6 +16938,10 @@ struct Model::Impl {
             if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;
             prof_mark(d, 2);
             const x3::ExpertLayout& lay = nm > 1 ? l.hlay : l.lay;
+            gg::HCPost post{d.h, d.f_post, d.f_comb, d.h2};
+            const bool combine_post = d.hc_post_decode && nm == 1 && !g.glm5 && !l.mtp && H == 4 &&
+                                      D == 5120 && T >= 1 && T <= 2 && l.k_exp == 5 &&
+                                      lay.fmt == gg::kFmtMXFP4 && gg::expert_type(lay, 2) == 11;
             if (T == 1 && moe_token_path) {
                 x3::MoeArgs ma;
                 ma.plan_ptr = d.plan_ptr;
@@ -16970,7 +16994,7 @@ struct Model::Impl {
                 const double m2 = tlog2 ? now_ms() : 0.0;
                 prof_mark(d, 4);
                 if (mx) gg::moe_down(ma, d.xg, d.sh_out, d.moe_out, s,
-                                     wait_at_combine ? &resps[slot].seq : nullptr, sq);
+                                     wait_at_combine ? &resps[slot].seq : nullptr, sq, combine_post ? &post : nullptr);
                 else x3::moe_down(ma, d.xg, d.sh_out, d.moe_out, s);
                 if (tlog2) { t_moe_gu += m1 - m0; t_moe_wait += m2 - m1; t_moe_dn += now_ms() - m2; ++t_moe_n; }
             } else {   // each distinct expert read once for the window's tokens
@@ -17016,14 +17040,14 @@ struct Model::Impl {
                 wa.n_embd = D;
                 wa.n_ff = FF;
                 wa.limit = g.lim;
-                if (!(lay.fmt == gg::kFmtMXFP4 ? gg::win_experts(wa, s) : x3::win_experts(wa, s))) {
+                if (!(lay.fmt == gg::kFmtMXFP4 ? gg::win_experts(wa, s, combine_post ? &post : nullptr) : x3::win_experts(wa, s))) {
                     err = "exl3 win_experts failed";
                     return false;
                 }
             }
             if (lead) st.experts += (int64_t) T * l.k_exp;
             if (nm > 1) allreduce(d.moe_out, T * D, ag, mi, ++d.ar_seq, d.xcnt, s);
-            hc_post(d.moe_out, d.h, d.f_post, d.f_comb, D, H, T, d.h2, s);
+            if (!post.applied) hc_post(d.moe_out, d.h, d.f_post, d.f_comb, D, H, T, d.h2, s);
             std::swap(d.h, d.h2);
             if (!g.glm5 && next_pre != d.pre) CK(cudaMemcpyAsync(d.pre, next_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
             prof_mark(d, 5);
