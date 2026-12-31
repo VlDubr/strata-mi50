@@ -427,7 +427,7 @@ def _inspect_pid(pid: int, *, detail: bool = False) -> dict | None:
                 try:
                     cwd = proc.cwd()
                     if cwd:
-                        info["cwd"] = os.path.basename(cwd.rstrip("\\/")) or cwd
+                        info["cwd"] = os.path.basename(cwd.replace("\\", "/").rstrip("/")) or cwd
                 except Exception:
                     pass
                 if "cwd" not in info and transient_cmdline:
