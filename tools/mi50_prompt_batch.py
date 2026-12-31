@@ -150,8 +150,8 @@ class Bench:
         require(status["loaded"], "Engine is not ready")
         return status["activity"]["in_flight"]
 
-    def ask(self, i, messages, barrier, cancel):
-        body = dict(model=self.model, messages=messages, max_tokens=32, stream=True, temperature=0, seed=42,
+    def ask(self, i, messages, barrier, cancel, *, max_tokens=32):
+        body = dict(model=self.model, messages=messages, max_tokens=max_tokens, stream=True, temperature=0, seed=42,
                     reasoning_effort="none", stream_options={"include_usage": True})
         payload = json.dumps(body).encode()
         c = http.client.HTTPConnection("127.0.0.1", self.args.port, timeout=self.args.timeout)
