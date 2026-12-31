@@ -1,0 +1,20 @@
+device gfx906:sramecc+:xnack-, DS4_MI50_F16_ROWS=0
+type 16, k=5120 n=2304, 11796480 exact half values, median 45.907 us
+type 17, k=5120 n=2304, 11796480 exact half values, median 47.864 us
+type 22, k=5120 n=2304, 11796480 exact half values, median 56.517 us
+type 11, k=2304 n=5120, 11796480 exact half values, median 54.605 us
+device gfx906:sramecc+:xnack-, DS4_MI50_F16_ROWS=1
+type 16, k=5120 n=2304, 11796480 exact half values, median 52.310 us
+type 17, k=5120 n=2304, 11796480 exact half values, median 54.294 us
+type 22, k=5120 n=2304, 11796480 exact half values, median 45.402 us
+type 11, k=2304 n=5120, 11796480 exact half values, median 59.466 us
+device gfx906:sramecc+:xnack-, DS4_MI50_F16_ROWS=1
+type 16, k=5120 n=2304, 11796480 exact half values, median 53.067 us
+type 17, k=5120 n=2304, 11796480 exact half values, median 54.696 us
+type 22, k=5120 n=2304, 11796480 exact half values, median 45.462 us
+type 11, k=2304 n=5120, 11796480 exact half values, median 58.987 us
+device gfx906:sramecc+:xnack-, DS4_MI50_F16_ROWS=0
+type 16, k=5120 n=2304, 11796480 exact half values, median 45.810 us
+type 17, k=5120 n=2304, 11796480 exact half values, median 48.267 us
+type 22, k=5120 n=2304, 11796480 exact half values, median 56.341 us
+type 11, k=2304 n=5120, 11796480 exact half values, median 54.550 us
