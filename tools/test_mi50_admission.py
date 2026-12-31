@@ -69,7 +69,11 @@ struct Model {
     int paused = -1, paused_slot = -1;
     bool decoding = false;
     int decoded = 0, calls = 0, checked = 0;
-    int seq_count() const { return mode == "burst" || mode == "pair" ? 8 : 3; }
+    int admission_ms() const {
+        if (mode == "slow-burst") return 32;
+        return mode == "burst" || mode == "small-burst" ? 13 : 0;
+    }
+    int seq_count() const { return mode == "burst" || mode == "slow-burst" || mode == "pair" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& tokens() const { return empty; }
@@ -204,7 +208,7 @@ int main(int argc, char** argv) {
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
         assert(!m.decoding);
         p.t0 = now_ms();
-        if (m.mode == "burst") clock_ms += 13;
+        clock_ms += m.admission_ms();
         if (geni) p.pics.emplace_back();
         if (r.tail > 0) p.cuts.push_back({r.tail, false});
         if (r.shared > 0) p.cuts.push_back({r.shared, true});
@@ -287,9 +291,9 @@ DRIVER = r'''
             continue;
         }
         posted(line.rfind("late ", 0) == 0 ? line.substr(5) : line);
-        if (m.mode == "burst" && lines_taken == 1) {
-            // The second arrival runs inside the first turn's pump. The
-            // remaining lines are already queued at 26 ms, before expiry.
+        if (m.admission_ms() && lines_taken == 1) {
+            // The second arrival runs inside the first turn's pump.
+            // Queue the remaining lines after the second admission.
             eng.add([&, line] {
                 on_line(line);
                 std::string next;
@@ -388,23 +392,40 @@ class AdmissionTest(unittest.TestCase):
         with self.subTest(window=50):
             self.check_run(lines, mode='burst', window=50, batches=[tuple(range(1, 9))])
         with self.subTest(window=0):
-            self.check_run(lines, mode='burst', window=0, serial=(1,), batches=[tuple(range(2, 9))])
+            for stream in (0, 4):
+                events = self.check_run(lines, mode='burst', window=0, stream_rounds=stream,
+                                        serial=(1,), batches=[tuple(range(2, 9))])
+                self.assertFalse(any(x.startswith('WAIT ') for x in events))
         with self.subTest(command='QUIT'):
             self.check_run(lines[:4] + ['QUIT'], mode='burst', window=50,
                            cancel=(1, 2, 3, 4), resets=(0, 1, 2, 3))
 
-    def test_long_burst_single_grace_window(self):
+    def test_long_burst_deadlines(self):
         long = [gen(i) for i in range(1, 9)]
-        # With one 13 ms admission per row, 50 ms expires after row four.
-        # The extra window stays anchored at t=0 as more rows arrive.
-        for lines, stream, window, expected in (
-                (long, 4, 50, [37, 24, 11, 48, 35, 22, 9]),
-                (long, 4, 240, [227, 214, 201, 198, 185, 172, 159]),
-                (long, 0, 50, [37, 24, 11]),
-                ([gen(1, size=160)] + long[1:], 4, 50, [37, 24, 11])):
-            events = self.check_run(lines, mode='burst', window=window, stream_rounds=stream,
-                                    batches=[tuple(range(1, 9))])
-            self.assertEqual([int(x.split()[1]) for x in events if x.startswith('WAIT ')], expected)
+        # The first long input waits only the original window. A second
+        # one allows up to one window per pump, even if a fourth has not
+        # arrived yet. At 32 ms per row the 200 ms cap leaves just 8 ms
+        # after row six. Pending row eight is still taken without a wait.
+        for mode, lines, stream, window, expected in (
+                ('burst', long[:3], 4, 50, [37, 50, 50]),
+                ('burst', long, 4, 50, [37] + [50] * 6),
+                ('slow-burst', long, 4, 50, [18, 50, 50, 50, 40, 8]),
+                ('burst', long, 4, 240, [227, 224, 211, 198, 185, 172, 159]),
+                ('burst', long, 0, 50, [37, 24, 11]),
+                ('small-burst', long[:2], 4, 50, [37, 24]),
+                ('burst', [gen(1, size=160)] + long[1:], 4, 50, [37, 24, 11]),
+                ('burst', long[:2] + [gen(3, size=160)] + long[3:], 4, 50, [37, 50, 11])):
+            with self.subTest(mode=mode, n=len(lines), stream=stream, window=window, expected=expected):
+                events = self.check_run(lines, mode=mode, window=window, stream_rounds=stream,
+                                        batches=[tuple(range(1, len(lines) + 1))])
+                self.assertEqual([int(x.split()[1]) for x in events if x.startswith('WAIT ')], expected)
+
+    def test_burst_excludes_solo_and_active_answer(self):
+        events = self.check_run([gen(1)], mode='burst', window=50, stream_rounds=4, serial=(1,))
+        self.assertEqual([x for x in events if x.startswith('WAIT ')], ['WAIT 37'])
+        events = self.check_run([gen(1, short=True, tokens=10), gen(2), gen(3)],
+                                mode='burst', window=50, stream_rounds=4, serial=(1,), batches=[(2, 3)])
+        self.assertFalse(any(x.startswith('WAIT ') for x in events))
 
     def test_mixed(self):
         for first, mode in [(gen(1, short=True), 'ok'), (gen(1, shared=True), 'ok'),

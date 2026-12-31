@@ -2805,22 +2805,24 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // This turn remains queued while pumping line events.
                     // Nested settle() cannot enqueue another turn. Use a
                     // fixed start, even when requests arrive one by one.
-                    const double until = read_line.front()->P.t0 + collect_ms;
+                    const double start = read_line.front()->P.t0;
+                    const double burst_end = start + std::min(4 * collect_ms, 250);
                     const auto collecting = [&] {
                         return !quit && !read_line.empty() && read_line.size() == acts.size() &&
                                acts.size() < (size_t) nseq;
                     };
                     while (collecting()) {
-                        // Tokenizing a burst of long inputs can take longer
-                        // than the initial window. Once all stages have a
-                        // fresh prompt, allow one extra window for stragglers.
-                        // Never renew it, or extend a mixed or resumed batch.
-                        const bool dense = stream_rounds && read_line.size() >= 4 &&
+                        // The server tokenizes one input at a time. Two
+                        // fresh long prompts can be the start of a burst
+                        // even if the fourth misses the initial deadline.
+                        // Wait at most one quiet window between arrivals,
+                        // with a fixed deadline for the entire burst.
+                        const bool burst = stream_rounds && nseq >= 4 && read_line.size() >= 2 &&
                             std::all_of(read_line.begin(), read_line.end(), [&](const Act* a) {
                                 return !a->P.done && a->r.ids.size() >= long_limit;
                             });
-                        const int grace = dense ? std::min(collect_ms, 250 - collect_ms) : 0;
-                        const double left = until + grace - now_ms();
+                        const double left = burst ? std::min<double>(collect_ms, burst_end - now_ms())
+                                                  : start + collect_ms - now_ms();
                         if (left <= 0 || !eng.pump((int) std::ceil(left))) break;
                     }
                     // A slot save or reset can consume the rest of the window
