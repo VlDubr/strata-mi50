@@ -1,0 +1,39 @@
+{
+  "image": "strata-gfx906:0.2.47-mi50-dsv41-perf8b",
+  "sha256": "4ba17aeaaaaa44f64656d8390ccafecceb9da6eca392616beb8411e1d515d1a0",
+  "model": "deepseek-v4.1-flash-1214-uncensored-iq2_xs",
+  "loaded": true,
+  "concurrency": {
+    "serving": 8,
+    "requested": 8
+  },
+  "health": "healthy",
+  "restarts": 0,
+  "environment": {
+    "DS4_GG_Q8K_AVX2": "1",
+    "DS4_GG_IQ256": "1",
+    "DS4_OVERLAP_DOWN": "1",
+    "DS4_QUANT_ROWS": "16",
+    "DS4_IQ_GATE_ROWS": "48",
+    "DS4_PIPE_SAMPLE_BATCH": "1",
+    "DS4_MI50_IQ": "3",
+    "DS4_POOL_BATCH_DONE": "1",
+    "DS4_SPLIT": "10,10,10,10",
+    "DS4_RING_MB": "128",
+    "DS4_ATTN_SLAB": "768",
+    "DS4_COPY_PIN": "1",
+    "DS4_COPY_PIN_RO": "1",
+    "DS4_FAT_ROWS": "24",
+    "DS4_PROMPT_COALESCE": "1",
+    "DS4_PROMPT_OVERLAP": "1",
+    "DS4_PROMPT_SPARSE": "1",
+    "DS4_PROMPT_REUSE": "40",
+    "DS4_MI50_PROMPT": "3",
+    "DS4_MI50_TILES": "3",
+    "DS4_PROMPT_DIRECT": "1",
+    "STRATA_DS4_PROMPT_BATCH": "1",
+    "STRATA_DS4_PROMPT_BATCH_MS": "50",
+    "STRATA_DS4_SHORT_ROUNDS": "32",
+    "STRATA_DS4_STREAM_ROUNDS": "4"
+  }
+}
