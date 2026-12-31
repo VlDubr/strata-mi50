@@ -149,7 +149,7 @@ class ErrorEnvelope(unittest.TestCase):
         self.assertEqual(status, 401)
         self.assert_envelope(request_id, body, "authentication_error")
         # another site's page: a 403 "forbidden" until now
-        with mock.patch("builtins.print"):
+        with mock.patch("builtins.print"), mock.patch.object(self.svc, "cors_origins", []):
             status, request_id, body = self.post("/v1/messages", chat, {"Origin": "http://example.com"})
         self.assertEqual(status, 403)
         self.assert_envelope(request_id, body, "permission_error")

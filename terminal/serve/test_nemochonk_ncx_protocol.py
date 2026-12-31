@@ -421,7 +421,8 @@ class Launch(unittest.TestCase):
                 nemochonk_kind.engine_args(dict(cfg, parallel=2, user_args=flags), announce=False)
 
     def test_concurrent_vision_has_no_speculative_history_reserve(self):
-        cfg = {"args": ["--model", "Ultra.strata"], "backend": "cuda",
+        # A Linux desktop reserves memory for the display independently of vision.
+        cfg = {"args": ["--model", "Ultra.strata"], "backend": "cuda", "headless": True,
                "nemochonk_vision": "Vision.strata", "nemochonk_vision_device": "gpu"}
         with mock.patch.object(nemochonk_kind, "_card_gib", return_value=48.0), \
                 mock.patch.object(nemochonk_kind, "_ram_now", return_value=(96, 85)):

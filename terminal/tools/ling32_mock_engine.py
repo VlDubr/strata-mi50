@@ -98,7 +98,9 @@ def main(argv=None) -> int:
     if "--script" in opts:
         data = json.loads(open(opts["--script"], encoding="utf-8").read())
         scripts = data if data and isinstance(data[0], list) else [data]
-    record = open(opts["--record"], "a", encoding="utf-8") if "--record" in opts else None
+    record = opts.get("--record")
+    if record:
+        open(record, "a", encoding="utf-8").close()  # Create the log without holding it open on Windows.
     base = os.path.basename(str(opts.get("--model") or opts.get("--native") or "mock.strata"))
     caps = caps_of(os.environ)
     # `--spec mtp` needs `--mtp FILE` (the engine refuses a missing sidecar at load, as the real one does) and the engine's `mtp=1` capability
@@ -147,8 +149,8 @@ def main(argv=None) -> int:
             continue
         stop.clear()
         if record:
-            record.write(line)
-            record.flush()
+            with open(record, "a", encoding="utf-8") as log:
+                log.write(line)
         parts = line.split()
         try:
             max_new = int(parts[1])

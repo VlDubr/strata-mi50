@@ -26,6 +26,8 @@ class V1ForeignOrigin(unittest.TestCase):
     def setUp(self):
         tok = ByteTokenizer()
         self.svc = Service(MockEngine(tok, "</think>\n\nok", max_context=4096), tok, ChatTemplate(ROOT / "serve/chat_template.jinja"))
+        # Exercise the trusted origin list without the fork's wildcard CORS option.
+        self.svc.cors_origins = []
         self.httpd = serve(self.svc, port=0)
         self.port = self.httpd.server_address[1]
         self.host = f"127.0.0.1:{self.port}"

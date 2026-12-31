@@ -71,7 +71,9 @@ def main(argv=None) -> int:
     if "--script" in opts:
         data = json.loads(open(opts["--script"], encoding="utf-8").read())
         scripts = data if data and isinstance(data[0], list) else [data]
-    record = open(opts["--record"], "a", encoding="utf-8") if "--record" in opts else None
+    record = opts.get("--record")
+    if record:
+        open(record, "a", encoding="utf-8").close()  # Create the log without holding it open on Windows.
     caps = caps_of(os.environ)
     say(f"INFO engine=mock-0 arch=hy4flash backend=mock build=SQ-64 layers=42 images={1 if caps.get('images') == '1' else 0} "
         f"drafter={'dfly2' if '--draft' in opts and opts['--draft'] == 'dfly2' else 'off'}")
@@ -108,8 +110,8 @@ def main(argv=None) -> int:
             continue
         stop.clear()
         if record:
-            record.write(line)
-            record.flush()
+            with open(record, "a", encoding="utf-8") as log:
+                log.write(line)
         parts = line.split()
         try:
             max_new = int(parts[1])

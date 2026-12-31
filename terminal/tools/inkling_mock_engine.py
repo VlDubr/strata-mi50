@@ -78,7 +78,15 @@ def main(argv=None) -> int:
     if "--script" in opts:
         data = json.loads(open(opts["--script"], encoding="utf-8").read())
         scripts = data if data and isinstance(data[0], list) else [data]
-    record = open(opts["--record"], "a", encoding="utf-8") if "--record" in opts else None
+    record = opts.get("--record")
+
+    def record_request(raw):
+        # Windows must be able to remove the log as soon as the test server exits.
+        if record:
+            with open(record, "a", encoding="utf-8") as log:
+                log.write(raw)
+
+    record_request("")  # Create the log even if the server refuses every request.
     caps = caps_of(os.environ)
     # --cache-model: the real engine's reuse rules (ink_serve.h prepare_req), per slot: the tokens resident in the slot (`cached`:
     # the prompt and what it fed but the last token) and the prompt-end checkpoint (`ckpt`: the prompt but its last token).  A request
@@ -178,9 +186,7 @@ def main(argv=None) -> int:
                 pass
             continue
         if line.startswith("BGEN "):
-            if record:
-                record.write(raw)
-                record.flush()
+            record_request(raw)
             parts = line.split()
             try:
                 slot = int(parts[1])
@@ -203,9 +209,7 @@ def main(argv=None) -> int:
             threading.Thread(target=run_bgen, args=(slot, max_new, ids, images, ev), daemon=True).start()
             continue
         if line.startswith("GEN "):
-            if record:
-                record.write(raw)
-                record.flush()
+            record_request(raw)
             single_stop.clear()
             parts = line.split()
             try:

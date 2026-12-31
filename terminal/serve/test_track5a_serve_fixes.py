@@ -49,7 +49,7 @@ class ExitCodeAndCrashReasonTests(unittest.TestCase):
             proc = ReapingProc()
             e = self._make_engine(proc, log_path=log)
             err = e._engine_died()
-            self.assertEqual(proc.waited, [0.25])
+            self.assertEqual(proc.waited, [1.0])
             self.assertEqual(e.exit_code(), 0xC000001D)
             self.assertNotIn("exit code None", str(err))
             self.assertIn("0xC000001D", str(err))
@@ -205,6 +205,7 @@ class Issue6463ParkedConversationProtectionTests(unittest.TestCase):
         e.slot_busy = [False, False]
         e.slot_groups = 1
         e.slot_group = [0, 0]
+        e.slot_prompt = [[], []]
         e.slot_gs = 0
         # Slot 0 holds a 10,000-token main agent conversation (older timestamp)
         # Slot 1 holds a 120-token Claude Code side request (newer timestamp)

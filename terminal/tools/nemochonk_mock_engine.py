@@ -87,7 +87,9 @@ def main(argv=None) -> int:
     if "--script" in opts:
         data = json.loads(open(opts["--script"], encoding="utf-8").read())
         scripts = data if data and isinstance(data[0], list) else [data]
-    record = open(opts["--record"], "a", encoding="utf-8") if "--record" in opts else None
+    record = opts.get("--record")
+    if record:
+        open(record, "a", encoding="utf-8").close()  # Create the log without holding it open on Windows.
     if NCX_IMAGES:
         say(f"INFO engine=ncx-serve-0 arch=nemochonk backend=cuda gpus=1 blocks={BLOCKS} vocab={VOCAB} chunk={chunk} vram_experts=6468/14336 expert_slots=6468 experts=14336 "
             f"expert_cache_mib=26000 mtp=0 images=1 prefix_cache=1")
@@ -130,8 +132,8 @@ def main(argv=None) -> int:
             continue                                            # (the real engine ignores other lines)
         stop.clear()
         if record:
-            record.write(line + "\n")
-            record.flush()
+            with open(record, "a", encoding="utf-8") as log:
+                log.write(line + "\n")
         parts = line[4:].split()
         try:
             max_new = int(parts[0])

@@ -40,6 +40,7 @@ def _make_batched_engine(slots: int = 2) -> StrataEngine:
     e.arrivals = collections.deque(maxlen=64)
     e.lines = queue.Queue()
     e.gen = 1
+    e.proc = object()
     e.last = {}
     e._last_done = None
     e._ctl_mode = None
@@ -67,7 +68,7 @@ def _make_batched_engine(slots: int = 2) -> StrataEngine:
         e.sent_ev.set()
 
     e._send = _send
-    e._send_for = lambda born, line: _send(line) if born == e.gen else None
+    e._send_for = lambda born, line, proc=None: _send(line) if born == e.gen and (proc is None or proc is e.proc) else None
     return e
 
 
