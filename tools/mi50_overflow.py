@@ -3,6 +3,8 @@
 
     python3 tools/mi50_overflow.py >baseline.jsonl
     python3 tools/mi50_overflow.py --reference baseline.jsonl >candidate.jsonl
+    python3 tools/mi50_overflow.py --stagger >stagger.jsonl
+    python3 tools/mi50_overflow.py --stagger --reference stagger.jsonl >candidate-stagger.jsonl
 
 Use the same fresh --prefix on both builds with independent empty test stores.
 All timestamps are client seconds from the first send except ttft and seconds,
@@ -26,6 +28,7 @@ else:
 
 MODEL = "deepseek-v4.1-flash-1214-uncensored-iq2_xs"
 LONG = ("Brass", "Bronze", "Bell", "Bay", "Cave", "Birch", "Barrel", "Banana")
+LEAD = .7
 
 
 def prompts(prefix):
@@ -61,13 +64,18 @@ def full(state, n):
 
 def validate(run, messages):
     rows = run["rows"]
-    require(run["model"] == MODEL and run["case"] == "overflow" and run["mode"] == "parallel"
+    require(run["model"] == MODEL and run["case"] in ("overflow", "stagger") and run["mode"] == "parallel"
             and not run["errors"] and run["stable"] and run["pending"] == 0
             and run["n"] == len(rows) == len(messages) == 10, "Incomplete overflow group")
     require(full(run["full"], 8) and full(run["overflow"], 10), "Missing saturation evidence")
     first = min(r["start"] + r["ttft"] for r in rows[:8])
-    require(0 == min(r["start"] for r in rows) and max(r["start"] for r in rows[:8]) < .1
-            and run["full"]["at"] >= 1
+    stagger = run["case"] == "stagger"
+    if stagger:
+        starts = [r["start"] for r in rows[1:8]]
+        require(rows[0]["start"] == 0 and LEAD - .05 <= min(starts) <= max(starts) < LEAD + .1
+                and max(starts) - min(starts) < .1, "Missing stagger before seven long prompts")
+    require(0 == min(r["start"] for r in rows) and (stagger or max(r["start"] for r in rows[:8]) < .1)
+            and run["full"]["at"] >= 1 + (LEAD if stagger else 0)
             and run["full"]["at"] <= min(r["start"] for r in rows[8:])
             and abs(rows[8]["start"] - rows[9]["start"]) < .1
             and max(r["start"] for r in rows[8:]) <= run["overflow"]["at"] < first,
@@ -94,9 +102,11 @@ def validate(run, messages):
 
 def measure(b, texts):
     messages = [[dict(role="user", content=t)] for t in texts]
-    ref = b.reference.get(("overflow", 10))
+    stagger = getattr(b.args, "stagger", False)
+    case = "stagger" if stagger else "overflow"
+    ref = b.reference.get((case, 10))
     if b.args.reference:
-        require(ref and len(b.reference) == 1, "Expected one overflow reference")
+        require(ref and len(b.reference) == 1, f"Expected one {case} reference")
         validate(ref, messages)
     require(b.model == MODEL and b.get("status")["concurrency"]["serving"] == 8, "Wrong model or slots")
     require(not b.active(), "Server busy")
@@ -116,7 +126,13 @@ def measure(b, texts):
     with ThreadPoolExecutor(max_workers=10) as pool:
         futures = []
         samples = {}
-        for start, n, name in ((0, 8, "full"), (8, 10, "overflow")):
+        if stagger:
+            # Start the lead interval at the first worker's send barrier.
+            ready = threading.Barrier(2)
+            futures.append(pool.submit(b.ask, 0, messages[0], ready, False))
+            ready.wait(timeout=10)
+            time.sleep(LEAD)
+        for start, n, name in ((len(futures), 8, "full"), (8, 10, "overflow")):
             barrier = threading.Barrier(n - start)
             futures.extend(pool.submit(b.ask, i, messages[i], barrier, False) for i in range(start, n))
             samples[name] = wait_for(lambda s: full(s, n), .05)
@@ -136,7 +152,7 @@ def measure(b, texts):
         sample["at"] -= start
     while b.active() and time.perf_counter() < deadline:
         time.sleep(.1)
-    run = dict(case="overflow", mode="parallel", model=b.model, n=10, repeat=0, rows=rows, errors=[],
+    run = dict(case=case, mode="parallel", model=b.model, n=10, repeat=0, rows=rows, errors=[],
                first_long_end=min(r["end"] for r in rows[:8]), wall=max(r["end"] for r in rows),
                short_ttft=sorted(r["ttft"] for r in rows[8:]), median_decode=median(r["decode"] for r in rows),
                pending=b.active(), stable=generation == b.get("metrics")["engine"]["gen"], **samples)
@@ -153,7 +169,10 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, default=Path.home() / "strata-data/config/dsv41.json")
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--timeout", type=float, default=240)
-    parser.add_argument("--prefix", default="Ridge")
+    parser.add_argument("--stagger", action="store_true", help="Send one long prompt 0.7 s before the other seven")
+    parser.add_argument("--prefix", help="Prompt tag (default Ridge, or Fjord with --stagger)")
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
+    if args.prefix is None:
+        args.prefix = "Fjord" if args.stagger else "Ridge"
     print(json.dumps(measure(Bench(args), prompts(args.prefix))), flush=True)

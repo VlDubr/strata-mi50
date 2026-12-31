@@ -2107,8 +2107,19 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (line[j - 1] == ',' && ++commas >= short_limit) return false;
             return true;
         };
-        std::atomic<long long> short_posted{0};
-        long long short_taken = 0;
+        // A short line can be behind enough pending long lines to fill
+        // every free slot. Keep its FIFO position until on_line handles
+        // it, so that a premature yield cannot spend the one interruption
+        // allowed to this batch.
+        std::mutex short_mu;
+        std::deque<long long> pending_short;
+        const auto post_line_hint = [&](const std::string& line) {
+            const long long ticket = lines_posted.fetch_add(1, std::memory_order_release) + 1;
+            if (short_line(line)) {
+                std::lock_guard<std::mutex> lock(short_mu);
+                pending_short.push_back(ticket);
+            }
+        };
         int rounds = 0;   // rounds since the last piece
         bool expedited = false, interrupted = false;
         // the Monitor's counters: over everything written since the engine was last idle
@@ -2768,15 +2779,19 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<int> consumed;
             std::function<bool()> yield;
             if (resumable) {
-                // Lines already consumed by on_line are counted in short_taken
-                // even if every slot was occupied. Keep their FIFO order.
+                // Requests waiting for a slot precede any new lines that
+                // the reader has posted but the controller has yet to take.
                 size_t ahead = 0;
                 while (ahead < waiting.size() && ahead < (size_t) nseq && !short_line(waiting[ahead])) ++ahead;
                 const bool queued = ahead < waiting.size() && ahead < (size_t) nseq;
                 const bool allowed = !interrupted && !expedited;
-                yield = [&, allowed, ahead, queued] {
-                    return allowed && free_slots.load(std::memory_order_acquire) > ahead &&
-                           (queued || short_posted.load(std::memory_order_acquire) > short_taken);
+                yield = [&, allowed, ahead, queued, taken = lines_taken] {
+                    if (!allowed) return false;
+                    const size_t room = free_slots.load(std::memory_order_acquire);
+                    if (room <= ahead) return false;
+                    if (queued) return true;
+                    std::lock_guard<std::mutex> lock(short_mu);
+                    return !pending_short.empty() && pending_short.front() - taken <= (long long) (room - ahead);
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
@@ -2822,12 +2837,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                acts.size() < (size_t) nseq;
                     };
                     while (collecting()) {
-                        // The server tokenizes one input at a time. Two
-                        // fresh long prompts can be the start of a burst
-                        // even if the fourth misses the initial deadline.
-                        // Wait at most one quiet window between arrivals,
-                        // with a fixed deadline for the entire burst.
-                        const bool burst = stream_rounds && nseq >= 4 && read_line.size() >= 2 &&
+                        // Tokenization is serial. Do not spend the first
+                        // long input's entire window on saving its old slot.
+                        // Wait at most one window after each admission, with
+                        // a fixed deadline for the entire burst.
+                        const bool burst = stream_rounds && nseq >= 4 &&
                             std::all_of(read_line.begin(), read_line.end(), [&](const Act* a) {
                                 return !a->P.done && a->r.ids.size() >= long_limit;
                             });
@@ -2905,7 +2919,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // they are), anything else answered at once (STOP <rid> is the reader's)
         const auto on_line = [&](const std::string& ln) {
             ++lines_taken;
-            if (short_line(ln)) ++short_taken;
+            if (short_line(ln)) {
+                std::lock_guard<std::mutex> lock(short_mu);
+                pending_short.pop_front();
+            }
             if (ln == "QUIT") {
                 quit = true;
                 in.stop_all.store(true);
@@ -2926,8 +2943,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             bool quit_seen = false;
             while (!quit_seen && in.next(l)) {
                 quit_seen = l == "QUIT";
-                lines_posted.fetch_add(1, std::memory_order_release);
-                if (short_line(l)) short_posted.fetch_add(1, std::memory_order_release);
+                post_line_hint(l);
                 eng.add([&, l] { on_line(l); }, kLine);
             }
             if (!quit_seen) {
