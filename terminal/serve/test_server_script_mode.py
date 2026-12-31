@@ -59,13 +59,13 @@ class ScriptMode(unittest.TestCase):
                 self.assertEqual(status, 200)
             finally:
                 p.terminate()
+                # On Windows the venv launcher can exit while its interpreter
+                # still holds the working directory. Wait for pipe EOF too.
                 try:
-                    p.wait(timeout=15)
+                    p.communicate(timeout=15)
                 except subprocess.TimeoutExpired:
                     p.kill()
-                    p.wait(timeout=15)
-                if p.stdout:
-                    p.stdout.close()
+                    p.communicate(timeout=15)
 
     def test_setup_py_starts_the_server_by_that_path(self):
         # the two places setup.py starts it; if setup.py changes how it starts the server these tests must follow
