@@ -2669,8 +2669,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::function<bool()> decode;
             const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
                 [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
+            const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
+            int next_rounds = stream_rounds;
             if (stream_rounds) {
-                const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
                 if (first != acts.end()) initial = (*first)->seq;
                 if (first != acts.end() || early) {
@@ -2679,7 +2680,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // even if its answer finished during the first round.
                     decode = [&, initial, active] {
                         bool more = std::any_of(acts.begin(), acts.end(), active);
-                        for (int i = 0; i < stream_rounds && more; ++i) {
+                        const int budget = next_rounds;
+                        next_rounds = stream_rounds;
+                        for (int i = 0; i < budget && more; ++i) {
                             round_turn(true);
                             check_gpu_clean();
                             finish_done(true);
@@ -2737,6 +2740,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 // Workers are parked and this row's KV and logits are ready.
                 // The next decode turn can erase the Act before the batch ends.
                 publish = [&](int i) {
+                    // Give a newly started stream one short-answer budget
+                    // only when no earlier stream is still generating.
+                    if (std::none_of(acts.begin(), acts.end(), active))
+                        next_rounds = std::max(short_rounds, stream_rounds);
                     finish_row((size_t) i, true, stopped(i));
                     batch[(size_t) i] = nullptr;
                     bind(initial);

@@ -447,13 +447,28 @@ class AdmissionTest(unittest.TestCase):
             self.assertEqual('PUBLISHED 1' in events, size == 768)
 
     def test_publish_during_active_stream(self):
-        events = self.check_run([gen(1), gen(2), gen(3, short=True, tokens=4)], stream_rounds=2,
+        events = self.check_run([gen(1), gen(2), gen(3, short=True, tokens=9)], stream_rounds=2, short_rounds=5,
                                 batches=[(1, 2)], serial=(3,))
         first = events.index('PUBLISHED 1')
         turn = events.index('STREAM 2 2 1')
         self.assertIn('T 1 1', events[first:turn])
         self.assertEqual(events[first:turn].count('T 3 3'), 2)
         self.assertLess(turn, events.index('T 2 2'))
+
+    def test_initial_publish_budget(self):
+        events = self.check_run([gen(1, tokens=32), gen(2)], batches=[(1, 2)],
+                                stream_rounds=4, short_rounds=32)
+        self.assertIn('STREAM 0 32 0', events)
+        self.assertLess(events.index('STREAM 0 32 0'), events.index('T 2 2'))
+        # A longer reply gets the same first turn. Another row becomes
+        # ready before the second turn and must not extend the budget.
+        events = self.check_run([gen(1, tokens=70), gen(2, tokens=8), gen(3)], batches=[(1, 2, 3)],
+                                stream_rounds=4, short_rounds=32)
+        self.assertEqual([x for x in events if x.startswith('STREAM ')],
+                         ['STREAM 0 32 1'] + ['STREAM 0 4 1'] * 3)
+        events = self.check_run([gen(1, tokens=8), gen(2)], batches=[(1, 2)],
+                                stream_rounds=4, short_rounds=1)
+        self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 0 4 1', 'STREAM 0 4 0'])
 
     def test_publish_cancel_and_error(self):
         pair = [gen(1), gen(2)]
@@ -539,6 +554,7 @@ def dispatch_harness():
 
 DISPATCH = r'''
 #include "ds4_prompt_gate.hpp"
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -567,7 +583,8 @@ struct Pipeline {
         void wait_any(int) { assert(left == 1); left = 0; }
     } storage[4];
     Chunk* chunks[4]{&storage[0], &storage[1], &storage[2], &storage[3]};
-    struct Device { int id = 0, computes = 0, *st = &computes; } devs[4];
+    struct Device { int id = 0, computes = 0, *st = &computes; };
+    std::array<Device, 4> devs{};
     Chunk& fit(Chunk& c, size_t i) { assert(i == 1); return c; }
     void cudaSetDevice(int) {}
     void cudaStreamSynchronize(int* count) { ++*count; }
@@ -658,6 +675,7 @@ struct Pipeline {
             return;
         }
         assert(!failed && dispatch[0] == 2 && dispatch[2] == -1 && dispatch[3] == 2);
+        assert(pipeline_full);
         assert(runs[3].handoff_base == 2 + stop_at);
         assert(runs[3].seq.front() == base + 3 + stop_at);
         for (int d = 0; d < 4; ++d) {

@@ -83,7 +83,9 @@ DEVICE_STUBS = r'''
     std::vector<int> groups = std::vector<int>(4), imgs;
     std::vector<std::unique_ptr<Worker>> workers, prompt_workers;
     int decode_slot_base = 0;
-    bool interleave = false, early = false;
+    bool interleave = false, early = false, fill_pipeline = false;
+    std::atomic<bool> fourth_chunk{false};
+    int ordered_start = 0;
     std::atomic<int> finished[4]{};
     std::atomic<int> at_layer{0}, decoded{0};
     int jobs[4]{};
@@ -139,8 +141,16 @@ DEVICE_STUBS = r'''
         // stream should have accumulated synchronization calls.
         for (auto& d : devs) {
             assert(!d.st && !d.xcnt && !d.attn_scr);
-            assert(d.decode_st >= 100 + std::max(1, decoded.load()));
+            assert(d.decode_st >= 100 + (fill_pipeline ? 1 : std::max(1, decoded.load())));
             assert(d.decode_xcnt == 11 && d.decode_attn == 22);
+        }
+    }
+    void check_ordered() {
+        // All four devices now have work. Preserve FIFO ordering on their
+        // prefill streams without a swap or an explicit synchronization.
+        for (auto& d : devs) {
+            assert(!d.st && !d.xcnt && !d.attn_scr);
+            assert(d.decode_st == ordered_start && d.decode_xcnt == 11 && d.decode_attn == 22);
         }
     }
     bool finish_prompt_stage(int di, Run& run, float* row, std::string&) {
@@ -184,7 +194,12 @@ DEVICE_STUBS = r'''
         assert(!active_prompt_gate && decode_slot_base == 2);
         if (at_layer != 15) return true;   // the workers are still starting
         assert(sq_bound == 2 && pos == 1 && toks.at(0) == 71);
-        check_swapped();
+        if (fill_pipeline && decoded == 1) {
+            if (!fourth_chunk) return true;
+            ordered_start = devs.front().decode_st;
+            check_streams();
+            check_ordered();
+        } else check_swapped();
         seq_bind(0);
         assert(pos == decoded && toks.size() == size_t(pos));
         for (int d = 0; d < 4; ++d) {
@@ -233,10 +248,12 @@ DEVICE_STUBS = r'''
             }
             // Hold the producer inside a layer. Other stages reach the
             // production allow_chunk wait for the next transfer.
-            if (interleave && run.prompt_seq == 1 && !k) {
+            if (interleave && run.prompt_seq == 1 && (fill_pipeline ? k == 2 || k == 3 : !k)) {
                 assert(active_prompt_gate);
                 at_layer.fetch_or(1 << di);
-                while (di == 0 && decoded < 2) {
+                if (di == 0 && k == 3) fourth_chunk = true;
+                const int target = k == 2 ? 1 : 2;
+                while (di == 0 && decoded < target) {
                     prompt_poll();
                     if (run.failed->load()) return false;
                     std::this_thread::yield();
@@ -262,26 +279,34 @@ DRIVER = r'''
 
     void publish_during_prefill(bool throw_on_publish) {
         early = true;
+        ordered_start = 100;
+        // The failure case publishes before the pipeline fills. Even then
+        // the publication itself must stay on the original compute streams.
+        if (throw_on_publish) {
+            ids[1].resize(160);
+            marks[1][0].first = 112;
+        }
+        const int length = int(ids[1].size());
         const auto controller = std::this_thread::get_id();
         seq_bind(1);
         std::vector<int> published, consumed;
         std::string err;
         auto publish = [&](int row) {
             assert(std::this_thread::get_id() == controller && !active_prompt_gate);
-            check_swapped();
+            check_ordered();
             assert(row == 0 && published.empty());   // final row belongs to the caller
             const int s = 1;
             assert(finished[s] == 15 && batch_logits.at(row * g.vocab) == s);
             assert(sq_bound == 1 && seq_pos(s) == int(ids[s].size()) && seq_tokens(s) == ids[s]);
             published.push_back(row);
             assert(!finished[3] && !decoded);
-            assert(ck[1].pos == 3080 && mk.size() == 1 && mk[0].pos == 2569);
+            assert(ck[1].pos == length - 1 && mk.size() == 1 && mk[0].pos == marks[1][0].first);
             assert(seq_pos(3) == 0 && seq_tokens(3) == ids[3]);
             if (throw_on_publish) throw 1;
         };
         auto decode = [&] {
             assert(std::this_thread::get_id() == controller && !active_prompt_gate);
-            check_swapped();
+            check_ordered();
             assert(decode_slot_base == 2 && sq_bound == 1 && !published.empty());
             assert(!finished[3] && decoded < 2 && pos == 3081 + decoded);
             assert(seq_pos(3) == 0 && seq_tokens(3) == ids[3]);
@@ -291,10 +316,10 @@ DRIVER = r'''
             n_logits = 2;
             return ++decoded < 2;
         };
-        const bool ok = prompt_batch({1,3}, {ids[1].data(), ids[3].data()}, {3081,3200},
+        const bool ok = prompt_batch({1,3}, {ids[1].data(), ids[3].data()}, {length,3200},
                                      {marks[1], marks[3]}, {}, {}, err, {}, &consumed, decode, publish);
         assert(sq_bound == 1 && decode_slot_base == 0 && !published.empty());
-        check_streams();
+        check_ordered();
         for (auto& w : prompt_workers) assert(w->idle());
         if (throw_on_publish) {
             assert(!ok && !err.empty() && gpu_reset_err_ == err && !decoded);
@@ -359,6 +384,20 @@ int main() {
     for (bool fail : {false, true}) {
         Trial t;
         t.publish_during_prefill(fail);
+    }
+    {
+        // The same answer makes progress on either side of the transition.
+        // Hold stage zero at chunk indices 2 and 3 of a single prompt.
+        Trial t;
+        t.seq_bind(2);
+        t.pos = 1;
+        t.toks = {71};
+        t.ctoks = {t.ctok(0, 71)};
+        t.interleave = t.fill_pipeline = true;
+        t.run({1}, {3081});
+        assert(t.fourth_chunk && t.decoded == 2 && t.decode_slot_base == 0);
+        t.check_ordered();
+        for (int n : t.jobs) assert(n == 2);
     }
     {
         Trial t;

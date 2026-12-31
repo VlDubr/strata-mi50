@@ -14245,6 +14245,9 @@ struct Model::Impl {
         // point held in the stage's scratch buffers. Once the first mark
         // is reached the current row must finish before another can start.
         bool yielded = false;
+        // Stage zero writes this before admitting each chunk. The controller
+        // reads it only with all workers parked or departed under the gate.
+        bool pipeline_full = false;
         const auto yield_before = [&](const Run& r, int k) {
             if (!yield || r.p0[k] >= r.snap_pos.front()) return false;
             if (!yielded) yielded = yield();
@@ -14282,6 +14285,7 @@ struct Model::Impl {
             // negative value encodes -(count + 1) at a stop or yield.
             // A lagging stage must still consume every committed transfer.
             r.allow_chunk = [&, i](int di, int k) {
+                if (di == 0 && r.handoff_base + k >= (int) devs.size() - 1) pipeline_full = true;
                 if (k == 0) return true;
                 if (di == 0) {
                     const bool take = !failed.load() && (!stopped || !stopped((int) i)) && !yield_before(r, k);
@@ -14461,9 +14465,11 @@ struct Model::Impl {
                 if (gate.pause()) {
                     if (!failed.load()) {
                         const double begin = now_ms();
-                        // Work already queued on the four prefill streams
-                        // can finish in parallel with the first decode steps.
-                        swap_decode_streams();
+                        // Overlap helps while downstream devices are idle.
+                        // Once all four stages have work, use FIFO ordering
+                        // on each device to avoid competing compute queues.
+                        const bool overlap = !pipeline_full && !row_ready();
+                        if (overlap) swap_decode_streams();
                         seq_unpark();
                         decode_slot_base = 2;
                         try {
@@ -14483,8 +14489,10 @@ struct Model::Impl {
                         seq_park();
                         n_logits = 1;
                         logits_all = false;
-                        if (!drain_decode_streams(err)) failed.store(true);
-                        swap_decode_streams();
+                        if (overlap) {
+                            if (!drain_decode_streams(err)) failed.store(true);
+                            swap_decode_streams();
+                        }
                         decode_ms += now_ms() - begin;
                     }
                     gate.resume();
