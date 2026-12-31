@@ -21,6 +21,9 @@ else:
 
 def source(engine):
     inc = (engine / "src/dsv41_mi50/ds4_sub8_hip.inc").read_text(encoding="utf-8")
+    # Keep the measured sub8rot translation unit independent of the runtime
+    # opt-in. The benchmark launches every specialization explicitly.
+    inc = inc[:inc.index("\ninline bool enabled() {")] + inc[inc.index("}  // namespace mi50_sub8"):]
     selected = gemv.source(engine, selected=True)
     prefix, fixture = selected.split("template<int K, int NC>\nvoid test(")
     setup, rest = fixture.split(gemv.SELECTED)

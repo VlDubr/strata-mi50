@@ -1,0 +1,2 @@
+gfx906:sramecc+:xnack- GPU 1
+mismatch T=1 seed=5 mode=1 offset=225 expected=-0x1.4e5a56p-1 got=-0x1.4e5a58p-1

@@ -1,0 +1,14 @@
+gfx906:sramecc+:xnack- GPU2, 9 samples x 48 calls, timing in us
+NC nj n threads-mode-unroll median min max delta
+1 2 1792 reference       17.837    17.797    18.450 +0.00% exact=3584
+1 2 1792 selected        16.470    16.360    16.623 -7.66% exact=3584
+2 2 1792 reference       20.510    20.473    20.810 +0.00% exact=7168
+2 2 1792 selected        17.333    17.280    17.487 -15.49% exact=7168
+1 3 2304 reference       21.693    21.593    21.857 +0.00% exact=4608
+1 3 2304 selected        19.973    19.857    20.270 -7.93% exact=4608
+2 3 2304 reference       30.197    30.107    30.317 +0.00% exact=9216
+2 3 2304 selected        23.480    23.403    23.790 -22.24% exact=9216
+1 4 2816 reference       27.040    26.950    27.217 +0.00% exact=5632
+1 4 2816 selected        23.520    23.487    23.620 -13.02% exact=5632
+2 4 2816 reference       33.513    33.370    33.600 +0.00% exact=11264
+2 4 2816 selected        26.387    26.310    26.490 -21.27% exact=11264

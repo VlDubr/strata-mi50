@@ -1,0 +1,238 @@
+CPU(s):                                  32
+Model name:                              AMD EPYC 7302 16-Core Processor
+L3 cache:                                128 MiB (8 instances)
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 1 threads 16: 0.19 GB of weights (193936 rows)
+  ggml-cpu rows 0.005 s = 36.1 GB/s | Strata AVX2 rows 0.005 s = 35.6 GB/s (x0.98) | plain read 39.7 GB/s
+  results: 0 of 193936 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 6.28e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.97e+01
+OK
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+type 11 nt 2 threads 16: 0.19 GB of weights (193936 rows)
+  ggml-cpu rows 0.006 s = 33.5 GB/s | Strata AVX2 rows 0.006 s = 34.3 GB/s (x1.02) | plain read 38.5 GB/s
+  results: 0 of 387872 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 9.99e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.97e+01
+OK
+ds4: CPU Q8_K AVX2 verified
+type 11 nt 3 threads 16: 0.19 GB of weights (193936 rows)
+  ggml-cpu rows 0.007 s = 27.3 GB/s | Strata AVX2 rows 0.007 s = 28.5 GB/s (x1.04) | plain read 38.8 GB/s
+  results: 0 of 581808 differ in bits, worst |x-y|/|x| 0.00e+00, 0 beyond 1e-5
+  vs a double reference on 64 sampled rows: worst 9.99e-09 of the L1 norm (tol 1e-5); |x-y| max 0.00e+00 of |x| max 6.97e+01
+OK
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=352.987 us pipeline=353.784 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=708.364 us pipeline=685.775 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1417.157 us pipeline=1378.525 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=344.830 us pipeline=345.212 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=714.776 us pipeline=691.919 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1517.508 us pipeline=1478.270 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=323.112 us pipeline=322.545 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=706.413 us pipeline=679.894 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1319.240 us pipeline=1296.238 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=367.081 us pipeline=367.124 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=695.211 us pipeline=673.840 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1392.761 us pipeline=1358.811 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=356.167 us pipeline=355.021 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=699.792 us pipeline=672.742 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1372.982 us pipeline=1344.069 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=331.358 us pipeline=332.835 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=623.794 us pipeline=592.094 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1406.487 us pipeline=1378.304 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=326.837 us pipeline=328.278 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=685.934 us pipeline=665.021 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1305.475 us pipeline=1284.331 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=364.179 us pipeline=362.478 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=694.817 us pipeline=667.979 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1258.305 us pipeline=1224.392 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=352.355 us pipeline=350.400 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=671.977 us pipeline=643.799 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1351.643 us pipeline=1320.019 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=358.658 us pipeline=357.975 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=667.200 us pipeline=639.146 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1374.991 us pipeline=1346.731 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=353.648 us pipeline=352.907 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=659.752 us pipeline=636.734 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1346.706 us pipeline=1322.303 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=334.322 us pipeline=335.344 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=702.780 us pipeline=682.290 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1362.954 us pipeline=1332.795 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=341.812 us pipeline=341.415 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=616.753 us pipeline=592.811 us bit-identical
+pair=0 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1308.139 us pipeline=1275.559 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=320.148 us pipeline=320.180 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=676.802 us pipeline=655.487 us bit-identical
+pair=0 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1351.826 us pipeline=1319.706 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=17 reps=17 split=333.381 us pipeline=333.696 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=605.405 us pipeline=579.239 us bit-identical
+pair=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1310.000 us pipeline=1279.116 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=1 nt=2 threads=16 groups=16 reps=17 split=348.467 us pipeline=348.416 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=2 nt=2 threads=16 groups=8 reps=17 split=667.986 us pipeline=640.903 us bit-identical
+pair=1 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+ds4: CPU lane type 11: AVX2 Q3_K pair rows verified
+lane=4 nt=2 threads=16 groups=4 reps=17 split=1242.270 us pipeline=1215.949 us bit-identical

@@ -1,0 +1,26 @@
+gfx906:sramecc+:xnack- GPU2, 7 samples x 24 calls, timing in us
+matrix NC nj n k mode-threads-mask median min max delta
+wq_b       1 1 32768 1280 reference         78.887    78.620    78.927 +0.00% exact=32768
+wq_b       1 1 32768 1280 selected          61.833    61.600    62.107 -21.62% exact=32768
+wo_a       1 8  1024 4096 reference         44.213    43.780    44.347 +0.00% exact=8192
+wo_a       1 8  1024 4096 selected          37.227    36.920    37.567 -15.80% exact=8192
+wo_b       1 1  5120 8192 reference         56.867    56.773    57.400 +0.00% exact=5120
+wo_b       1 1  5120 8192 selected          45.700    45.173    46.153 -19.64% exact=5120
+w1_w3      1 2  2304 5120 reference         32.540    32.313    33.020 +0.00% exact=4608
+w1_w3      1 2  2304 5120 selected          27.633    27.300    27.740 -15.08% exact=4608
+w2         1 1  5120 2304 reference         23.907    23.860    24.573 +0.00% exact=5120
+w2         1 1  5120 2304 selected          20.033    19.993    20.287 -16.20% exact=5120
+head_slice 1 1 16384 5120 reference        106.187   101.053   107.267 +0.00% exact=16384
+head_slice 1 1 16384 5120 selected          85.840    84.100    87.153 -19.16% exact=16384
+wq_b       2 1 32768 1280 reference        104.453   104.247   104.780 +0.00% exact=65536
+wq_b       2 1 32768 1280 selected          76.227    75.967    76.300 -27.02% exact=65536
+wo_a       2 8  1024 4096 reference         56.947    56.467    57.333 +0.00% exact=16384
+wo_a       2 8  1024 4096 selected          50.920    50.233    51.307 -10.58% exact=16384
+wo_b       2 1  5120 8192 reference         73.740    73.247    73.973 +0.00% exact=10240
+wo_b       2 1  5120 8192 selected          61.673    61.407    61.847 -16.36% exact=10240
+w1_w3      2 2  2304 5120 reference         40.127    39.860    40.567 +0.00% exact=9216
+w1_w3      2 2  2304 5120 selected          37.513    37.240    37.580 -6.51% exact=9216
+w2         2 1  5120 2304 reference         31.507    31.433    31.620 +0.00% exact=10240
+w2         2 1  5120 2304 selected          25.313    25.180    26.120 -19.66% exact=10240
+head_slice 2 1 16384 5120 reference        127.080   126.420   130.873 +0.00% exact=32768
+head_slice 2 1 16384 5120 selected         106.913   106.567   109.920 -15.87% exact=32768

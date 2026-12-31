@@ -1,0 +1,7 @@
+gfx906:sramecc+:xnack- GPU 1
+T=1 mode=0 exact=40 median=24.2713 min=24.1451 max=24.3088 us
+T=1 mode=1 exact=40 median=12.5925 min=12.5125 max=12.8563 us
+T=1 mode=2 exact=40 median=13.5875 min=13.5407 max=13.6288 us
+T=2 mode=0 exact=40 median=26.7051 min=26.6519 max=26.7813 us
+T=2 mode=1 exact=40 median=15.3044 min=15.2232 max=15.4075 us
+T=2 mode=2 exact=40 median=16.2013 min=16.1563 max=16.2419 us

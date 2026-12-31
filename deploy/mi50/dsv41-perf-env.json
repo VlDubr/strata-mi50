@@ -32,5 +32,8 @@
   "DS4_XXS_ZEN2": "1",
   "DS4_IQ_PIPELINE": "1",
   "DS4_MI50_LANE_SUM": "1",
-  "DS4_MI50_DECODE": "3"
+  "DS4_MI50_DECODE": "3",
+  "DS4_MI50_HC_DECODE": "1",
+  "DS4_MI50_HC_POST": "1",
+  "DS4_MI50_GEMV": "3"
 }

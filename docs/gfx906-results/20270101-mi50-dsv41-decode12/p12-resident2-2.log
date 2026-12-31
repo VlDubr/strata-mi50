@@ -1,0 +1,8 @@
+gfx906:sramecc+:xnack- GPU 2
+T=1 masks=21,-1 base=8.4069 resident=8.6037 paired_saved=-0.1931 us wins=2/18
+T=1 masks=31,-1 base=7.9550 resident=6.9769 paired_saved=0.8250 us wins=14/18
+T=2 masks=21,21 base=10.0187 resident=10.2750 paired_saved=-0.2475 us wins=1/18
+T=2 masks=31,21 base=8.8731 resident=8.4937 paired_saved=0.3950 us wins=18/18
+T=2 masks=21,31 base=8.9087 resident=8.5212 paired_saved=0.4100 us wins=17/18
+T=2 masks=31,31 base=8.9844 resident=7.0237 paired_saved=1.9631 us wins=17/18
+exact=1062 guarded matrices
