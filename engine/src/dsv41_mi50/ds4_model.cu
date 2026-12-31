@@ -837,6 +837,7 @@ struct Chunk {
     int S = 0;                               // staging slots, stage_stride apart
     std::vector<int64_t> stage_item;         // staging slot -> the item last read into it (-1: none)
     std::vector<cudaEvent_t> stage_ev, ring_fill, ring_free;   // a staging slot's DMA out; a ring slot's DMA in, its use
+    std::vector<uint8_t> free_head;  // empty: fence each slot. Otherwise fence the first slot of each compute batch.
     cudaEvent_t bounds_ready = nullptr;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool reuse_enabled = false;
@@ -5347,7 +5348,8 @@ struct Model::Impl {
                 return false;
             }
             const size_t r = c.n_dma % R;
-            if (c.n_dma >= R) CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
+            if (c.n_dma >= R && (c.free_head.empty() || c.free_head[r]))
+                CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
             const Layer& l = L[(size_t) it.il];
             uint8_t* dst = c.ring + r * c.ring_stride;
             if (c.prompt_direct && it.reuse_to) dst = it.reuse_to;
@@ -5463,7 +5465,17 @@ struct Model::Impl {
                 if (!run_set(d, c, L0, base, 0, c.ring_stride, bcd, bc, 0, n, T, err, host, device))
                     return false;
             }
-            for (size_t i = i0; i < i1; ++i) CK(cudaEventRecord(c.ring_free[i % R], s));
+            if (c.free_head.empty()) {
+                for (size_t i = i0; i < i1; ++i) CK(cudaEventRecord(c.ring_free[i % R], s));
+            } else {
+                // This batch never wraps. The single FIFO copy stream
+                // overwrites its first slot before any of the others. One
+                // wait there covers every use through the end of the batch.
+                const size_t first = i0 % R;
+                CK(cudaEventRecord(c.ring_free[first], s));
+                c.free_head[first] = 1;
+                std::fill_n(c.free_head.begin() + first + 1, n - 1, 0);
+            }
             kick(s);
             c.n_comp = i1;
             if (!flow_pump(c, err)) return false;
@@ -13268,6 +13280,14 @@ struct Model::Impl {
             c.reuse_after = run.reuse_chunks ? run.reuse_chunks - run.event_base - nk : 0;
             // Decode needs its resident experts intact at every layer boundary.
             c.reuse_enabled = !active_prompt_gate && !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+            // Both streams drained above, even on a resumed run. Direct
+            // CPU writes and resident restores need per-slot releases.
+            if (run.prompt_seq >= 0 && !c.direct && !c.reuse_enabled && !c.lm && env_tri("DS4_PROMPT_FENCES") == 1)
+                c.free_head.assign((size_t) c.ring_n, 0);
+            else
+                c.free_head.clear();
+#endif
             if (c.reuse_enabled && (first || !run.reuse_chunks))
                 for (int il : c.fl_layers) {
                     Layer& l = L[il];
