@@ -38,7 +38,7 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 | --- | --- | ---: | ---: | --- |
 | [Qwen3.8-Flash-Next](#performance) | `UD-Q5_K_XL` | 86.4 tok/s | 112.8–124.8 tok/s · N=10 | 262,144 tokens per conversation |
 | [GLM-5.3-Flash](#glm-53-flash) | `UD-Q4_K_XL` | 36 tok/s | 37 tok/s · N=4 | 131,072 tokens · vision and tools |
-| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 32.25 tok/s | **166.01 tok/s · N=8** | 128-token HTTP test · vision and SSD KV cache |
+| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 33.30 tok/s | **171.67 tok/s · N=8** | 128-token HTTP test · vision and SSD KV cache |
 
 > [!NOTE]
 > Each row uses its own workload and release. N counts concurrent requests. All measurements used MI50 32 GB cards. Support for gfx906 is experimental and MI60 remains untested.
@@ -46,64 +46,53 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 - **Qwen throughput.** Two tuning rounds raised mean decode across three fixed prompts from 55.9 to 86.4 tok/s (+55%) with byte-identical greedy output. Eight greedy prompts also matched byte for byte in solo and batch runs.
 - **Qwen capacity.** Four groups of three slots keep all 24,576 experts in VRAM at full context. For one request, [tensor parallelism](#all-cards-split-tensor-parallel) reached 94–99 tok/s using direct writes between GPUs.
 - **GLM on four cards.** The 320B model uses a multi-token prediction head and CPU experts. Single-request decode exceeded 3× llama.cpp throughput on the same hardware.
-- **DeepSeek latency.** Two short requests behind eight long prompts with 128-token answers received content in 13.65 and 16.69 s, down from 47.02 s each. All eight long responses finished 2.13 s earlier.
+- **DeepSeek generation.** The new expert kernels and CPU schedule raised single-stream decode by 2.95% and eight-client throughput by 2.25% on 128-token answers.
 
 > [!TIP]
 > Start with the [Qwen Docker guide](#quick-start) or jump to the [DeepSeek settings](#deepseek-v41-flash) or [GLM deployment](#glm-53-flash). Build for `gfx906` directly. Leave `HSA_OVERRIDE_GFX_VERSION` unset and avoid RDNA wheels.
 
 ## DeepSeek-V4.1-Flash
 
-**IQ2_XS · 2026-12-31 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47**
+**IQ2_XS · 2027-01-01 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47 API**
 
-DeepSeek-V4.1-Flash 1214 can use a released slot for a short request
-at a pause in a group of long prompt reads. The scheduler
-admits at most two short requests per group, one per pause. The text
-input must have fewer than 96 tokens and the output limit must be
-1–32 tokens. Requests keep their place in the queue.
+DeepSeek-V4.1-Flash 1214 now generates **33.30 tok/s** for one
+client and serves **171.67 tok/s** across eight. Compared with
+perf10f on the same host, perf11a raised these rates by
+2.95% and 2.25%. With 256 tokens per answer, the gains
+were 2.40% and 1.84%. All 102 measured response hashes,
+output lengths and prompt cache counts matched.
 
-We sent two short prompts after all eight long requests were active.
-With simultaneous starts and ~2,546 input tokens per long client,
-the first short response started in **19.53 s** and the second in
-**31.68 s**, down from 50.44 s each on perf9c. The short responses
-finished in 21.02 and 33.19 s. The eight long responses finished in
-52.54 s, down from 53.28 s. Each client generated 32 tokens.
+| Clients | Decode per stream | Total throughput | Total gain | Time until all streams start |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 33.30 tok/s | 33.25 tok/s | +2.94% | 35.1 ms |
+| 2 | 33.01 tok/s | 65.33 tok/s | +2.91% | 70.1 ms |
+| 4 | 30.54 tok/s | 119.00 tok/s | +2.09% | 141.5 ms |
+| 8 | 22.36 tok/s | 171.67 tok/s | +2.25% | 282.8 ms |
 
-When eight long clients requested 128 tokens each from ~1,202-token
-prompts, the short waits fell from 47.02 s to **13.65 and 16.69 s**.
-Time to finish all eight long responses fell from 53.20 to 51.07 s.
-The measurements start at the client and count the first nonempty
-stream fragment. Requests can enter in different orders.
+Each row gives the median of five warm HTTP runs with 128 output
+tokens per client. Decode measures the interval from first to last
+content. Total throughput divides all output tokens by wall time,
+including prompt processing. The last column measures the wait
+until every client has received content. The 256-token check used
+three runs per level.
 
-Across three groups with a cooldown before each run, the last long
-response finished 0.12–2.13 s earlier. The median wait for first
-content on long streams increased by 0.11–0.81 s. All 30 response
-hashes matched with zero cached tokens. Each group ran once per build.
+On a fresh 2,546-token prompt, the engine processed all 2,546
+new tokens in 8.8575 s with zero cache hits. This gives
+**287.44 tokens/s real prefill**. On replay it reused
+2,545 tokens and processed 1 new token in 53.7 ms. The
+**effective rate of 47,411.55 tokens/s** counts the whole prompt
+including cached tokens. The fresh and cached output hashes differed.
+Three more cached reads were stable. Two other fresh prompts
+matched both of their cached replays.
 
-| Concurrent requests | Decode per stream | Total throughput |
-| ---: | ---: | ---: |
-| 1 | 32.25 tok/s | **32.20 tok/s** |
-| 2 | 32.10 tok/s | **63.49 tok/s** |
-| 4 | 29.82 tok/s | **114.68 tok/s** |
-| 8 | 21.68 tok/s | **166.01 tok/s** |
+The new GPU kernels share Q3_K weight loads across four lanes
+and tune IQ2 gate/up launches for one or two tokens. CPU workers
+can quantize each expert's output as soon as its gate/up rows
+are ready. The service keeps five routed experts per token per
+layer, eight 262,144-token slots, vision, 32 GiB of SSD KV storage
+and `DS4_CPIPE_K=auto`. The FP16 expert expansion remains off.
 
-These are medians of three HTTP runs per level on perf10f with 128
-output tokens per stream. Total throughput includes prompt processing.
-Repeats can reuse KV. The 45 ordinary responses were stable across
-levels on this build. Their hashes differed from the earlier perf9c
-session with a different startup history.
-
-A fresh 2,546-token prompt took 8.8183 s, or
-**288.72 new tokens/s real prefill**. A repeat had an **effective rate
-of 34,972.53 tokens/s** including 2,545 reused tokens and one new token.
-The fresh and cached answers matched.
-
-The service keeps five routed experts per token per layer, eight
-262,144-token slots, vision and 32 GiB of SSD KV storage. Set
-`DS4_CPIPE_K=auto` in addition to the environment overrides below.
-The MI50 FP32 router and grouped transfer events are on. The
-alternative FP16 expert expansion is off.
-
-See the [measurements and verification script](docs/gfx906-results/20261231-mi50x4-v0247-dsv41-perf10/README.md),
+See the [records and checks](docs/gfx906-results/20270101-mi50-dsv41-decode/README.md),
 [build recipe](deploy/mi50/Dockerfile.dsv41-perf),
 [environment overrides](deploy/mi50/dsv41-perf-env.json) and
 [launcher](deploy/mi50/run-dsv41.sh).
@@ -506,7 +495,7 @@ Upstream's other engine switches and their gfx906 status:
 | Document | What is in it |
 | --- | --- |
 | [docs/GFX906.md](docs/GFX906.md) | The fork's log: every upstream merge and its conflicts, every measurement, every decision |
-| [DeepSeek V4.1 Flash IQ2_XS measurements](docs/gfx906-results/20261231-mi50x4-v0247-dsv41-perf10/README.md) | 2026-12-31 · short requests at full load, long group completion and GPU routing |
+| [DeepSeek V4.1 Flash IQ2_XS measurements](docs/gfx906-results/20270101-mi50-dsv41-decode/README.md) | 2027-01-01 · single-stream decode and parallel generation on four MI50s |
 | [docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) | v0.2.29 4× MI50 results: MFlashKV `file:` `O_DIRECT` A/B + DeepSeek-V4.1 `IQ2_XXS` tuning & live E2E |
 | [docs/GLM5.md](docs/GLM5.md) | GLM-5.3-Flash: design, deployment, tests, where the decode time goes |
 | [docs/gfx906-results/](docs/gfx906-results/) | Raw results and scripts behind the numbers |

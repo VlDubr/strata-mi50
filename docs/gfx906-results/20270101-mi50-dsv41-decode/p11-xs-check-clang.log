@@ -1,0 +1,148 @@
+rows=0 type=16
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.4 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 18.0 GB/s (x1.46) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 18.0 GB/s (x1.45) bit-identical
+rows=0 type=17
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 13.0 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 16.4 GB/s (x1.26) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.6 GB/s (x1.28) bit-identical
+rows=1 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 11.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 16.5 GB/s (x1.43) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.0 GB/s (x1.39) bit-identical
+rows=1 type=17
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 13.1 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 17.1 GB/s (x1.30) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.5 GB/s (x1.26) bit-identical
+rows=11 type=16
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 18.1 GB/s (x1.45) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 17.1 GB/s (x1.37) bit-identical
+rows=11 type=17
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.9 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 17.2 GB/s (x1.33) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.7 GB/s (x1.29) bit-identical
+rows=16 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 16.6 GB/s (x1.32) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.5 GB/s (x1.31) bit-identical
+rows=16 type=17
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.6 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 16.7 GB/s (x1.33) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 17.0 GB/s (x1.35) bit-identical
+rows=17 type=16
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 17.9 GB/s (x1.42) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 17.4 GB/s (x1.38) bit-identical
+rows=17 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 13.1 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 19.1 GB/s (x1.45) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 18.4 GB/s (x1.41) bit-identical
+rows=16,17 type=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 12.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 16.2 GB/s (x1.28) bit-identical
+expert gate/up 16 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 16.6 GB/s (x1.31) bit-identical
+rows=16,17 type=17
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode ggml  0.002 s = 13.1 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode auto  0.001 s = 18.0 GB/s (x1.37) bit-identical
+expert gate/up 17 down 11 nt 2 threads 4: 2 experts, 0.02 GB | mode own   0.001 s = 18.7 GB/s (x1.43) bit-identical
+integrated=16 nt=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=1 threads=8 groups=1 reps=3 split=268.394 us pipeline=267.622 us bit-identical
+integrated=16 nt=2
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=2 nt=2 threads=8 groups=1 reps=3 split=416.191 us pipeline=404.329 us bit-identical
+integrated=16 nt=3
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=8 groups=1 reps=3 split=561.073 us pipeline=561.604 us bit-identical
+integrated=16 nt=4
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=4 threads=8 groups=1 reps=3 split=674.025 us pipeline=661.842 us bit-identical
+integrated=16 nt=5
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=5 threads=8 groups=1 reps=3 split=958.670 us pipeline=957.807 us bit-identical
+integrated=16 nt=6
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=6 threads=8 groups=1 reps=3 split=1144.541 us pipeline=1064.298 us bit-identical
+integrated=16 nt=7
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=7 threads=8 groups=1 reps=3 split=1228.045 us pipeline=1197.106 us bit-identical
+integrated=16 nt=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=8 threads=8 groups=1 reps=3 split=1434.983 us pipeline=1310.058 us bit-identical
+integrated=16 nt=16
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=16 threads=8 groups=1 reps=3 split=3110.487 us pipeline=3198.853 us bit-identical
+integrated=16 nt=33
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=33 threads=8 groups=1 reps=3 split=5599.518 us pipeline=5534.276 us bit-identical
+integrated=16 nt=64
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=64 threads=8 groups=1 reps=3 split=10693.837 us pipeline=10643.113 us bit-identical
+integrated=17 nt=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=1 threads=8 groups=1 reps=3 split=262.202 us pipeline=252.654 us bit-identical
+integrated=17 nt=2
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=2 threads=8 groups=1 reps=3 split=390.202 us pipeline=374.553 us bit-identical
+integrated=17 nt=3
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=3 threads=8 groups=1 reps=3 split=523.352 us pipeline=504.767 us bit-identical
+integrated=17 nt=4
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=4 threads=8 groups=1 reps=3 split=712.928 us pipeline=711.936 us bit-identical
+integrated=17 nt=5
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=5 threads=8 groups=1 reps=3 split=884.801 us pipeline=881.003 us bit-identical
+integrated=17 nt=6
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 17: strata_quant rows verified
+lane=2 nt=6 threads=8 groups=1 reps=3 split=1013.753 us pipeline=993.625 us bit-identical
+integrated=17 nt=7
+ds4: CPU Q8_K AVX2 verified
+lane=2 nt=7 threads=8 groups=1 reps=3 split=1109.272 us pipeline=1059.498 us bit-identical
+integrated=17 nt=8
+ds4: CPU Q8_K AVX2 verified
+lane=2 nt=8 threads=8 groups=1 reps=3 split=1190.484 us pipeline=1134.899 us bit-identical
+integrated=17 nt=16
+ds4: CPU Q8_K AVX2 verified
+lane=2 nt=16 threads=8 groups=1 reps=3 split=1996.005 us pipeline=1952.173 us bit-identical
+integrated=17 nt=33
+ds4: CPU Q8_K AVX2 verified
+lane=2 nt=33 threads=8 groups=1 reps=3 split=4533.246 us pipeline=4458.707 us bit-identical
+integrated=17 nt=64
+ds4: CPU Q8_K AVX2 verified
+lane=2 nt=64 threads=8 groups=1 reps=3 split=7986.243 us pipeline=8012.457 us bit-identical

@@ -1,0 +1,7 @@
+GPU2 gfx906:sramecc+:xnack-
+rows=1 cpu=0 exact=64 separate=22.255 fused=20.392 us
+rows=1 cpu=1 exact=64 separate=28.576 fused=26.651 us
+rows=1 cpu=2 exact=64 separate=28.606 fused=26.658 us
+rows=2 cpu=0 exact=64 separate=22.028 fused=18.674 us
+rows=2 cpu=1 exact=64 separate=28.529 fused=35.262 us
+rows=2 cpu=2 exact=64 separate=28.623 fused=35.136 us

@@ -6833,7 +6833,7 @@ struct Model::Impl {
                      jobs.size(), hot.size(), cb / 1e9, NH, NH > 1 ? "s" : "", (now_ms() - t0) / 1000.0,
                      jobs.size() < hot.size() ? "; the others read in place" : "");
         // Every CPU-lane expert is in RAM (zero SSD reads left): disable SSD lookahead unless DS4_AHEAD was set
-        // explicitly вЂ” skips wasted per-layer gate GEMVs and unlocks out-of-order serve_lane() for multi-GPU pipelining.
+        // explicitly — skips wasted per-layer gate GEMVs and unlocks out-of-order serve_lane() for multi-GPU pipelining.
         if (jobs.size() == hot.size() && std::getenv("DS4_AHEAD") == nullptr)
             ahead_mode.store(0, std::memory_order_release);
         // DS4_COPY_PIN: pin the copies, so the prompt path DMAs each expert from where it lies instead of copying it to

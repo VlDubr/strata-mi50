@@ -90,7 +90,50 @@ def reduction():
           f"(range {min(changes):+.2f}% to {max(changes):+.2f}%)")
 
 
+
+def check_xs():
+    sizes = {1, 2, 3, 4, 5, 6, 7, 8, 16, 33, 64}
+    for suffix in ("", "-clang"):
+        data = read("xs-check" + suffix)
+        require(data.count("bit-identical") == 58 and "DIFFERENT" not in data, suffix)
+        require(set(re.findall(r"^rows=(\S+) type=(\d+)$", data, re.M)) ==
+                {(mode, ty) for mode in ("0", "1", "11", "16", "17", "16,17")
+                 for ty in ("16", "17")}, suffix)
+        require(set(re.findall(r"^integrated=(\d+) nt=(\d+)$", data, re.M)) ==
+                {(ty, str(nt)) for ty in ("16", "17") for nt in sizes}, suffix)
+        for case in data.split("integrated=")[1:]:
+            ty, nt = map(int, re.findall(r"\d+", case.splitlines()[0]))
+            require(f"lane=2 nt={nt} threads=8" in case and "bit-identical" in case, case)
+            kernel = "Zen2 IQ2_XXS" if ty == 16 and nt <= 2 else "strata_quant"
+            active = f"CPU lane type {ty}: {kernel} rows verified" in case
+            require(active == (ty == 16 or nt <= 6), case)
+    for run in ("xs", "xs-confirm", "xs-wide"):
+        for workers in (1, 8):
+            name = f"{run}-{workers}"
+            data = read(name)
+            times = defaultdict(list)
+            order = defaultdict(list)
+            require(data.count("bit-identical") == 32 and "DIFFERENT" not in data, name)
+            for line in data.splitlines():
+                if line.startswith("rows="):
+                    enabled = int(line == "rows=16,17")
+                if line.startswith("lane="):
+                    n, nt, threads = map(int, re.findall(r"\d+", line)[:3])
+                    require(threads == workers, line)
+                    order[n, nt].append(enabled)
+                    times[n, nt, enabled].append(float(line.split("split=")[1].split()[0]))
+            cases = ([(2, nt) for nt in (3, 4, 5, 6)] if run == "xs-wide" else
+                     [(n, nt) for nt in (1, 2) for n in (1, 2)])
+            deltas = []
+            for n, nt in cases:
+                require(order[n, nt] == ORDER, name)
+                a, b = [median(times[n, nt, f]) for f in (0, 1)]
+                deltas.append(round(100 * (b/a - 1), 2))
+            print(name, "split time change (%)", deltas)
+
+
 if __name__ == "__main__":
+    check_xs()
     for log in ("host-check", "clang-check"):
         text = read(log)
         require(text.count("bit-identical") == 65 and text.count("lane=") == 32, log)
