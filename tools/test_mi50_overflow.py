@@ -63,6 +63,10 @@ class OverflowTest(unittest.TestCase):
         self.assertLess(data["long_wall"], data["wall"])
         self.assertEqual(data["long_decode"], median(r["decode"] for r in rows))
         self.assertNotEqual(data["long_decode"], data["median_decode"])
+        metrics = report_metrics(data)
+        self.assertEqual(metrics["short_done_first"], data["rows"][8]["seconds"])
+        self.assertEqual(metrics["short_done_last"], last["seconds"])
+        self.assertNotEqual(metrics["short_done_last"], data["wall"])
         for key in ("long_wall", "long_decode", "long_ttft"):
             with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "long request"):
                 validate(dict(data, **{key: 0}), self.messages)
@@ -178,6 +182,12 @@ class OverflowTest(unittest.TestCase):
             validate(data, self.messages)
 
     def test_missing_overlap(self):
+        data = deepcopy(self.run_data)
+        early = data["rows"][8]
+        early["ttft"] = (data["overflow"]["at"] - early["start"]) / 2
+        data["short_ttft"] = sorted(r["ttft"] for r in data["rows"][8:])
+        with self.assertRaisesRegex(RuntimeError, "overlap"):
+            validate(data, self.messages)
         for section, key, value in (("full", "active", 7), ("overflow", "running", 9),
                                     ("full", "at", .01), ("overflow", "at", 90),
                                     ("release", "active", 10), ("overflow", "generated", 1)):

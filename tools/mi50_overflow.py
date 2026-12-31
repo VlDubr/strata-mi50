@@ -17,6 +17,8 @@ hash mismatch, capture both sides without --reference and run --compare
 offline. The two JSONL files may contain several pairs in the same order.
 All timestamps are client seconds from the first send except ttft and seconds,
 which start at each request's own send. TTFT uses the first nonempty fragment.
+short_done_first and short_done_last rank the two complete HTTP durations
+independently of TTFT. This includes any pauses after the first fragment.
 first_long_end and long_wall time the first and last completed long HTTP
 streams. release is a sampled observation, not the GPU release time.
 """
@@ -101,7 +103,7 @@ def validate(run, messages):
             and not run["errors"] and run["stable"] and run["pending"] == 0
             and run["n"] == len(rows) == len(messages) == 10, "Incomplete overflow group")
     require(full(run["full"], 8) and full(run["overflow"], 10), "Missing saturation evidence")
-    first = min(r["start"] + r["ttft"] for r in rows[:8])
+    first = min(r["start"] + r["ttft"] for r in rows)
     stagger = run["case"] == "stagger"
     if stagger:
         starts = [r["start"] for r in rows[1:8]]
@@ -151,8 +153,10 @@ def check_rows(before, after):
 def report_metrics(run):
     m = long_metrics(run["rows"])
     times = m["long_ttft"]
+    done = sorted(r["seconds"] for r in run["rows"][8:])
     return dict(short_send=min(r["start"] for r in run["rows"][8:]),
                 short_first=run["short_ttft"][0], short_last=run["short_ttft"][-1],
+                short_done_first=done[0], short_done_last=done[-1],
                 long_first=times[0], long_median=median(times), long_penultimate=times[-2],
                 long_last=times[-1], long_wall=m["long_wall"], long_decode=m["long_decode"],
                 wall=run["wall"])
