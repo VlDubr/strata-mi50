@@ -19,6 +19,7 @@
 #include "ds4_pick_rule.hpp"
 #include "ds4_experts_rule.hpp"
 #include "ds4_placement.hpp"
+#include "ds4_lane_sum.hpp"
 #include "ds4_prompt_reuse.hpp"
 #include "ds4_prompt_gate.hpp"
 #include "ds4_engram_io.hpp"
@@ -35,6 +36,7 @@
 #include "ds4_pcie.hpp"
 #include "ds4_path_policy.hpp"
 #include "ds4_pool.hpp"
+#include "ds4_iq_pipeline.hpp"
 #include "ds4_store.hpp"
 #include "ds4_vision.cuh"
 #if defined(STRATA_GPU_METAL)
@@ -652,6 +654,7 @@ constexpr int kPipeSlots = 4;
 
 struct Dev {
     int id = 0;
+    bool direct_pre = false, direct_multi = false, fuse_publish = false;
     cudaStream_t st = nullptr;
     cudaEvent_t ev = nullptr, ev2 = nullptr;   // (ev2: the lookahead's guesses are on the host)
     int* ridx_a = nullptr;                      // (Metal) the next layers' guessed picks (2 x kPicks)
@@ -2956,6 +2959,21 @@ struct Model::Impl {
             Dev& d = devs[i];
             d.id = ids[i];
             CK(cudaSetDevice(d.id));
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            const char* direct_pre = std::getenv("DS4_MI50_DIRECT_PRE");
+            const char* direct_multi = std::getenv("DS4_MI50_DIRECT_MULTI");
+            const char* fuse_publish = std::getenv("DS4_MI50_FUSE_PUBLISH");
+            if ((direct_pre || direct_multi || fuse_publish) && pk.gguf && !g.glm5) {
+                cudaDeviceProp prop{};
+                if (cudaGetDeviceProperties(&prop, d.id) == cudaSuccess &&
+                    std::strncmp(prop.gcnArchName, "gfx906", 6) == 0 &&
+                    (!prop.gcnArchName[6] || prop.gcnArchName[6] == ':')) {
+                    d.direct_pre = direct_pre && !std::strcmp(direct_pre, "1") && !dump_s;
+                    d.direct_multi = direct_multi && !std::strcmp(direct_multi, "1");
+                    d.fuse_publish = fuse_publish && !std::strcmp(fuse_publish, "1");
+                }
+            }
+#endif
             CK(cudaStreamCreateWithFlags(&d.st, cudaStreamNonBlocking));
             CK(cudaEventCreateWithFlags(&d.ev, cudaEventDisableTiming));
             CK(cudaEventCreateWithFlags(&d.ev2, cudaEventDisableTiming));
@@ -6815,7 +6833,7 @@ struct Model::Impl {
                      jobs.size(), hot.size(), cb / 1e9, NH, NH > 1 ? "s" : "", (now_ms() - t0) / 1000.0,
                      jobs.size() < hot.size() ? "; the others read in place" : "");
         // Every CPU-lane expert is in RAM (zero SSD reads left): disable SSD lookahead unless DS4_AHEAD was set
-        // explicitly — skips wasted per-layer gate GEMVs and unlocks out-of-order serve_lane() for multi-GPU pipelining.
+        // explicitly вЂ” skips wasted per-layer gate GEMVs and unlocks out-of-order serve_lane() for multi-GPU pipelining.
         if (jobs.size() == hot.size() && std::getenv("DS4_AHEAD") == nullptr)
             ahead_mode.store(0, std::memory_order_release);
         // DS4_COPY_PIN: pin the copies, so the prompt path DMAs each expert from where it lies instead of copying it to
@@ -9308,41 +9326,58 @@ struct Model::Impl {
                 }
         }
         double tq1 = now_ms(); if (cpulog) t_q1 += tq1 - tp1;
-        std::function<void(int)> f[4];
-        for (int X = 0; X < NH; ++X)
-            f[X] = [&, X](int j) {
-                const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
-                const int r0 = X * FFh + spread(j % GB, GB) * gate_rows, r1 = std::min(X * FFh + FFh, r0 + gate_rows);
-                const void* ap[kEntMax];
-                float* hp[kEntMax];
-                for (int i = 0; i < en.n; ++i) {
-                    ap[i] = x_act(en, i);
-                    hp[i] = c_xhd.data() + (size_t) (en.slot0 + i) * FF + (size_t) X * FFh;   // (part X's rows of h)
-                }
-                // (part X's rows, from where they are: a copy's part on node X, or the file's - whole rows, so any
-                // block size of the type)
-                gg::iq_cpu_gate_up(fm, mx_part_ptr(l, en.e, 0, X), mx_part_ptr(l, en.e, 1, X), ap, en.n, hp,
-                                   r0 - X * FFh, r1 - X * FFh, lim);
-            };
-        run_nodes(ne * GB, f);
-        double tr1 = now_ms(); if (cpulog) t_r1 += tr1 - tq1;
-        for (const Ent& en : ents)
+        auto gate = [&](int X, int j) {
+            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
+            const int r0 = X * FFh + spread(j % GB, GB) * gate_rows, r1 = std::min(X * FFh + FFh, r0 + gate_rows);
+            const void* ap[kEntMax];
+            float* hp[kEntMax];
+            for (int i = 0; i < en.n; ++i) {
+                ap[i] = x_act(en, i);
+                hp[i] = c_xhd.data() + (size_t) (en.slot0 + i) * FF + (size_t) X * FFh;   // (part X's rows of h)
+            }
+            // (part X's rows, from where they are: a copy's part on node X, or the file's - whole rows, so any
+            // block size of the type)
+            gg::iq_cpu_gate_up(fm, mx_part_ptr(l, en.e, 0, X), mx_part_ptr(l, en.e, 1, X), ap, en.n, hp,
+                               r0 - X * FFh, r1 - X * FFh, lim);
+        };
+        auto quant = [&](const Ent& en) {
             for (int i = 0; i < en.n; ++i)
                 gg::iq_cpu_quant(fm.d_act, c_xhd.data() + (size_t) (en.slot0 + i) * FF, FF,
                                  aq + (size_t) (kWin + en.slot0 + i) * E * 4);
+        };
+        auto down = [&](int X, int j) {
+            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
+            const int r0 = X * Eh + spread(j % DB, DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
+            const void* hp[kEntMax];
+            float* yp[kEntMax];
+            for (int i = 0; i < en.n; ++i) {
+                hp[i] = aq + (size_t) (kWin + en.slot0 + i) * E * 4;
+                yp[i] = c_yd.data() + (size_t) (en.slot0 + i) * E + (size_t) X * Eh;   // (part X's rows of it)
+            }
+            gg::iq_cpu_down(fm, mx_part_ptr(l, en.e, 2, X), hp, en.n, yp, r0 - X * Eh, r1 - X * Eh);
+        };
+        // A single node has the complete activation after the last gate tile.
+        // Keep separate phases for profiling, NUMA partitions and other packs.
+        static const bool pipeline = [] {
+            const char* v = std::getenv("DS4_IQ_PIPELINE");
+            return v && !std::strcmp(v, "1");
+        }();
+        static const unsigned hw_threads = pipeline ? std::thread::hardware_concurrency() : 0;
+        if (pipeline && NH == 1 && ne >= 2 && ne <= 16 && !cpulog && !prof_on &&
+            E == 5120 && FF == 2304 && (fm.tg == 16 || fm.tg == 17) && fm.td == 11 &&
+            (unsigned) pools[0]->size() <= hw_threads) {
+            iq_pipeline(*pools[0], ne, GB, DB, [&](int j) { gate(0, j); },
+                        [&](int i) { quant(ents[(size_t) (ord ? ord[i] : i)]); },
+                        [&](int j) { down(0, j); });
+            return;
+        }
+        std::function<void(int)> f[4];
+        for (int X = 0; X < NH; ++X) f[X] = [&, X](int j) { gate(X, j); };
+        run_nodes(ne * GB, f);
+        double tr1 = now_ms(); if (cpulog) t_r1 += tr1 - tq1;
+        for (const Ent& en : ents) quant(en);
         double tq2 = now_ms(); if (cpulog) t_q2 += tq2 - tr1;
-        for (int X = 0; X < NH; ++X)
-            f[X] = [&, X](int j) {
-                const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
-                const int r0 = X * Eh + spread(j % DB, DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
-                const void* hp[kEntMax];
-                float* yp[kEntMax];
-                for (int i = 0; i < en.n; ++i) {
-                    hp[i] = aq + (size_t) (kWin + en.slot0 + i) * E * 4;
-                    yp[i] = c_yd.data() + (size_t) (en.slot0 + i) * E + (size_t) X * Eh;   // (part X's rows of it)
-                }
-                gg::iq_cpu_down(fm, mx_part_ptr(l, en.e, 2, X), hp, en.n, yp, r0 - X * Eh, r1 - X * Eh);
-            };
+        for (int X = 0; X < NH; ++X) f[X] = [&, X](int j) { down(X, j); };
         run_nodes(ne * DB, f);
         if (cpulog) t_r2 += now_ms() - tq2;
         {   // DS4_PROF: where the CPU lane's time goes (act prep + prefetch, gate/up, h quant, down), summed
@@ -10676,18 +10711,20 @@ struct Model::Impl {
                         lt.c_ms = now_ms() - tc;
                         lt.n_cpu = (int) ents.size();
                         const int D = g.dim;
-                        for (int t = 0; t < T; ++t) {
-                            bool any = false;
-                            for (int sl = 0; sl < nslots; ++sl) any = any || tok_of[sl] == t;
-                            if (!any) continue;
-                            float* o = rp.part[t];
-                            for (int e = 0; e < D; ++e) o[e] = 0.0f;
-                            for (int sl = 0; sl < nslots; ++sl) {
-                                if (tok_of[sl] != t) continue;
-                                const float* y = c_yd.data() + (size_t) sl * D;
-                                for (int e = 0; e < D; ++e) o[e] += wv[sl] * y[e];
+                        if (!lane_sum::try_apply(rp, T, D, nslots, tok_of, wv, c_yd.data())) {
+                            for (int t = 0; t < T; ++t) {
+                                bool any = false;
+                                for (int sl = 0; sl < nslots; ++sl) any = any || tok_of[sl] == t;
+                                if (!any) continue;
+                                float* o = rp.part[t];
+                                for (int e = 0; e < D; ++e) o[e] = 0.0f;
+                                for (int sl = 0; sl < nslots; ++sl) {
+                                    if (tok_of[sl] != t) continue;
+                                    const float* y = c_yd.data() + (size_t) sl * D;
+                                    for (int e = 0; e < D; ++e) o[e] += wv[sl] * y[e];
+                                }
+                                rp.cpu[t] = 1;
                             }
-                            rp.cpu[t] = 1;
                         }
                         st.cpu_ms += now_ms() - tc;
                         st.cpu_experts += nslots;
@@ -15859,7 +15896,8 @@ struct Model::Impl {
         return true;
     }
     // a multi step's new compressed rows (each row's own conversation's, a group its position completed) to the other
-    // groups' readers: gathered in d.mstage, one hand-off - what a window's source puts in one piece (layer())
+    // groups' readers. Keep the same packed host layout with or without d.mstage. A small cohort can describe
+    // each completed row in the hand-off itself. The put still waits for every reader of the previous generation.
     bool multi_put(const Layer& l, int mi, Dev& d, const WinPlan& wp, std::string& err) {
         (void) err;
         if (!wp.par || wp.nrow == 0 || mi != 0 || !l.kv_src || l.ratio <= 0 || l.src < 0) return true;
@@ -15868,35 +15906,50 @@ struct Model::Impl {
         cudaStream_t s = d.st;
         const int R = l.ratio;
         const bool with_ik = l.owns_k && l.ik_src >= 0 && srcs[(size_t) l.ik_src].ik[(size_t) l.dev] != nullptr;
-        int j = 0;
+        const int slot = wp.pipe_slot;
+        int rows[kWin], n = 0;
         for (int t = 0; t < wp.nrow; ++t) {
             const int64_t p = wp.rpos[t];
-            if ((p + 1) / R == p / R) continue;   // (no group completed at this row)
-            const SeqState& q = sqs[(size_t) wp.rseq[t]];
-            CK(cudaMemcpyAsync(d.mstage + (size_t) j * ckv_rb(),
-                               q.ckv[(size_t) l.src][(size_t) l.dev] + (size_t) (p / R) * ckv_rb(), ckv_rb(),
-                               cudaMemcpyDeviceToDevice, s));
-            if (with_ik)
-                CK(cudaMemcpyAsync(d.mstage + (size_t) kWin * ckv_rb() + (size_t) j * ik_rb(),
-                                   q.ik[(size_t) l.ik_src][(size_t) l.dev] + (size_t) (p / R) * ik_rb(), ik_rb(),
-                                   cudaMemcpyDeviceToDevice, s));
-            ++j;
+            if ((p + 1) / R != p / R) rows[n++] = t;
         }
-        if (j == 0) return true;
-        const int slot = wp.pipe_slot;
+        if (n == 0) return true;
+        Xfer x;
+        const bool direct = d.direct_multi && n * (1 + with_ik) <= 4;
+        for (int j = 0; j < n; ++j) {
+            const int t = rows[j];
+            const size_t group = (size_t) (wp.rpos[t] / R);
+            const SeqState& q = sqs[(size_t) wp.rseq[t]];
+            const auto* kv = q.ckv[(size_t) l.src][(size_t) l.dev] + group * ckv_rb();
+            const auto* ik = with_ik ? q.ik[(size_t) l.ik_src][(size_t) l.dev] + group * ik_rb() : nullptr;
+            if (direct) {
+                x.src[x.n] = kv;
+                x.dst[x.n] = sr.stage(slot) + j * ckv_rb();
+                x.bytes[x.n++] = ckv_rb();
+                if (with_ik) {
+                    x.src[x.n] = ik;
+                    x.dst[x.n] = sr.stage(slot) + x_cap() * ckv_rb() + j * ik_rb();
+                    x.bytes[x.n++] = ik_rb();
+                }
+            } else {
+                CK(cudaMemcpyAsync(d.mstage + j * ckv_rb(), kv, ckv_rb(), cudaMemcpyDeviceToDevice, s));
+                if (with_ik)
+                    CK(cudaMemcpyAsync(d.mstage + kWin * ckv_rb() + j * ik_rb(), ik, ik_rb(), cudaMemcpyDeviceToDevice, s));
+            }
+        }
         if (sr.x_prev[slot] != 0)   // (its readers took the slot's last generation - each by its own id)
             for (int r : sr.readers)
                 wait_flags(sr.x_ack + ((size_t) slot * devs.size() + r) * 32, 1, 32, sr.x_prev[slot], s);
-        Xfer x;
-        x.src[0] = d.mstage;
-        x.dst[0] = sr.stage(slot);
-        x.bytes[0] = (size_t) j * ckv_rb();
-        x.n = 1;
-        if (with_ik) {
-            x.src[1] = d.mstage + (size_t) kWin * ckv_rb();
-            x.dst[1] = sr.stage(slot) + x_cap() * ckv_rb();
-            x.bytes[1] = (size_t) j * ik_rb();
-            x.n = 2;
+        if (!direct) {
+            x.src[0] = d.mstage;
+            x.dst[0] = sr.stage(slot);
+            x.bytes[0] = n * ckv_rb();
+            x.n = 1;
+            if (with_ik) {
+                x.src[1] = d.mstage + kWin * ckv_rb();
+                x.dst[1] = sr.stage(slot) + x_cap() * ckv_rb();
+                x.bytes[1] = n * ik_rb();
+                x.n = 2;
+            }
         }
         xfer_put(x, sr.flag(slot), wp.win, d.xcnt, s);
         sr.x_prev[slot] = wp.win;
@@ -15909,37 +15962,56 @@ struct Model::Impl {
         Dev& d = devs[(size_t) di];
         cudaStream_t s = d.st;
         const int R = sr.ratio;
-        int j = 0;
-        for (int t = 0; t < wp.nrow; ++t) j += (wp.rpos[t] + 1) / R != wp.rpos[t] / R;
-        if (j == 0) return true;
-        const int slot = wp.pipe_slot;
-        Xfer x;
-        if (sr.ckv[(size_t) di] != nullptr) {
-            x.src[x.n] = sr.stage(slot);
-            x.dst[x.n] = d.mstage;
-            x.bytes[x.n++] = (size_t) j * ckv_rb();
-        }
-        if (sr.ik[(size_t) di] != nullptr) {
-            x.src[x.n] = sr.stage(slot) + x_cap() * ckv_rb();
-            x.dst[x.n] = d.mstage + (size_t) kWin * ckv_rb();
-            x.bytes[x.n++] = (size_t) j * ik_rb();
-        }
-        if (x.n == 0) return true;
-        xfer_get(x, sr.flag(slot), wp.win, s);
-        j = 0;
+        const bool with_kv = sr.ckv[(size_t) di] != nullptr;
+        const bool with_ik = sr.ik[(size_t) di] != nullptr;
+        if (!with_kv && !with_ik) return true;
+        int rows[kWin], n = 0;
         for (int t = 0; t < wp.nrow; ++t) {
             const int64_t p = wp.rpos[t];
-            if ((p + 1) / R == p / R) continue;
-            const SeqState& q = sqs[(size_t) wp.rseq[t]];
-            if (sr.ckv[(size_t) di] != nullptr)
-                CK(cudaMemcpyAsync(q.ckv[(size_t) sidx][(size_t) di] + (size_t) (p / R) * ckv_rb(),
-                                   d.mstage + (size_t) j * ckv_rb(), ckv_rb(), cudaMemcpyDeviceToDevice, s));
-            if (sr.ik[(size_t) di] != nullptr)
-                CK(cudaMemcpyAsync(q.ik[(size_t) sidx][(size_t) di] + (size_t) (p / R) * ik_rb(),
-                                   d.mstage + (size_t) kWin * ckv_rb() + (size_t) j * ik_rb(), ik_rb(),
-                                   cudaMemcpyDeviceToDevice, s));
-            ++j;
+            if ((p + 1) / R != p / R) rows[n++] = t;
         }
+        if (n == 0) return true;
+        const int slot = wp.pipe_slot;
+        Xfer x;
+        const bool direct = d.direct_multi && n * (with_kv + with_ik) <= 4;
+        if (!direct) {
+            if (with_kv) {
+                x.src[x.n] = sr.stage(slot);
+                x.dst[x.n] = d.mstage;
+                x.bytes[x.n++] = n * ckv_rb();
+            }
+            if (with_ik) {
+                x.src[x.n] = sr.stage(slot) + x_cap() * ckv_rb();
+                x.dst[x.n] = d.mstage + kWin * ckv_rb();
+                x.bytes[x.n++] = n * ik_rb();
+            }
+            xfer_get(x, sr.flag(slot), wp.win, s);
+        }
+        // Runs use disjoint conversations. Within one run each completed group has a distinct position.
+        // The reader acknowledges only after this stream has copied every row (run_dev).
+        for (int j = 0; j < n; ++j) {
+            const int t = rows[j];
+            const size_t group = (size_t) (wp.rpos[t] / R);
+            const SeqState& q = sqs[(size_t) wp.rseq[t]];
+            auto* kv = with_kv ? q.ckv[(size_t) sidx][(size_t) di] + group * ckv_rb() : nullptr;
+            auto* ik = with_ik ? q.ik[(size_t) sidx][(size_t) di] + group * ik_rb() : nullptr;
+            if (direct) {
+                if (with_kv) {
+                    x.src[x.n] = sr.stage(slot) + j * ckv_rb();
+                    x.dst[x.n] = kv;
+                    x.bytes[x.n++] = ckv_rb();
+                }
+                if (with_ik) {
+                    x.src[x.n] = sr.stage(slot) + x_cap() * ckv_rb() + j * ik_rb();
+                    x.dst[x.n] = ik;
+                    x.bytes[x.n++] = ik_rb();
+                }
+            } else {
+                if (with_kv) CK(cudaMemcpyAsync(kv, d.mstage + j * ckv_rb(), ckv_rb(), cudaMemcpyDeviceToDevice, s));
+                if (with_ik) CK(cudaMemcpyAsync(ik, d.mstage + kWin * ckv_rb() + j * ik_rb(), ik_rb(), cudaMemcpyDeviceToDevice, s));
+            }
+        }
+        if (direct) xfer_get(x, sr.flag(slot), wp.win, s);
         return true;
     }
 
@@ -16793,15 +16865,19 @@ struct Model::Impl {
         }
         prof_mark(d, 1);
         // the MoE
+        // Attention has consumed the previous layer's pre on this stream.
+        // DeepSeek's FFN reads a_pre. Publish its new pre directly where
+        // the next attention, stage transfer or output head will read it.
+        float* const next_pre = d.direct_pre && !g.glm5 && !l.mtp ? d.pre : d.f_pre;
 #if defined(STRATA_METAL)
         hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, l.hcf_scale, l.hcf_base, H,
-                     g.sinkhorn, g.hc_eps, d.f_pre, d.f_post, d.f_comb, s);
+                     g.sinkhorn, g.hc_eps, next_pre, d.f_post, d.f_comb, s);
 #else
         hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps,
-                     d.f_pre, d.f_post, d.f_comb, s);
+                     next_pre, d.f_post, d.f_comb, s);
 #endif
         hc_pre_norm(d.h, g.glm5 ? d.f_pre : d.a_pre, l.ffn_norm, D, H, T, g.eps, d.x, s);
-        dump_sub(d, "f_pre", l.il, p0, T, d.f_pre, (size_t) T * 8 * 4);
+        dump_sub(d, "f_pre", l.il, p0, T, next_pre, (size_t) T * 8 * 4);
         dump_sub(d, "f_post", l.il, p0, T, d.f_post, (size_t) T * 8 * 4);
         dump_sub(d, "f_comb", l.il, p0, T, d.f_comb, (size_t) T * 64 * 4);
         dump_sub(d, "ffn_x", l.il, p0, T, d.x, (size_t) T * D * 4);
@@ -16834,7 +16910,7 @@ struct Model::Impl {
             const float* b_bos = nb_guard ? l.gate_bias : nullptr;
             route_publish(d.glog, b_main, l.n_exp, l.k_exp, T, g.route_scale, l.vram_tab, d.x, D, d.ridx, d.rw,
                           d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, b_vl, l.mtp ? 0u : wp.vl, na[0],
-                          na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u);
+                          na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u, d.fuse_publish);
             if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
             swiglu(d.sg, d.su, T * FF, g.lim, d.sh, s);
             if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;
@@ -16947,7 +17023,7 @@ struct Model::Impl {
             if (nm > 1) allreduce(d.moe_out, T * D, ag, mi, ++d.ar_seq, d.xcnt, s);
             hc_post(d.moe_out, d.h, d.f_post, d.f_comb, D, H, T, d.h2, s);
             std::swap(d.h, d.h2);
-            if (!g.glm5) CK(cudaMemcpyAsync(d.pre, d.f_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
+            if (!g.glm5 && next_pre != d.pre) CK(cudaMemcpyAsync(d.pre, next_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
             prof_mark(d, 5);
             return true;
         }
@@ -17147,7 +17223,7 @@ struct Model::Impl {
         std::swap(d.h, d.h2);
         dump_sub(d, "h_out", l.il, p0, T, d.h, (size_t) T * H * D * 4);
         if (dump_l != nullptr && mi == 0) dump_layer(d, d.h, l.il, p0, T);   // (post-layer residual, as the chunk path writes it)
-        if (!g.glm5) CK(cudaMemcpyAsync(d.pre, d.f_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
+        if (!g.glm5 && next_pre != d.pre) CK(cudaMemcpyAsync(d.pre, next_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
         if (phases && T == 1) {
             const double ph4 = now_ms();
             ph[0] += ph2 - ph0; ph[1] += ph3 - ph2; ph[2] += ph4 - ph3; if (ph_prev > 0 && ph0 - ph_prev < 5.0) ph[3] += ph0 - ph_prev; ph_prev = ph4; ++ph_n;

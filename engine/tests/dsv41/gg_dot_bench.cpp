@@ -1,11 +1,15 @@
 // Strata. The DeepSeek-V4.1 CPU lane's ggml-type rows (src/dsv41_mi50/ds4_gg_cpu.cpp): ggml-cpu's row dot against Strata's AVX2
 // multi-token i-quant rows, on random blocks of IQ2_XXS / IQ3_XXS.
 //   ds4_gg_bench [--type 16|18] [--threads N] [--mb M] [--nt 1..8] [--reps R]
+//   ds4_gg_bench --lane 2 --type 16 --dtype 11 --threads 16 --nt 1 --mb 384 --reps 31 --exact
+// --lane N compares groups of N experts on the same persistent pool. Both
+// schedules run even if a production guard would use only the split path.
 // Checks first (every row, every token): the two paths' results agree to a few float ulps (the integer sums are the same;
 // only the order of the float additions differs) and, with --exact, bit for bit.  Then the time of a pass over M MB of
 // weights (default 3072, far past L3) on N threads, as GB/s of weights read, beside a plain streaming read of the same
 // bytes (the memory ceiling the rows are measured against).
 #include "ds4_gguf_cpu.hpp"
+#include "ds4_iq_pipeline.hpp"
 
 #include "ggml-cpu.h"
 #include "strata/kernels/cpu/expert_layout.hpp"
@@ -50,7 +54,8 @@ static void fill_blocks(uint8_t* w, size_t bytes, int type, uint64_t seed) {
     }
 }
 
-static int run_expert(int tg, int td, int threads, long mb, int nt, int reps) {
+static int run_expert(int tg, int td, int threads, long mb, int nt, int reps, int lane) {
+    if (threads < 1 || nt < 1 || nt > 64 || reps < 1 || mb < 1 || lane < 0 || lane > 16) return 2;
     ggml_cpu_init();
     const int E = 5120, FF = 2304;
     IqCpu f;
@@ -74,6 +79,68 @@ static int run_expert(int tg, int td, int threads, long mb, int nt, int reps) {
     }
     std::vector<float> h((size_t) ne * nt * FF), y((size_t) ne * nt * E);
     std::vector<uint8_t> hq((size_t) ne * nt * f.h_bytes);
+    if (lane) {
+        // A persistent pool, 48/64 row tiles, and a serial quantizer between
+        // projections match the single-node MI50 build. Rotate all weights.
+        if (ne < lane) return 2;
+        constexpr int gb = FF / 48, db = E / 64;
+        strata::ds4::Pool pool(threads - 1, {}, 20000);
+        const int groups = ne / lane;
+        auto run = [&](bool pipeline) {
+            const auto t0 = clk::now();
+            for (int batch = 0; batch < groups; ++batch) {
+                auto gate = [&](int j) {
+                    const int e = batch * lane + j / gb, lo = j % gb * 48;
+                    const void* ap[64];
+                    float* hp[64];
+                    for (int t = 0; t < nt; ++t) {
+                        ap[t] = act[t].data();
+                        hp[t] = &h[((size_t) e * nt + t) * FF];
+                    }
+                    gg_cpu_gate_up(f, &gw[e * gbytes], &uw[e * gbytes], ap, nt, hp, lo, lo + 48, 10.0f);
+                };
+                auto quant = [&](int i) {
+                    for (int t = 0; t < nt; ++t) {
+                        const size_t idx = (size_t) (batch * lane + i) * nt + t;
+                        gg_cpu_quant(f.d_act, &h[idx * FF], FF, &hq[idx * f.h_bytes]);
+                    }
+                };
+                auto down = [&](int j) {
+                    const int e = batch * lane + j / db, lo = j % db * 64;
+                    const void* hp[64];
+                    float* yp[64];
+                    for (int t = 0; t < nt; ++t) {
+                        hp[t] = &hq[((size_t) e * nt + t) * f.h_bytes];
+                        yp[t] = &y[((size_t) e * nt + t) * E];
+                    }
+                    gg_cpu_down(f, &dw[e * dbytes], hp, nt, yp, lo, lo + 64);
+                };
+                if (pipeline) strata::ds4::iq_pipeline(pool, lane, gb, db, gate, quant, down);
+                else {
+                    pool.run(lane * gb, gate);
+                    for (int i = 0; i < lane; ++i) quant(i);
+                    pool.run(lane * db, down);
+                }
+            }
+            return secs(t0) * 1e6 / groups;
+        };
+        gg_cpu_set_iq256(0);
+        run(false);
+        const auto ref = y;
+        gg_cpu_set_iq256(1);
+        std::vector<double> samples[2];
+        for (int r = 0; r <= reps; ++r) for (int k = 0; k < 2; ++k) {
+            const int mode = k ^ (r & 1);
+            std::fill_n(y.data(), (size_t) groups * lane * nt * E, -1234.0f);
+            const double us = run(mode);
+            if (std::memcmp(y.data(), ref.data(), y.size() * sizeof(float))) return 1;
+            if (r) samples[mode].push_back(us);
+        }
+        for (auto& times : samples) std::sort(times.begin(), times.end());
+        std::printf("lane=%d nt=%d threads=%d groups=%d reps=%d split=%.3f us pipeline=%.3f us bit-identical\n",
+                    lane, nt, threads, groups, reps, samples[0][reps/2], samples[1][reps/2]);
+        return 0;
+    }
     const int RB = 64;
     auto run_jobs = [&](long njobs, const std::function<void(long)>& fn) {
         std::atomic<long> cur{0};
@@ -147,7 +214,7 @@ int main(int argc, char** argv) {
     int type = 18, threads = 32, nt = 1, reps = 3;
     long mb = 3072;
     bool exact = false, expert = false, k512 = false, down = false;
-    int dtype = -1;
+    int dtype = -1, lane = 0;
     std::string dump;   // --dump FILE: ggml-cpu's results (nt x rows floats) written raw - compare two builds with cmp
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -159,6 +226,12 @@ int main(int argc, char** argv) {
         else if (a == "--reps") reps = (int) val();
         else if (a == "--exact") exact = true;
         else if (a == "--expert") expert = true;
+        else if (a == "--lane") {
+            const auto group = val();
+            if (group < 1 || group > 16) return 2;
+            lane = (int) group;
+            expert = true;
+        }
         else if (a == "--down") down = true;
         else if (a == "--k512") k512 = true;
         else if (a == "--dtype") dtype = (int) val();
@@ -166,7 +239,7 @@ int main(int argc, char** argv) {
     }
     ggml_cpu_init();
     if (exact && !exact_activations()) return 1;
-    if (expert) return run_expert(type, dtype < 0 ? type : dtype, threads, mb, nt, reps);
+    if (expert) return run_expert(type, dtype < 0 ? type : dtype, threads, mb, nt, reps, lane);
     const int n = down ? 2304 : 5120;   // match the pack's down or gate/up projection
     IqCpu f;
     std::string err;

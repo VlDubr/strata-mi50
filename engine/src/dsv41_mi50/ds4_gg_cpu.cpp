@@ -20,7 +20,9 @@
 #endif
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
 #include "ds4_q3_zen2.hpp"
+#include "ds4_xxs_zen2.hpp"
 #define DS4_HAVE_Q3_ZEN2 1
+#define DS4_HAVE_XXS_ZEN2 1
 #endif
 
 #include <mutex>
@@ -127,8 +129,19 @@ void gg_cpu_quant(int act, const float* x, int k, void* dst) {
 // answer, at any number of tokens - the choice is speed only.  Measured on the rows alone: no faster than ggml's dot at one token
 // (both wait for the codebook lookups), x1.7-2.9 at 2-4 tokens, x1.4 on IQ3_S already at one; so by default ggml's dot below
 // min_tokens(type) and these rows from there.  DS4_GG_IQ256=0 never takes them, =1 always (the old opt-in).
+// Only the CPU benchmark overrides the mode between runs. On the engine,
+// several expert workers can enter the first dot concurrently.
 static int g_iq256 = -1;   // -1: from the environment and the CPU, 0 off, 1 always, 2 from min_tokens(type)
 void gg_cpu_set_iq256(int mode) { g_iq256 = mode; }
+static int iq256_mode() {
+    if (g_iq256 >= 0) return g_iq256;
+    static const int mode = [] {
+        const char* v = std::getenv("DS4_GG_IQ256");
+        const bool avx2 = ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c();
+        return !avx2 ? 0 : v == nullptr ? 2 : std::atoi(v) != 0 ? 1 : 0;
+    }();
+    return mode;
+}
 // IQ1_M from one token too: ggml's own IQ1_M dot (and IQ1_S's) uses _pdep_u64 where the build has BMI2, which AMD Zen 1/2 run in
 // microcode - 1.8 GB/s against these rows' 33 GB/s on an EPYC 7452 (a 2.00 set decodes 3x slower on one card), 19-31 GB/s on Intel.
 // The rows are bit-identical, so taking them at every token count only changes the speed.
@@ -160,8 +173,8 @@ static bool quant_rows(int type, const uint8_t* w, size_t rb, int n, const void*
 #endif
 
 static bool own_ok(int type, int impl) {
-    static std::once_flag once[4][32];
-    static bool ok[4][32];
+    static std::once_flag once[5][32];
+    static bool ok[5][32];
     const int k = type & 31;
     std::call_once(once[impl][k], [&] {
         ok[impl][k] = false;
@@ -188,7 +201,7 @@ static bool own_ok(int type, int impl) {
             }
         }
         for (int nt : {1, 2, 3, 4, 5, 6, 8, 16, 33}) {
-            if (impl >= 2 && type == GGML_TYPE_Q3_K && nt > 1) break;
+            if ((impl == 4 && nt > 2) || (impl >= 2 && type == GGML_TYPE_Q3_K && nt > 1)) break;
             std::vector<std::vector<uint8_t>> a((size_t) nt, std::vector<uint8_t>(ab));
             std::vector<const void*> ap((size_t) nt);
             std::vector<std::vector<float>> o0((size_t) nt, std::vector<float>(rows)), o1 = o0;
@@ -201,6 +214,14 @@ static bool own_ok(int type, int impl) {
                 p1[(size_t) t] = o1[(size_t) t].data();
                 for (int r = 0; r < rows; ++r) tc->vec_dot(n, &o0[(size_t) t][(size_t) r], 0, w.data() + (size_t) r * rb, 0, ap[(size_t) t], 0, 1);
             }
+#if defined(DS4_HAVE_XXS_ZEN2)
+            if (impl == 4) {
+                if (rb != xxs_zen2::row_bytes || ab != 292 * xxs_zen2::blocks || tc->vec_dot_type != GGML_TYPE_Q8_K)
+                    return;
+                if (nt == 1) xxs_zen2::selected(w.data(), ap[0], p1[0], 0, rows);
+                else xxs_zen2::selected_pair(w.data(), ap.data(), p1.data(), 0, rows);
+            } else
+#endif
 #if defined(DS4_HAVE_Q3_ZEN2)
             if (impl == 3) {
                 if (rb != q3_zen2::row_bytes || ab != 292 * q3_zen2::blocks || tc->vec_dot_type != GGML_TYPE_Q8_K)
@@ -219,13 +240,15 @@ static bool own_ok(int type, int impl) {
                 if (std::memcmp(o0[(size_t) t].data(), o1[(size_t) t].data(), rows * sizeof(float)) != 0) {
                     if (impl >= 2 || dbg() || std::getenv("DS4_GG_VERBOSE"))
                         std::fprintf(stderr, "ds4: CPU lane type %d: %s rows differ from ggml-cpu's dot at %d tokens, not used\n",
-                                     type, impl == 3 ? "Zen2 Q3_K" : impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
+                                     type, impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" :
+                                     impl == 2 ? "strata_quant" : impl == 1 ? "AVX512" : "AVX2", nt);
                     return;
                 }
         }
         ok[impl][k] = true;
         if (impl >= 2 && (dbg() || std::getenv("DS4_GG_VERBOSE")))
-            std::fprintf(stderr, "ds4: CPU lane type %d: %s rows verified\n", type, impl == 3 ? "Zen2 Q3_K" : "strata_quant");
+            std::fprintf(stderr, "ds4: CPU lane type %d: %s rows verified\n", type,
+                         impl == 4 ? "Zen2 IQ2_XXS" : impl == 3 ? "Zen2 Q3_K" : "strata_quant");
     });
     return ok[impl][k];
 }
@@ -260,14 +283,13 @@ static int amd_family() {
 }
 // DS4_GG_IQ512: 1 takes the AVX-512 rows (bit-identical too) where the CPU has AVX-512 F/BW/VL/DQ/VNNI/VBMI, 0 never; unset: the rule
 // below, from the measurements on Zen 4.
-static int g_iq512 = -1;
 static bool want_512(int type, int nt) {
-    if (g_iq512 < 0) {
+    static const int mode = [] {
         const char* v = std::getenv("DS4_GG_IQ512");
-        g_iq512 = !strata::kernels::cpu::cpu_avx512_ok() ? 0 : v == nullptr ? 2 : std::atoi(v) != 0 ? 1 : 0;
-    }
-    if (g_iq512 == 0 || !strata::kernels::cpu::iq512x_supported(type)) return false;
-    if (g_iq512 == 1) return true;
+        return !strata::kernels::cpu::cpu_avx512_ok() ? 0 : v == nullptr ? 2 : std::atoi(v) != 0 ? 1 : 0;
+    }();
+    if (mode == 0 || !strata::kernels::cpu::iq512x_supported(type)) return false;
+    if (mode == 1) return true;
     // by CPU (measured, ds4_gg_bench --expert; the rows are bit-identical to ggml's dot everywhere):
     //  Zen 5 (AMD family 0x1A, Strix Halo, 16 threads, GB/s of weights ggml -> AVX-512 rows): one token IQ2_XXS 35 -> 44, IQ2_XS 37 -> 48,
     //  IQ1_M 32 -> 36 (the sign masks by popcount, IQ1_M's indices by pdep: no table loads), IQ3_XXS 43 -> 45; 4 tokens x2.5-3.5; 16 tokens x4.4-4.8;
@@ -283,13 +305,8 @@ static bool want_512(int type, int nt) {
 }
 // 0: ggml-cpu's dot, 1: the AVX2 rows, 2: the AVX-512 rows, 3: strata_quant
 static int use_iq256(int type, int nt) {
-    if (g_iq256 < 0) {
-        const char* v = std::getenv("DS4_GG_IQ256");
-        // (ggml-cpu's own answer: built with AVX2 + FMA + F16C, which is also what makes its dots the AVX2 ones these rows match)
-        const bool avx2 = ggml_cpu_has_avx2() && ggml_cpu_has_fma() && ggml_cpu_has_f16c();
-        g_iq256 = !avx2 ? 0 : v == nullptr ? 2 : std::atoi(v) != 0 ? 1 : 0;
-    }
-    if (g_iq256 == 0) return 0;
+    const int mode = iq256_mode();
+    if (mode == 0) return 0;
 #if defined(STRATA_OWN_CPU_QUANT)
     // DS4_QUANT_ROWS=1 enables both types; 16 or 11 isolates one for A/B.
     static const int quant = [] {
@@ -301,7 +318,7 @@ static int use_iq256(int type, int nt) {
 #endif
     if (want_512(type, nt) && own_ok(type, 1)) return 2;
     if (!strata::kernels::cpu::iq256x_supported(type)) return 0;
-    if (g_iq256 == 2 && nt < min_tokens(type)) return 0;
+    if (mode == 2 && nt < min_tokens(type)) return 0;
     return own_ok(type, 0) ? 1 : 0;
 }
 
@@ -328,6 +345,42 @@ static void dots(int type, const uint8_t* w, size_t rb, int n, const void* const
 
 void gg_cpu_gate_up(const IqCpu& f, const uint8_t* gate, const uint8_t* up, const void* const* act, int nt, float* const* ff, int r0,
                     int r1, float limit) {
+#if defined(DS4_HAVE_XXS_ZEN2)
+    if ((nt == 1 || nt == 2) && f.tg == GGML_TYPE_IQ2_XXS && f.n_embd == 5120 && f.gu_row == xxs_zen2::row_bytes &&
+        f.gu_act == GGML_TYPE_Q8_K && r1 > r0 && r1 - r0 <= 64) {
+        static const bool enabled = [] {
+            const char* v = std::getenv("DS4_XXS_ZEN2");
+            const char* iq = std::getenv("DS4_GG_IQ256");
+            return v && std::strcmp(v, "1") == 0 && (!iq || std::atoi(iq) != 0) &&
+                   strata::kernels::cpu::cpu_avx2_ok() && ggml_cpu_has_fma() && ggml_cpu_has_f16c() &&
+                   own_ok(GGML_TYPE_IQ2_XXS, 4);
+        }();
+        if (enabled && iq256_mode() != 0) {
+            // Both tiles fit on the worker stack. Publish each result only once.
+            alignas(64) float g[2][64], u[2][64];
+            const size_t offset = (size_t) r0 * f.gu_row;
+            if (nt == 1) {
+                xxs_zen2::selected(gate + offset, act[0], g[0], 0, r1 - r0);
+                xxs_zen2::selected(up + offset, act[0], u[0], 0, r1 - r0);
+            } else {
+                float* gp[] = {g[0], g[1]};
+                float* uptr[] = {u[0], u[1]};
+                xxs_zen2::selected_pair(gate + offset, act, gp, 0, r1 - r0);
+                xxs_zen2::selected_pair(up + offset, act, uptr, 0, r1 - r0);
+            }
+            for (int t = 0; t < nt; ++t)
+                for (int j = 0; j < r1 - r0; ++j) {
+                    float a = g[t][j], b = u[t][j];
+                    if (limit > 0.0f) {
+                        a = a < limit ? a : limit;
+                        b = b < -limit ? -limit : (b > limit ? limit : b);
+                    }
+                    ff[t][r0 + j] = a / (1.0f + std::exp(-a)) * b;
+                }
+            return;
+        }
+    }
+#endif
     constexpr int kMaxTok = 64;   // (the prompt path: a chunk's tokens an expert)
     static thread_local std::vector<float> tmp[kMaxTok];
     float* uo[kMaxTok];
@@ -355,7 +408,7 @@ void gg_cpu_gate_up(const IqCpu& f, const uint8_t* gate, const uint8_t* up, cons
 
 void gg_cpu_down(const IqCpu& f, const uint8_t* down, const void* const* hq, int nt, float* const* out, int r0, int r1) {
 #if defined(DS4_HAVE_Q3_ZEN2)
-    if (f.td == GGML_TYPE_Q3_K && f.n_ff == 2304 && nt == 1 && g_iq256 != 0 &&
+    if (f.td == GGML_TYPE_Q3_K && f.n_ff == 2304 && nt == 1 && iq256_mode() != 0 &&
         f.d_row == q3_zen2::row_bytes && f.d_act == GGML_TYPE_Q8_K) {
         static const bool enabled = [] {
             const char* v = std::getenv("DS4_Q3_ZEN2");

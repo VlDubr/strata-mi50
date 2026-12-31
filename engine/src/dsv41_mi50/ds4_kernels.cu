@@ -1789,23 +1789,43 @@ __global__ void combine_kernel(const float* __restrict__ ed, const float* __rest
     out[(size_t) t * dim + e] = a;
 }
 
+__device__ __forceinline__ void publish_request(Req* req, int T, unsigned seq, int na0, int na1) {
+    __threadfence_system();
+    req->na[0] = na0;
+    req->na[1] = na1;
+    req->T = T;
+    __threadfence_system();
+    *(volatile unsigned*) &req->seq = seq;
+}
+
+// InlineRows == 0 keeps the original one-block-per-token launch.
+// For one or two rows a single block can also publish the mailbox.
+template<int InlineRows>
 __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restrict__ logits,
                                                             const float* __restrict__ bias, int n, int k,
                                                             float route_scale, const unsigned long long* __restrict__ vram,
                                                             const float* __restrict__ x, int dim, int* idx, float* w,
                                                             unsigned long long* plan_ptr, Req* req,
                                                             const float* __restrict__ bias_vl, unsigned vl, int sigmoid,
-                                                            const float* __restrict__ bias_bos, unsigned bos) {
-    __shared__ float sc[1024], bs[1024];
-    __shared__ float bv[32];
-    __shared__ int bi[32];
-    __shared__ int pick[16];
-    __shared__ int on_cpu;
-    const int t = blockIdx.x;
+                                                            const float* __restrict__ bias_bos, unsigned bos,
+                                                            unsigned seq, int na0, int na1) {
+    static_assert(InlineRows >= 0 && InlineRows <= 2);
+    constexpr int rows = InlineRows ? InlineRows : 1, nt = 512 / rows;
+    constexpr int scores = InlineRows ? 384 : 1024;   // inline dispatch checks n == 384
+    struct Scratch {
+        float sc[scores], bs[scores], bv[nt / 32];
+        int bi[nt / 32], pick[16], on_cpu;
+    };
+    __shared__ Scratch scratch[rows];
+    const int tile = threadIdx.x / nt, tid = threadIdx.x % nt;
+    const int t = InlineRows ? tile : (int) blockIdx.x;
+    Scratch& sm = scratch[tile];
+    float *sc = sm.sc, *bs = sm.bs, *bv = sm.bv;
+    int *bi = sm.bi, *pick = sm.pick;
     logits += (size_t) t * 1024;
     if (bias_bos != nullptr && ((bos >> t) & 1u)) bias = bias_bos;
     else if (bias_vl != nullptr && ((vl >> t) & 1u)) bias = bias_vl;
-    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+    for (int i = tid; i < n; i += nt) {
         const float l = logits[i];
         if (sigmoid) {   // (GLM-5.3: the arithmetic of glm5::route)
             sc[i] = 1.0f / (1.0f + expf(-l));
@@ -1816,11 +1836,11 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
         bs[i] = sc[i] + bias[i];
     }
     __syncthreads();
-    const int lane = threadIdx.x & 31, wp = threadIdx.x >> 5;
+    const int lane = tid & 31, wp = tid >> 5;
     for (int r = 0; r < k; ++r) {
         float best = -FLT_MAX;
         int bix = 0x7fffffff;
-        for (int i = threadIdx.x; i < n; i += blockDim.x)
+        for (int i = tid; i < n; i += nt)
             if (bs[i] > best || (bs[i] == best && i < bix)) best = bs[i], bix = i;
         for (int o = 16; o > 0; o >>= 1) {
             const float ov = __shfl_xor_sync(0xffffffffu, best, o);
@@ -1829,10 +1849,10 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
         }
         if (lane == 0) bv[wp] = best, bi[wp] = bix;
         __syncthreads();
-        if (threadIdx.x == 0) {
+        if (tid == 0) {
             float b = -FLT_MAX;
             int ix = 0x7fffffff;
-            for (int q = 0; q < (int) (blockDim.x >> 5); ++q)
+            for (int q = 0; q < nt / 32; ++q)
                 if (bv[q] > b || (bv[q] == b && bi[q] < ix)) b = bv[q], ix = bi[q];
             if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)
             pick[r] = ix;
@@ -1840,7 +1860,7 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
         }
         __syncthreads();
     }
-    if (threadIdx.x == 0) {
+    if (tid == 0) {
         float s = 0.0f;
         for (int r = 0; r < k; ++r) s += sc[pick[r]];
         if (sigmoid) s = fmaxf(s, 6.103515625e-5f);
@@ -1856,13 +1876,20 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
                 req->w[t][r] = wv;
             }
         }
-        on_cpu = cpu;
+        sm.on_cpu = cpu;
     }
     // the token's FFN input to the host only where the CPU lane reads it (a pick of its on the CPU lane): each row
     // 20 KB over PCIe, where most windows have none
     __syncthreads();
-    if (req != nullptr && on_cpu)
-        for (int i = threadIdx.x; i < dim; i += blockDim.x) req->x[t][i] = x[(size_t) t * dim + i];
+    if (req != nullptr && sm.on_cpu)
+        for (int i = tid; i < dim; i += nt) req->x[t][i] = x[(size_t) t * dim + i];
+    if constexpr (InlineRows) {
+        // A GPU-only row writes just the ids and weights in its first lane.
+        // Every writer must flush before lane zero publishes the sequence.
+        if (sm.on_cpu || tid == 0) __threadfence_system();
+        __syncthreads();
+        if (threadIdx.x == 0) publish_request(req, InlineRows, seq, na0, na1);
+    }
 }
 
 // GLM-5.3's routing with its publishing, route_publish_kernel's picks and weights: the sigmoid of 288 experts fits a warp's
@@ -2006,12 +2033,7 @@ __global__ void __launch_bounds__(512) route_ahead_kernel(const float* __restric
 }
 
 __global__ void publish_kernel(Req* req, int T, unsigned seq, int na0, int na1) {
-    __threadfence_system();
-    req->na[0] = na0;
-    req->na[1] = na1;
-    req->T = T;
-    __threadfence_system();
-    *(volatile unsigned*) &req->seq = seq;
+    publish_request(req, T, seq, na0, na1);
 }
 
 __global__ void wait_seq_kernel(const unsigned* seq_ptr, unsigned seq) {
@@ -2463,7 +2485,7 @@ attnsplit::AttnSplitScratch split_scratch(cudaStream_t s, int heads) {
 void route_publish(const float* logits, const float* bias, int n, int k, int T, float route_scale,
                    const unsigned long long* vram, const float* x, int dim, int* idx, float* w,
                    unsigned long long* plan_ptr, Req* req, unsigned seq, cudaStream_t s, const float* bias_vl,
-                   unsigned vl, int na0, int na1, int sigmoid, const float* bias_bos, unsigned bos) {
+                   unsigned vl, int na0, int na1, int sigmoid, const float* bias_bos, unsigned bos, bool fuse_publish) {
 #if defined(STRATA_METAL)
     // selection only: the prefetch schedule (req) is published by the CUDA kernel, and is turned on separately here
     if ((bias_bos == nullptr || bos == 0u) &&
@@ -2478,9 +2500,19 @@ void route_publish(const float* logits, const float* bias, int n, int k, int T, 
         strata_ds4_launch(route_publish_sig_kernel, 1, 1024, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req, T, seq);
         return;
     }
-    strata_ds4_launch(route_publish_kernel, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (fuse_publish && req && seq && !sigmoid && n == 384 && k > 0 && k <= kPicks && (T == 1 || T == 2)) {
+        const auto kernel = T == 1 ? route_publish_kernel<1> : route_publish_kernel<2>;
+        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+                          vl != 0 ? bias_vl : nullptr, vl, sigmoid, bos != 0 ? bias_bos : nullptr, bos, seq, na0, na1);
+        return;
+    }
+#else
+    (void) fuse_publish;
+#endif
+    strata_ds4_launch(route_publish_kernel<0>, T, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
                                            vl != 0 ? bias_vl : nullptr, vl, sigmoid,
-                                           bos != 0 ? bias_bos : nullptr, bos);
+                                           bos != 0 ? bias_bos : nullptr, bos, 0u, 0, 0);
     if (req != nullptr) strata_ds4_launch(publish_kernel, 1, 1, 0, s, req, T, seq, na0, na1);
 }
 void gate_f32(const float* W, const float* x, int n, int k, int T, float* y, int ldy, cudaStream_t s) {
