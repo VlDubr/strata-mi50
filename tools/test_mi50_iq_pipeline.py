@@ -69,7 +69,8 @@ int main(int argc, char** argv) {
         const int* ord = (test / 3) % 2 ? order.data() : nullptr;
         int slots = 0;
         for (int i = 0; i < ne; ++i) {
-            const int n = 1 + (int) (rng() % 5);
+            // Mix groups on both sides of the IQ2_XS six-token cutoff.
+            const int n = 1 + (int) (rng() % kEntMax);
             ents.push_back({i, n, slots});
             slots += n;
         }

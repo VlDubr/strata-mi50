@@ -222,6 +222,10 @@ void screen(const char* type, int samples, int launches, int paired, Args a, std
         V(64,1,0), V(128,1,0), V(256,1,0), V(512,1,0),
 #if QUAD_ONLY
         V(256,1,1),
+        // Nine Q3_K blocks take four iterations in half the lanes and
+        // five in the rest. Check both tails against the packed kernel.
+        V(128,2,0), V(128,4,0), V(128,5,0),
+        V(256,2,0), V(256,4,0), V(256,5,0),
 #endif
     };
     if constexpr (T != kIQ2_XS || NE != 1)
@@ -229,8 +233,7 @@ void screen(const char* type, int samples, int launches, int paired, Args a, std
     if constexpr (NE == 2) cases.push_back({"reuse-1", reference<T, 1>, {}});
     if constexpr (T != kQ3_K) {
         cases.insert(cases.end(), {
-            // The gate loop has exactly five steps. The Q3_K loop varies
-            // by lane, so it only tests the non-unrolled bodies.
+            // The gate loop has exactly five steps in every lane.
             V(128,5,0), V(256,5,0), V(128,5,1), V(256,5,1),
             W(64,1,1), W(128,1,1), W(256,1,1), W(512,1,1),
             W(64,1,0), W(128,1,0), W(256,1,0), W(512,1,0),
