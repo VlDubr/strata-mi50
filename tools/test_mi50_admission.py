@@ -30,6 +30,9 @@ def harness():
                                             'std::vector<int> parse_ids(', 'bool parse_gen(')]
     state = src[src.index('struct Act {'):src.index('const auto round_turn =')]
     scheduler = src[src.index('const auto start_answer ='):src.index('const auto on_line =')]
+    # Observe the actual pump deadlines without wall-clock timing assertions.
+    scheduler = scheduler.replace('eng.pump((int) std::ceil(left))',
+                                  r'(std::printf("WAIT %.0f\n", left), eng.pump((int) std::ceil(left)))')
     return '\n'.join([MODEL, *types, SETUP, definition('const auto finish_read ='), SERIAL,
                       state, DECODE, scheduler, definition('const auto on_line ='), DRIVER])
 
@@ -65,7 +68,7 @@ struct Model {
     std::function<void()> arrive;
     int paused = -1, paused_slot = -1;
     bool decoding = false;
-    int decoded = 0, checked = 0;
+    int decoded = 0, calls = 0, checked = 0;
     int seq_count() const { return mode == "burst" || mode == "pair" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
@@ -135,10 +138,10 @@ struct Model {
                     }
                 }
                 decoding = true;
-                decoded = checked = 0;
+                decoded = calls = checked = 0;
                 const bool more = decode();
                 decoding = false;
-                assert(slot == initial && decoded == checked && (decoded || !more));
+                assert(slot == initial && calls == checked && (decoded || !more));
                 std::printf("STREAM %d %d %d\n", initial, decoded, (int) more);
                 if (!more && (!publish || (size_t) layer + 2 >= seq.size())) break;
             }
@@ -228,17 +231,33 @@ SERIAL = r'''
 '''
 
 DECODE = r'''
-    const auto round_turn = [&](bool during_prefill = false) {
+    const auto round_turn = [&](bool during_prefill = false, int* remaining = nullptr) {
         assert(m.decoding == during_prefill);
-        if (during_prefill) ++m.decoded;
-        for (auto& a : acts) if (!a->reading) {
-            assert(!a->done);
-            if (during_prefill) bind(a->seq);
-            assert(a->tok == a->r.rid && a->counter == 1);
-            assert(a->P.done == a->r.ids.size() && a->P.next_cut == a->P.cuts.size());
-            std::printf("T %lld %d\n", a->r.rid, a->tok);
-            ++a->produced;
-            a->done = a->produced == a->limit;
+        if (during_prefill) ++m.calls;
+        int extra = 0;
+        if (remaining) {
+            assert(during_prefill && m.mode == "pair" && m.calls == 1 && *remaining > 0);
+            assert(std::count_if(acts.begin(), acts.end(), [](const auto& a) {
+                return !a->reading && !a->produced;
+            }) == 2);
+            // Simulate a ring drain before the shared budget is exhausted.
+            extra = std::min(*remaining, 5);
+            std::printf("RING %d %d\n", *remaining, extra);
+            *remaining -= extra;
+        }
+        for (int step = 0; step <= extra; ++step) {
+            if (during_prefill) ++m.decoded;
+            for (auto& a : acts) if (!a->reading) {
+                assert(!a->done);
+                if (during_prefill) bind(a->seq);
+                assert(a->tok == a->r.rid && a->counter == a->produced + 1);
+                assert(a->P.done == a->r.ids.size() && a->P.next_cut == a->P.cuts.size());
+                std::printf("T %lld %d\n", a->r.rid, a->tok);
+                ++busy_n;
+                ++a->produced;
+                a->done = a->produced == a->limit;
+                if (!a->done) ++a->counter;
+            }
         }
     };
 '''
@@ -374,6 +393,19 @@ class AdmissionTest(unittest.TestCase):
             self.check_run(lines[:4] + ['QUIT'], mode='burst', window=50,
                            cancel=(1, 2, 3, 4), resets=(0, 1, 2, 3))
 
+    def test_long_burst_single_grace_window(self):
+        long = [gen(i) for i in range(1, 9)]
+        # With one 13 ms admission per row, 50 ms expires after row four.
+        # The extra window stays anchored at t=0 as more rows arrive.
+        for lines, stream, window, expected in (
+                (long, 4, 50, [37, 24, 11, 48, 35, 22, 9]),
+                (long, 4, 240, [227, 214, 201, 198, 185, 172, 159]),
+                (long, 0, 50, [37, 24, 11]),
+                ([gen(1, size=160)] + long[1:], 4, 50, [37, 24, 11])):
+            events = self.check_run(lines, mode='burst', window=window, stream_rounds=stream,
+                                    batches=[tuple(range(1, 9))])
+            self.assertEqual([int(x.split()[1]) for x in events if x.startswith('WAIT ')], expected)
+
     def test_mixed(self):
         for first, mode in [(gen(1, short=True), 'ok'), (gen(1, shared=True), 'ok'),
                             (gen(1, image=True), 'ok'), (gen(1), 'reuse')]:
@@ -483,12 +515,19 @@ class AdmissionTest(unittest.TestCase):
                                         stream_rounds=4, short_rounds=short)
                 start = events.index('PUBLISHED 3')
                 end = events.index(f'STREAM 0 {expected} 1', start)
+                self.assertEqual([x for x in events if x.startswith('RING ')],
+                                 [f'RING {expected-1} {min(expected-1, 5)}'])
                 for rid in (2, 3):
                     self.assertEqual(events[start:end].count(f'T {rid} {rid}'), expected)
+                    self.assertEqual(events.count(f'T {rid} {rid}'), 70)
         events = self.check_run([gen(i, tokens=80) for i in range(1, 5)], mode='pair',
                                 batches=[(1, 2, 3, 4)], stream_rounds=4, short_rounds=32)
         self.assertEqual([x for x in events if x.startswith('STREAM ')],
                          ['STREAM 0 32 1', 'STREAM 0 4 1', 'STREAM 0 4 1'])
+        self.assertFalse(any(x.startswith('RING ') for x in events))
+        events = self.check_run([gen(i) for i in range(1, 5)], mode='pair',
+                                batches=[(1, 2, 3, 4)], stream_rounds=1, short_rounds=0)
+        self.assertFalse(any(x.startswith('RING ') for x in events))
 
     def test_publish_cancel_and_error(self):
         pair = [gen(1), gen(2)]

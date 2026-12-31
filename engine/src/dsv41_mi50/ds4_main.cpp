@@ -2183,7 +2183,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         };
         // one round of the running requests: each writes its next token, the model makes the next ones (a plain step, its rounds with
         // drafts alone, or one multi step for several)
-        const auto round_turn = [&](bool during_prefill = false) {
+        const auto round_turn = [&](bool during_prefill = false, int* remaining = nullptr) {
         // each running request writes its next token; those whose next one the model must make go below
         std::vector<Act*> need;
         const long long n0 = busy_n;
@@ -2338,9 +2338,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 // Stage 2B Scope 2 (DS4_CPIPE_K, opt-in): a continuous cross-step pipeline - K cohorts of the
                 // requests, each a slot of the model's multi pipe, finished / sampled / re-launched in a ring while
                 // the others compute, so one step's GPU work overlaps the next's.  Entered only when every answering
-                // request is here (none ended this round, so settle() / DONE is never delayed), no prompt read or
+                // request is here (none ended this round, so settle() / DONE is never delayed), no new read or
                 // line is pending, and nothing is stopped; else the plain step_multi round below, untouched.
-                const int k_cfg = during_prefill ? 0 : cpipe_k_cfg();
+                const int k_cfg = !during_prefill || (remaining && *remaining > 0 && nn == 2) ? cpipe_k_cfg() : 0;
                 int K = 0;
                 if (k_cfg < 0) K = std::min(nn, 4);
                 else if (k_cfg >= 2) K = std::min({k_cfg, nn, 4});
@@ -2350,7 +2350,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
                     lines_posted.load(std::memory_order_acquire) == lines_taken &&
                     !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
-                    // (16: kWin, the rows a window takes at most; K <= 4 pipe slots)
+                    // Parked prefill owns transfer slots 0 and 1. Only a
+                    // freshly published pair can use the two remaining slots.
+                    const int pipe_base = during_prefill ? 2 : 0;
                     std::vector<int> r0((size_t) K), n_c((size_t) K);
                     std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
                     for (int c = 0; c < K; ++c) {
@@ -2383,7 +2385,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             if (batch[c]) picks[(size_t) (r0[(size_t) c] + i)] = {
                                 a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
                         }
-                        if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                        if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
                                               n_c[(size_t) c], err)) {
                             fatal_err = true;
                             break;
@@ -2396,8 +2398,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         for (int j = 0; j < K; ++j) any_live = any_live || live[j];
                         if (fatal_err || !any_live) break;
                         if (!live[c]) { c = (c + 1) % K; continue; }
-                        if (!m.step_multi_finish(c, err)) { fatal_err = true; break; }
-                        if (batch[c] && !m.sample_multi_pipe_batch(c, picks.data() + r0[(size_t) c], n_c[(size_t) c],
+                        if (!m.step_multi_finish(pipe_base + c, err)) { fatal_err = true; break; }
+                        if (batch[c] && !m.sample_multi_pipe_batch(pipe_base + c, picks.data() + r0[(size_t) c], n_c[(size_t) c],
                                                                    tv[(size_t) c].data(), err)) {
                             fatal_err = true;
                             break;
@@ -2409,7 +2411,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 picks[(size_t) (r0[(size_t) c] + i)].counter = ++a.counter;
                             } else {
                                 penalties(a.r);
-                                a.tok = m.sample_multi_pipe(c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
+                                a.tok = m.sample_multi_pipe(pipe_base + c, i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p,
                                                             a.r.seed, a.counter++);
                                 if (a.tok < 0) {
                                     err = "sample_multi_pipe failed";
@@ -2420,7 +2422,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             a.cool = tried[(size_t) (r0[(size_t) c] + i)] != 0;
                         }
                         if (fatal_err) break;
-                        if (!m.pipe_multi_release(c, err)) { fatal_err = true; break; }
+                        if (!m.pipe_multi_release(pipe_base + c, err)) { fatal_err = true; break; }
                         live[c] = false;
                         // go on only while no line / stop is pending and every request of this cohort can take one
                         // more token after this one (a STOP of any request drains the whole pipe at once)
@@ -2434,7 +2436,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             for (int e : eos) eos_tok = eos_tok || a.tok == e;
                             if (eos_tok || a.produced + 1 >= a.limit || m.seq_pos(a.seq) >= m.max_context()) cont = false;
                         }
+                        // The caller charged the first token of both cohorts.
+                        // Charge each additional round at cohort zero. Cohort
+                        // one may finish the round that consumed the last credit.
+                        if (remaining && c == 0 && *remaining == 0) cont = false;
                         if (cont) {
+                            if (remaining && c == 0) --*remaining;
                             for (int i = 0; i < n_c[(size_t) c]; ++i) {
                                 Act& a = *need[(size_t) (r0[(size_t) c] + i)];
                                 std::printf("T %lld %d\n", a.r.rid, a.tok);
@@ -2443,7 +2450,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
                             }
                             std::fflush(stdout);
-                            if (!m.step_multi_begin(c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
+                            if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
                                                   n_c[(size_t) c], err)) {
                                 fatal_err = true;
                                 break;
@@ -2681,9 +2688,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     decode = [&, initial, active] {
                         bool more = std::any_of(acts.begin(), acts.end(), active);
                         const int budget = std::max(stream_rounds, std::min(64, fresh_answers * short_rounds));
+                        const bool pair = fresh_answers == 2;
                         fresh_answers = 0;
-                        for (int i = 0; i < budget && more; ++i) {
-                            round_turn(true);
+                        int left = budget;
+                        while (left > 0 && more) {
+                            const bool first = left == budget;
+                            --left;
+                            round_turn(true, pair && first && left > 0 ? &left : nullptr);
                             check_gpu_clean();
                             finish_done(true);
                             more = std::any_of(acts.begin(), acts.end(), active);
@@ -2793,14 +2804,23 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (prompt_batch && !read_line.empty()) {
                     // This turn remains queued while pumping line events.
                     // Nested settle() cannot enqueue another turn. Use a
-                    // single deadline, even when requests arrive one by one.
+                    // fixed start, even when requests arrive one by one.
                     const double until = read_line.front()->P.t0 + collect_ms;
                     const auto collecting = [&] {
                         return !quit && !read_line.empty() && read_line.size() == acts.size() &&
                                acts.size() < (size_t) nseq;
                     };
                     while (collecting()) {
-                        const double left = until - now_ms();
+                        // Tokenizing a burst of long inputs can take longer
+                        // than the initial window. Once all stages have a
+                        // fresh prompt, allow one extra window for stragglers.
+                        // Never renew it, or extend a mixed or resumed batch.
+                        const bool dense = stream_rounds && read_line.size() >= 4 &&
+                            std::all_of(read_line.begin(), read_line.end(), [&](const Act* a) {
+                                return !a->P.done && a->r.ids.size() >= long_limit;
+                            });
+                        const int grace = dense ? std::min(collect_ms, 250 - collect_ms) : 0;
+                        const double left = until + grace - now_ms();
                         if (left <= 0 || !eng.pump((int) std::ceil(left))) break;
                     }
                     // A slot save or reset can consume the rest of the window
