@@ -2167,7 +2167,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             release(a);
         };
         // While a prompt batch owns its rows, only finished answers may leave.
-        // Admit queued requests after the model returns to the event loop.
+        // A released slot can take a small window read while the workers
+        // are parked. Never release a reading row until the batch returns.
         const auto finish_done = [&](bool answers_only) {
             for (size_t i = 0; i < acts.size();) {
                 if (!acts[i]->done || (answers_only && acts[i]->reading)) {
@@ -2340,18 +2341,19 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 // the others compute, so one step's GPU work overlaps the next's.  Entered only when every answering
                 // request is here (none ended this round, so settle() / DONE is never delayed), no new read or
                 // line is pending, and nothing is stopped; else the plain step_multi round below, untouched.
-                const int k_cfg = !during_prefill || (remaining && *remaining > 0 && nn == 2) ? cpipe_k_cfg() : 0;
+                const int k_cfg = !during_prefill || (remaining && *remaining > 0 && nn <= 3) ? cpipe_k_cfg() : 0;
                 int K = 0;
                 if (k_cfg < 0) K = std::min(nn, 4);
                 else if (k_cfg >= 2) K = std::min({k_cfg, nn, 4});
+                if (during_prefill) K = std::min(K, 2);
                 bool all_in_need = need.size() == n_answer;
                 for (const auto& ap : acts)
                     if (!ap->reading && (ap->done || !ap->got.empty())) all_in_need = false;
                 if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
                     lines_posted.load(std::memory_order_acquire) == lines_taken &&
                     !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
-                    // Parked prefill owns transfer slots 0 and 1. Only a
-                    // freshly published pair can use the two remaining slots.
+                    // Parked prefill owns slots 0 and 1. Split a fresh pair
+                    // and its optional short guest across slots 2 and 3.
                     const int pipe_base = during_prefill ? 2 : 0;
                     std::vector<int> r0((size_t) K), n_c((size_t) K);
                     std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
@@ -2644,6 +2646,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         enum : int { kTurn = 1, kLine = 2 };
         strata::ds4::evt::Engine eng;
         bool quit = false;
+        bool staging_lines = false;
         bool turn_queued = false;   // (one turn in the queue at a time: each queues the next as it ends)
         const auto admit_waiting = [&] {
             while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
@@ -2677,6 +2680,38 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
                 [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
             const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
+            // Only reuse a completed row's slot. A window feed can run on
+            // the decode streams, but a second chunk pass would deadlock
+            // on warm_mu and overwrite the parked batch's transfers.
+            const char* pick = std::getenv("DS4_PICK");
+            const bool saturated = early && resumable && short_rounds && batch.size() >= 4 &&
+                batch.size() == (size_t) nseq && (!pick || std::string(pick) != "adaptive") &&
+                std::all_of(batch.begin(), batch.end(), [&](const Act* a) {
+                    return a->r.ids.size() >= long_limit;
+                });
+            int guests = 0;
+            const auto stage_lines = [&] {
+                // This turn has already left the queue. No other turn can
+                // be posted until settle(). Take a bounded FIFO snapshot,
+                // without running the usual admission or STOP cleanup here.
+                const size_t count = std::min(eng.pending(), (size_t) nseq);
+                staging_lines = true;
+                for (size_t j = 0; j < count && !quit; ++j)
+                    if (!eng.pump(0)) break;
+                staging_lines = false;
+            };
+            const auto join_pair = [&] {
+                if (waiting.empty() || guests >= 2 || acts.size() >= (size_t) nseq || quit ||
+                    !short_line(waiting.front())) return;
+                Req r;
+                if (!parse_gen(waiting.front(), r, false) || r.rid < 0 || in.stopped(r.rid) ||
+                    r.ids.size() >= (size_t) std::min(batch_min, strata::ds4::kPromptFlowMin) ||
+                    r.max_new <= 0 || r.max_new > short_rounds) return;
+                std::string line = std::move(waiting.front());
+                waiting.pop_front();
+                ++guests;
+                admit(line);
+            };
             int fresh_answers = 0;
             if (stream_rounds) {
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
@@ -2686,9 +2721,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // Always return with the same slot bound for seq_park(),
                     // even if its answer finished during the first round.
                     decode = [&, initial, active] {
-                        bool more = std::any_of(acts.begin(), acts.end(), active);
                         const int budget = std::max(stream_rounds, std::min(64, fresh_answers * short_rounds));
                         const bool pair = fresh_answers == 2;
+                        if (saturated && fresh_answers) {
+                            stage_lines();
+                            if (pair) join_pair();
+                        }
+                        bool more = std::any_of(acts.begin(), acts.end(), active);
                         fresh_answers = 0;
                         int left = budget;
                         while (left > 0 && more) {
@@ -2902,13 +2941,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             } else if (ln.rfind("GEN ", 0) == 0 || ln.rfind("GENI ", 0) == 0) {
                 settle_stop();   // (a request: the idle ends)
                 waiting.push_back(ln);
-                admit_waiting();
+                if (!staging_lines) admit_waiting();
             } else {
                 std::printf("ERR unsupported command '%s' (GEN, GENI, STOP and QUIT)\n",
                             ln.substr(0, ln.find(' ')).c_str());
                 std::fflush(stdout);
             }
-            settle();
+            if (!staging_lines) settle();
         };
         settle_start();   // (nothing in flight: this is the idle)
         std::thread reader([&] {   // (the reader's lines into the loop; the input's end is a QUIT)

@@ -399,19 +399,29 @@ DRIVER = r'''
             for (auto& row : stage) assert((row == std::vector<int>{637,637,637,635}));
     }
 
-    enum PairTest { paired, uneven, expired, skipped };
+    enum PairTest { paired, resumed_leader, resumed_partner, uneven, expired, skipped };
     void publish_interior_rows(PairTest test) {
         early = true;
         advance_clock = test == expired;
         ordered_start = 100;
         wait_rounds[1] = 1;    // The first row never waits for a partner.
-        wait_rounds[2] = test == paired ? 1 : 2;
+        const bool combine = test == paired || test == resumed_leader;
+        wait_rounds[2] = combine ? 1 : 2;
         wait_rounds[3] = test == skipped ? 2 : wait_rounds[2] + 1;
         const std::vector<int> lengths{1024, 1024, 1024, test == uneven ? 1281 : 1024};
         std::vector<const int*> data;
         for (int s = 0; s < 4; ++s) {
             ids[s].assign(lengths[s], 10 + s);
             data.push_back(ids[s].data());
+        }
+        if (test == resumed_leader || test == resumed_partner) {
+            const int s = test == resumed_leader ? 0 : 1;
+            // Yield after chunk zero to preserve the production flow cursor.
+            early = false;
+            marks[s].clear();
+            run({s}, {512}, 1);
+            early = true;
+            seq_bind(0);
         }
         std::vector<int> pending, consumed;
         std::vector<std::vector<int>> rounds;
@@ -440,7 +450,7 @@ DRIVER = r'''
         auto stop = [&](int row) { return test == skipped && row == 2; };
         assert(prompt_batch({0,1,2,3}, data, lengths, std::vector<Marks>(4), stop, {}, err, {},
                             &consumed, decode, publish));
-        if (test == paired) assert((rounds == std::vector<std::vector<int>>{{0}, {1,2}}));
+        if (combine) assert((rounds == std::vector<std::vector<int>>{{0}, {1,2}}));
         else if (test == skipped) assert((rounds == std::vector<std::vector<int>>{{0}, {1}}));
         else assert((rounds == std::vector<std::vector<int>>{{0}, {1}, {2}}));
         auto expected = lengths;
@@ -511,7 +521,8 @@ int main() {
         Trial t;
         t.yield_after_publication();
     }
-    for (auto test : {Trial::paired, Trial::uneven, Trial::expired, Trial::skipped}) {
+    for (auto test : {Trial::paired, Trial::resumed_leader, Trial::resumed_partner,
+                      Trial::uneven, Trial::expired, Trial::skipped}) {
         Trial t;
         t.publish_interior_rows(test);
     }

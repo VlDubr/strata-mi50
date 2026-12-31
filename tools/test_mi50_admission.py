@@ -73,7 +73,9 @@ struct Model {
         if (mode == "slow-burst") return 32;
         return mode == "burst" || mode == "small-burst" ? 13 : 0;
     }
-    int seq_count() const { return mode == "burst" || mode == "slow-burst" || mode == "pair" ? 8 : 3; }
+    int seq_count() const {
+        return mode == "burst" || mode == "slow-burst" || mode == "pair" || mode == "overflow" ? 8 : 3;
+    }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& tokens() const { return empty; }
@@ -103,7 +105,7 @@ struct Model {
                            const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
                            const std::function<bool()>& decode = {},
                            const std::function<void(int)>& publish = {}) {
-        assert(!seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
+        assert(!decoding && !seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
         assert(seq.size() > 1 || (consumed && (yield || decode)));
         assert(inner.size() == seq.size());
         if (consumed) *consumed = lengths;
@@ -114,7 +116,7 @@ struct Model {
             assert(!stopped(i));
             if (lengths[i] <= 512) assert(inner[i].empty());
             else {
-                if (lengths[i] > prompt_chunk()) assert(lengths[i] == 8442 + ids[i][0]);
+                if (mode != "overflow" && lengths[i] > prompt_chunk()) assert(lengths[i] == 8442 + ids[i][0]);
                 assert(inner[i].size() == 1 && inner[i][0].first == lengths[i] - 512 && !inner[i][0].second);
             }
             rows.push_back(ids[i][0]);
@@ -129,13 +131,25 @@ struct Model {
             const int initial = slot;
             const bool active = std::find(seq.begin(), seq.end(), initial) == seq.end();
             assert(active || (publish && initial == seq.front()));
-            for (int layer = 0; layer < 4; ++layer) {
+            if (mode == "overflow" && paused >= 0) {
+                assert(rows.front() == paused && initial == paused_slot);
+                std::printf("RESUME %d\n", paused);
+                paused = -1;
+            }
+            if (mode == "overflow" && arrive) {
+                auto post = std::move(arrive);
+                arrive = {};
+                post();
+                assert(!yield || !yield());
+            }
+            const int layers = mode == "overflow" && publish ? (int) seq.size() - 1 : 4;
+            for (int layer = 0; layer < layers; ++layer) {
                 if (publish && (size_t) layer + 1 < seq.size()) {
                     if (mode == "stop-on-publish") in.cancelled = rows.at(layer);
                     publish(layer);
                     assert(slot == initial);
                     std::printf("PUBLISHED %d\n", rows.at(layer));
-                    if (mode == "pair" && layer == 1) {
+                    if ((mode == "pair" && layer == 1) || (mode == "overflow" && layer > 0 && layer + 1 < layers)) {
                         publish(++layer);
                         assert(slot == initial);
                         std::printf("PUBLISHED %d\n", rows.at(layer));
@@ -176,6 +190,7 @@ struct Model {
             }
         for (size_t i = 0; i < seq.size(); ++i)
             if (!stopped(i)) progress(i, lengths[i] / 2);
+        if (mode == "overflow") std::puts("RETURN");
         return true;
     }
     bool select_prompt_row(int row, std::string& err) {
@@ -206,7 +221,10 @@ int main(int argc, char** argv) {
     const auto die_gpu_fatal = [](const std::string&) { std::abort(); };
     const auto reset_or_die = [&] { std::printf("RESET %d\n", m.slot); };
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
-        assert(!m.decoding);
+        if (m.decoding) {
+            assert(m.mode == "overflow" && !geni && r.ids.size() < 96 && !in.stopped(r.rid));
+            std::printf("INSERT %lld %d\n", r.rid, m.slot);
+        }
         p.t0 = now_ms();
         clock_ms += m.admission_ms();
         if (geni) p.pics.emplace_back();
@@ -240,12 +258,15 @@ DECODE = r'''
         if (during_prefill) ++m.calls;
         int extra = 0;
         if (remaining) {
-            assert(during_prefill && m.mode == "pair" && m.calls == 1 && *remaining > 0);
-            assert(std::count_if(acts.begin(), acts.end(), [](const auto& a) {
+            assert(during_prefill && (m.mode == "pair" || m.mode == "overflow") && m.calls == 1 && *remaining > 0);
+            const auto fresh = std::count_if(acts.begin(), acts.end(), [](const auto& a) {
                 return !a->reading && !a->produced;
-            }) == 2);
+            });
+            assert(fresh == 2 || (fresh == 3 && m.mode == "overflow"));
             // Simulate a ring drain before the shared budget is exhausted.
             extra = std::min(*remaining, 5);
+            for (const auto& a : acts)
+                if (!a->reading) extra = std::min(extra, (int) a->limit - 1);
             std::printf("RING %d %d\n", *remaining, extra);
             *remaining -= extra;
         }
@@ -274,7 +295,7 @@ DRIVER = r'''
     std::vector<std::string> during;
     std::string line;
     while (std::getline(std::cin, line)) {
-        if (line == "STOP 1") { in.cancelled = 1; continue; }
+        if (line.rfind("STOP ", 0) == 0) { in.cancelled = std::stoll(line.substr(5)); continue; }
         if (line == "idle") {
             while (eng.pump(0)) {}
             assert(acts.empty());
@@ -338,13 +359,14 @@ class AdmissionTest(unittest.TestCase):
                         '-x', 'c++', '-', '-o', str(cls.binary)], input=harness(), text=True, check=True)
 
     def check_run(self, lines, *, batches=(), serial=(), cancel=(), errors=(), resets=(),
-                  mode='ok', enabled=True, window=5, short_rounds=None, stream_rounds=None):
+                  mode='ok', enabled=True, window=5, short_rounds=None, stream_rounds=None, settings=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_'))}
         env.update(STRATA_DS4_PROMPT_BATCH=str(int(enabled)), STRATA_DS4_PROMPT_BATCH_MS=str(window))
         if short_rounds is not None:
             env['STRATA_DS4_SHORT_ROUNDS'] = str(short_rounds)
         if stream_rounds is not None:
             env['STRATA_DS4_STREAM_ROUNDS'] = str(stream_rounds)
+        env.update(settings or {})
         result = subprocess.run([str(self.binary), mode], input='\n'.join(lines) + '\n', text=True,
                                 capture_output=True, timeout=5, env=env, cwd=self.binary.parent)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -559,6 +581,75 @@ class AdmissionTest(unittest.TestCase):
             self.assertIn('STREAM 0 0 0', events)
         self.check_run(pair, mode='error-after-publish', stream_rounds=1, batches=[(1, 2)],
                        cancel=(2,), errors=(2,), resets=(1,))
+
+    def test_fill_released_slots_during_two_pair_turns(self):
+        long = [gen(i, size=2545, tokens=32) for i in range(1, 9)]
+        short = [gen(i, size=n, tokens=32) for i, n in [(9, 25), (10, 95), (11, 16)]]
+        # A GEN can be in waiting already, in the reader queue when the
+        # leader publishes, or behind seven long lines after a leader yield.
+        for scenario, lines in [
+                ('posted', long + ['during ' + x for x in short]),
+                ('waiting', long + short),
+                ('resumed', long[:1] + ['during ' + x for x in long[1:] + short])]:
+            with self.subTest(scenario=scenario):
+                batches = ([(1,)] if scenario == 'resumed' else []) + [tuple(range(1, 9))]
+                events = self.check_run(lines, mode='overflow', batches=batches, serial=(9, 10, 11),
+                                        stream_rounds=4, short_rounds=32)
+                self.assertEqual('RESUME 1' in events, scenario == 'resumed')
+                self.assertEqual([x.split()[1] for x in events if x.startswith('INSERT ')], ['9', '10'])
+                self.assertIn('INSERT 9 0', events)  # only the leader's slot is free
+                self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 0 32 0'] * 4)
+                self.assertEqual([x for x in events if x.startswith('RING ')], ['RING 63 5'] * 3)
+                for rid, pair in [(9, 2), (10, 4)]:
+                    start = events.index(f'PUBLISHED {pair+1}')
+                    end = events.index(f'PUBLISHED {pair+2}')
+                    self.assertLess(start, events.index(f'SERIAL {rid}'))
+                    self.assertLess(events.index(f'SERIAL {rid}'), events.index(f'T {pair} {pair}'))
+                    for member in (pair, pair+1, rid):
+                        self.assertEqual(events[start:end].count(f'T {member} {member}'), 32)
+                self.assertLess(events.index('RETURN'), events.index('SERIAL 11'))
+
+    def test_parked_read_preserves_fifo_and_window_path(self):
+        long = [gen(i, size=2545, tokens=8) for i in range(1, 9)]
+        # A flow read would re-enter the held model mutex. Do not start
+        # one or bypass the queue head to process an eligible follower.
+        for head, settings in [
+                (gen(9, short=True, tokens=9), {}),
+                (gen(9, short=True, image=True), {}),
+                (gen(9, short=True), {'DS4_PICK': 'adaptive'}),
+                (gen(9, size=96), {}),
+                (gen(9, size=25), {'DS4_PICK_MIN': '25'}),
+                (gen(9, size=96), {'DS4_PICK_MIN': '128'})]:
+            with self.subTest(head=head[:36], settings=settings):
+                flow = head.split()[-1].count(',') + 1 >= int(settings.get('DS4_PICK_MIN', '96'))
+                events = self.check_run(long + ['during ' + head, 'during ' + gen(10, short=True)],
+                                        mode='overflow', short_rounds=8, stream_rounds=4, settings=settings,
+                                        batches=[tuple(range(1, 9))] + ([(9,)] if flow else []),
+                                        serial=(10,) if flow else (9, 10))
+                self.assertFalse(any(x.startswith('INSERT ') for x in events))
+                self.assertLess(events.index('RETURN'), events.index('SERIAL 10'))
+
+    def test_parked_read_skips_stopped_head(self):
+        lines = [gen(i, size=2545, tokens=8) for i in range(1, 9)]
+        events = self.check_run(lines + ['during ' + gen(9, short=True), 'STOP 9'], mode='overflow',
+                                batches=[tuple(range(1, 9))], short_rounds=8, stream_rounds=4,
+                                cancel=(9,), resets=(0,))
+        self.assertNotIn('T 9 9', events)
+        self.assertFalse(any(x.startswith('INSERT ') for x in events))
+
+    def test_parked_read_needs_room_and_a_fresh_pair(self):
+        for replies, budget in [(40, 8), (1, 0), (1, 8)]:
+            with self.subTest(replies=replies, budget=budget):
+                lines = [gen(i, size=2545, tokens=replies) for i in range(1, 9)]
+                events = self.check_run(lines + ['during ' + gen(9, short=True, tokens=1)],
+                                        mode='overflow', batches=[tuple(range(1, 9))], serial=(9,),
+                                        stream_rounds=4, short_rounds=budget)
+                self.assertEqual(events.count('T 9 9'), 1)
+                if replies <= budget:
+                    self.assertLess(events.index('PUBLISHED 3'), events.index('T 9 9'))
+                    self.assertLess(events.index('T 9 9'), events.index('PUBLISHED 4'))
+                else:
+                    self.assertLess(events.index('RETURN'), events.index('SERIAL 9'))
 
     def test_stream_while_resuming_or_cancelling_a_read(self):
         events = self.check_run([gen(1), 'during ' + gen(2, short=True, tokens=5)],
