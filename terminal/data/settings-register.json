@@ -14065,7 +14065,7 @@
    "doc_mentions": [],
    "status": "opt-in",
    "owner": "",
-   "note": "Experimental on gfx906 with STRATA_DS4_PROMPT_BATCH=1. Set 1 to 16 decode rounds for active streams between prefill chunks. The default is 0 (off). The MI50 test candidate uses 4.",
+   "note": "Experimental on gfx906 with STRATA_DS4_PROMPT_BATCH=1. Set 1 to 16 decode rounds for active streams at layer boundaries during prompt processing. The default is 0 (off). The four-MI50 deployment uses 4.",
    "retire_after": "",
    "retired_in": ""
   },
