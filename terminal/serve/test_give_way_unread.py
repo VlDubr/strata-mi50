@@ -111,7 +111,10 @@ class GiveWay(tp.FakeEngineCase):
                 self.chat(text, max_tokens=4)
                 served.append(time.monotonic())
         # (the fake engine forgets a slot at the end of a request: here every slot still holds these two conversations)
-        with mock.patch.object(self.engine, "_slot_prefix", lambda b, p, a: held.get(tuple(p), 0) or real(b, p, a)):
+        def slot_prefix(b, prompt, *args, **kwargs):
+            return held.get(tuple(prompt), 0) or real(b, prompt, *args, **kwargs)
+
+        with mock.patch.object(self.engine, "_slot_prefix", slot_prefix):
             box = {}
             reader = threading.Thread(target=lambda: box.update(r=self.chat(first), at=time.monotonic()))
             reader.start()
