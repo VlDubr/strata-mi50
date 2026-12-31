@@ -16908,9 +16908,11 @@ struct Model::Impl {
             const float* b_main = nb_guard ? l.gate_bias_nb : l.gate_bias;
             const float* b_vl = (nb_guard && l.gate_bias_vl_nb != nullptr) ? l.gate_bias_vl_nb : l.gate_bias_vl;
             const float* b_bos = nb_guard ? l.gate_bias : nullptr;
+            // Both MI50s measured faster publication for T=1. A two-row
+            // block takes longer when either row needs its CPU activation.
             route_publish(d.glog, b_main, l.n_exp, l.k_exp, T, g.route_scale, l.vram_tab, d.x, D, d.ridx, d.rw,
                           d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, b_vl, l.mtp ? 0u : wp.vl, na[0],
-                          na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u, d.fuse_publish);
+                          na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u, d.fuse_publish && T == 1);
             if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
             swiglu(d.sg, d.su, T * FF, g.lim, d.sh, s);
             if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;

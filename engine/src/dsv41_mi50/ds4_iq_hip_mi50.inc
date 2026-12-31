@@ -83,20 +83,20 @@ __device__ __forceinline__ float reduce_gate(float v) {
     return v;
 }
 
-template <int T, int NE>
-__global__ void __launch_bounds__(kThreads) gate(const Args a) {
+template <int T, int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true>
+__global__ void __launch_bounds__(NT) gate(const Args a) {
     const uint8_t* blob;
     int m0, m1;
     if (!group(a, blockIdx.y, blob, m0, m1)) return;
     __shared__ __align__(16) uint32_t tab[Ty<T>::TAB];
     __shared__ uint2 signs[128];
     load_tab<T>(tab);
-    if (threadIdx.x < 128) {
-        const uint32_t bits = ksigns8(threadIdx.x);
-        signs[threadIdx.x] = make_uint2(byte_mask(bits), byte_mask(bits >> 4));
+    for (int si = threadIdx.x; si < 128; si += NT) {
+        const uint32_t bits = ksigns8(si);
+        signs[si] = make_uint2(byte_mask(bits), byte_mask(bits >> 4));
     }
     __syncthreads();
-    const int row = blockIdx.x * kRows + (threadIdx.x >> 5);
+    const int row = blockIdx.x * (NT / 32) + (threadIdx.x >> 5);
     const int lane = threadIdx.x & 31, ib = lane & 7;
     const size_t offset = (size_t) row * row_bytes_t<T>(kDim);
     Weight *g = (Weight*) blob + a.tr[0] + offset, *u = (Weight*) blob + a.tr[1] + offset;
@@ -108,7 +108,7 @@ __global__ void __launch_bounds__(kThreads) gate(const Args a) {
 #pragma unroll
         for (int i = 0; i < NE; ++i)
             e[i] = m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i;
-#pragma unroll 1
+#pragma unroll Unroll
         for (int j = 0; j < kDim / (32 * 32); ++j) {
             const int blk = (lane >> 3) + 4 * j, kb = lane + 32 * j;
             // A single burst of independent weight and Q8 reads keeps the
@@ -131,7 +131,7 @@ __global__ void __launch_bounds__(kThreads) gate(const Args a) {
                 dx[i] = a.xd[p];
             }
 #if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
-            __builtin_amdgcn_sched_barrier(0);
+            if constexpr (Barrier) __builtin_amdgcn_sched_barrier(0);
 #endif
             Sub sg, su;
             unpack_iq2<T>(qg, dg, scg, (const uint2*) tab, signs, sg);
@@ -142,7 +142,7 @@ __global__ void __launch_bounds__(kThreads) gate(const Args a) {
 #if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
             // Retire the decoded gate before expanding up. Keeping both
             // decoded matrices live at once reduces occupancy on gfx906.
-            __builtin_amdgcn_sched_barrier(0);
+            if constexpr (Barrier) __builtin_amdgcn_sched_barrier(0);
 #endif
             unpack_iq2<T>(qu, du, scu, (const uint2*) tab, signs, su);
 #pragma unroll
