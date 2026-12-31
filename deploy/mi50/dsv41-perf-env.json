@@ -35,5 +35,7 @@
   "DS4_MI50_DECODE": "3",
   "DS4_MI50_HC_DECODE": "1",
   "DS4_MI50_HC_POST": "1",
-  "DS4_MI50_GEMV": "3"
+  "DS4_MI50_GEMV": "3",
+  "DS4_MI50_SUB8": "1",
+  "DS4_MI50_Q8_PROJ": "3"
 }

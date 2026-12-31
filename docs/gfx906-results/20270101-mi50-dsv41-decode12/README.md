@@ -1,6 +1,88 @@
 # DeepSeek 1214 on four MI50s, 2027-01-01
 
+## Final deployment · perf12b
+
+On this server, perf12b reached **37.59 tokens/s** on one stream
+and **192.45 tokens/s** in total for eight clients. The table
+compares perf11a and perf12b on the installed 1214 IQ2_XS model.
+It uses the same [protocol and control](#generation-over-http)
+as the intermediate perf12a build below. The throughput column
+uses wall time including time to first content.
+
+| Output tokens | Clients | Decode before | Decode after | Total before | Total after | Total gain | Last TTFT before | Last TTFT after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 128 | 1 | 33.20 | 37.59 | 33.15 | 37.52 | +13.16% | 35.5 ms | 32.3 ms |
+| 128 | 2 | 32.94 | 37.46 | 65.18 | 74.09 | +13.66% | 70.5 ms | 63.3 ms |
+| 128 | 4 | 30.57 | 34.50 | 119.13 | 134.31 | +12.74% | 142.4 ms | 127.3 ms |
+| 128 | 8 | 22.36 | 25.08 | 171.52 | 192.45 | +12.20% | 282.8 ms | 253.7 ms |
+| 256 | 1 | 32.44 | 36.81 | 32.42 | 36.78 | +13.44% | 37.1 ms | 33.1 ms |
+| 256 | 8 | 21.78 | 24.40 | 170.75 | 191.24 | +12.01% | 282.8 ms | 252.4 ms |
+
+At 128 tokens per answer, single-stream decode rose **13.20%**
+and eight-client throughput rose **12.20%** relative to perf11a.
+At 256 tokens the gains were **13.46%** and **12.01%**.
+The second round of kernel changes alone added 1.68% and 2.32%
+over perf12a at 128 tokens and 2.12% and 1.88% at 256 tokens.
+Using decode for a single client and total rate for concurrent
+clients, perf12b was faster than perf11a in all 26 groups and
+faster than perf12a in 24. We kept every measured group, including
+the slow [two-client trial on perf12a](#two-client-latency).
+
+The follow-up engine at `9e898f52d` starts with all three
+perf12a GPU settings and enables `DS4_MI50_Q8_PROJ=3` and
+`DS4_MI50_SUB8=1`. The latter adapts the upstream strategy of
+assigning eight lanes to a row. It restores the HIP order of
+accumulation using four registers, then combines partial sums
+in the same order as the earlier 32-lane kernel. It applies only
+to wq_b and w2. Q8_0 uses a grid that covers exactly the rows
+present in the combined projections. The [runtime record](p12b-runtime.json)
+identifies the exact executable and initial profile. See the
+[GPU measurements](#comparisons-outside-the-perf12a-engine)
+for the kernel comparisons.
+
+The [load log](p12blive.log) records 58 NVMe cooling pauses
+before the model was ready. The highest observed readings were
+67.85 °C and 95.85 °C for the two drive sensors. The highest
+GPU junction reading in the 128-token test was 91 °C.
+The [warm-up](p12b-warm.jsonl) produced the same eight
+16-token responses with no cached tokens as in both earlier
+tests. The [128-token runs](p12b-decode.jsonl) and the
+[256-token runs](p12b-long.jsonl) matched both earlier builds
+on all 102 response hashes, lengths and cache counts. The
+same [arithmetic](p12b-check.jsonl) and [sampling checks](p12b-smoke.jsonl)
+also matched. The [acceptance log](p12baccept.log) records
+the installed launcher and engine checksums. The previous
+container and startup files remain available for rollback.
+
+
+The [fresh 2,547-token prompt](p12b-solo.jsonl) took 8.8255 s with zero cache
+hits, or **288.60 tokens/s real prefill**. On the first
+replay, the server restored 2,546 tokens and processed one new
+token in 49.7 ms. The **effective rate of 51,247.48 tokens/s**
+counts the entire prompt including cached tokens. The second
+replay took 48.6 ms. All three answer hashes matched.
+The [five previous prompts](p12b-replays.jsonl) also reproduced
+their respective cached results, including the perf12a input.
+
+The five main two-client runs on perf12b took 3.44–3.52 s and
+returned 73.84 tokens/s over their combined wall time. We
+then repeated the test with a dedicated [warm-up](p12b-pair-warm.jsonl)
+and [16 more groups](p12b-gaps.jsonl) of 128 tokens per client.
+All 32 measured answers matched the reference hashes and cache
+counts. Throughput was 74.12 tokens/s by median and 74.14 tokens/s
+over the combined wall time. No group exceeded 3.46 s.
+
+The [client](gaps.py) recorded 4,032 intervals between successive
+nonempty SSE fragments. A fragment may include multiple tokens.
+The median interval was 26.55 ms, the 99th percentile was 46.71 ms
+and the maximum was 54.08 ms. The [run log](p12bpairs.log)
+records the group results. To reproduce, run the client once with
+`--levels 2 --repeat 1` for warm-up and again with
+`--levels 2 --repeat 16` for measurement.
+
 ## Generation over HTTP
+
+### Intermediate deployment · perf12a
 
 The perf12a build reached **36.97 tokens/s** on one stream and
 **188.08 tokens/s** in total with eight clients. The gains were
@@ -120,9 +202,9 @@ matched the previous input hashes, token counts, cache counts
 and output hashes. These checks compare specific prompts and
 cache states. They do not measure model quality in general.
 
-## What changed in the engine
+## What changed in perf12a
 
-The [patch](../../../engine/src/dsv41_mi50/) at `70b2a5075` targets
+The [engine](../../../engine/src/dsv41_mi50/) at `70b2a5075` targets
 one or two tokens per decode window on gfx906. The four pipeline
 stages each hold ten layers. Eight clients can therefore exercise
 two-row kernels. A client count and a kernel row count mean
@@ -172,7 +254,7 @@ HTTP comparison measures the combined
 effect including scheduling, synchronization, token sampling and
 server overhead.
 
-## Comparisons outside the deployed engine
+## Comparisons outside the perf12a engine
 
 We isolated the two upstream Q5_K kernels from
 [ds4_iq.cu](../../../engine/src/dsv41/ds4_iq.cu) and used the
@@ -210,7 +292,7 @@ weights in shared memory and unrolls five iterations. The
 and 3.02–3.18 µs for two in the two-job case. That totals about
 55–58 µs and 121–127 µs across 40 serial calls, before accounting
 for overlap. The optional switch is `DS4_MI50_Q8_PROJ=3`.
-It was absent from the perf12a build and all reported HTTP runs.
+It was absent from the perf12a build and enabled in perf12b.
 
 We also tried bypassing the mapped CPU flag read for rows with
 all five expert pointers present. This preserved the completion
@@ -291,21 +373,24 @@ and no reasoning.
 
 ```sh
 bench="$res/../20261231-mi50x4-v0247-dsv41-perf4/bench.py"
-tag=p12control  # use p12a after switching builds
+tag=p12control  # repeat with p12a and p12b after switching builds
 python3 "$bench" --levels 8 --tokens 16 --repeat 1 > "$tmp/$tag-warm.jsonl"
 python3 "$bench" --levels 1 2 4 8 --tokens 128 --repeat 5 > "$tmp/$tag-decode.jsonl"
 # Cool down before the longer answers.
 python3 "$bench" --levels 1 8 --tokens 256 --repeat 3 > "$tmp/$tag-long.jsonl"
 # After both captures
 for mode in decode long; do
-  python3 tools/mi50_decode_compare.py "$tmp/p12control-$mode.jsonl" "$tmp/p12a-$mode.jsonl"
+  for build in p12a p12b; do
+    python3 tools/mi50_decode_compare.py "$tmp/p12control-$mode.jsonl" "$tmp/$build-$mode.jsonl"
+  done
 done
 ```
 
 The [arithmetic](../20261231-mi50x4-v0247-dsv41-perf9/p9check.py)
 and [sampling](../20261231-mi50x4-v0247-dsv41-perf4/smoke.py)
 scripts use the same local API. The long prompt check runs
-`["Rhodonite " + perf4_prompt(1, 0)]` three times with
+`["Rhodonite " + perf4_prompt(1, 0)]` for perf12a and `["Chalcedony " + perf4_prompt(1, 0)]` for perf12b,
+three times each with
 [Bench.run](../../../tools/mi50_prompt_batch.py). Use a new initial
 word if that prefix is already present in the KV store and verify
 the cold request's cache count.

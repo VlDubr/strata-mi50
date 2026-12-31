@@ -133,14 +133,15 @@ def operators():
         print(name, "time saved", f"{min(changes):.2f}% to {max(changes):.2f}%")
 
 
-def decode():
-    warm = [parse(ROOT / f"{tag}-warm.jsonl") for tag in ("p12control", "p12a")]
+def decode(base, candidate):
+    print(base, "vs", candidate)
+    warm = [parse(ROOT / f"{tag}-warm.jsonl") for tag in (base, candidate)]
     require(all(set(run) == {(8, 0)} for run in warm), "warm-up coverage")
     for a, b in zip(*(run[8, 0]["rows"] for run in warm)):
         require(a["sha256"] == b["sha256"] and a["usage"] == b["usage"] and
                 a["usage"]["completion_tokens"] == 16 and a["timings"]["cache_n"] == 0, "warm-up")
     for suffix, tokens, levels, repeats in (("decode", 128, (1, 2, 4, 8), 5), ("long", 256, (1, 8), 3)):
-        before, after = [parse(ROOT / f"{tag}-{suffix}.jsonl") for tag in ("p12control", "p12a")]
+        before, after = [parse(ROOT / f"{tag}-{suffix}.jsonl") for tag in (base, candidate)]
         require(set(before) == {(n, i) for n in levels for i in range(repeats)}, suffix)
         require(all(r["usage"]["completion_tokens"] == tokens and r["timings"]["prompt_n"] == 1
                     for v in before.values() for r in v["rows"]), suffix)
@@ -153,11 +154,16 @@ def decode():
                     for k in ("median_decode", "aggregate", "ttft_max")])
 
 
-def gaps():
+def gaps(tag):
     ref = parse(ROOT / "p12control-decode.jsonl")[2, 0]["rows"]
     warm = []
     intervals = []
-    for name in ("p12a-gaps", "p12a-pairs"):
+    if tag == "p12b":
+        primer = parse(ROOT / "p12b-pair-warm.jsonl")
+        require(set(primer) == {(2, 0)} and all(a["sha256"] == b["sha256"] for a, b in
+                zip(ref, primer[2, 0]["rows"])), "pair warm-up")
+    series = ("p12a-gaps", "p12a-pairs") if tag == "p12a" else ("p12b-gaps",)
+    for name in series:
         extra = parse(ROOT / f"{name}.jsonl")
         require(set(extra) == {(2, i) for i in range(16)}, "pair diagnostics")
         for (_, i), group in extra.items():
@@ -182,15 +188,15 @@ def gaps():
     print("Pair warm throughput", len(warm), median(v["aggregate"] for v in warm),
           "pooled", sum(v["total"] for v in warm) / sum(v["wall"] for v in warm),
           "max wall", max(v["wall"] for v in warm))
-    for name in ("p12control", "p12a"):
+    for name in ("p12control", tag):
         test = parse(ROOT / f"{name}-decode.jsonl")
         totals = [trial for (n, _), trial in test.items() if n == 2]
         print(name, "two-client pooled throughput",
               sum(v["total"] for v in totals) / sum(v["wall"] for v in totals))
 
 
-def prefill():
-    samples = rows("p12a-solo")
+def prefill(tag):
+    samples = rows(f"{tag}-solo")
     require(len(samples) == 3 and not any(r["errors"] for r in samples), "solo")
     cold, first, second = [r["rows"][0] for r in samples]
     require(cold["input_hash"] == first["input_hash"] == second["input_hash"] and
@@ -203,9 +209,11 @@ def prefill():
         print(n, "prompt", cache, "cached", t["prompt_ms"], "ms",
               round(n * 1000 / t["prompt_ms"], 2), "prompt tokens/s")
     print("fresh matches replay", cold["sha256"] == first["sha256"])
-    samples = rows("p12a-replays")
-    require(len(samples) == 4 and not any(r["errors"] for r in samples), "previous inputs")
+    samples = rows(f"{tag}-replays")
     prompts = [(PREV, "p11a-solo"), (PERF10, "p10-solo"), (PREV, "p11fresh1"), (PREV, "p11fresh2")]
+    if tag == "p12b":
+        prompts.append((ROOT, "p12a-solo"))
+    require(len(samples) == len(prompts) and not any(r["errors"] for r in samples), "previous inputs")
     for sample, (folder, name) in zip(samples, prompts):
         a = rows(name, folder)[1]["rows"][0]
         b = sample["rows"][0]
@@ -213,29 +221,33 @@ def prefill():
                 all(a[k] == b[k] for k in ("usage", "input_hash", "sha256")), name)
 
 
-def service():
+def service(tag):
     for key, count in (("check", 1), ("smoke", 5)):
         old = rows("p11a-" + key, PREV)
-        new = rows("p12a-" + key)
+        new = rows(tag + "-" + key)
         require(len(old) == len(new) == count and all(len(v["rows"]) == 8 for v in old + new), key)
         for a, b in zip(old, new):
             require(a.get("mode") == b.get("mode") and all(r["ok"] for r in b["rows"]) and
                     [(r["i"], r["sha256"]) for r in a["rows"]] == [(r["i"], r["sha256"]) for r in b["rows"]], key)
-    current = json.loads(read("p12a-runtime.json"))
+    current = json.loads(read(f"{tag}-runtime.json"))
     previous = json.loads(read("p11a-runtime.json", PREV))
     expected = dict(previous["environment"], DS4_MI50_HC_DECODE="1", DS4_MI50_HC_POST="1", DS4_MI50_GEMV="3")
+    if tag == "p12b":
+        expected.update(DS4_MI50_SUB8="1", DS4_MI50_Q8_PROJ="3")
     require(current["loaded"] and current["health"] == "healthy" and current["restarts"] == 0 and
-            current["concurrency"]["serving"] == 8 and current["sha256"] == read("p12a-digest").strip(), "runtime")
-    require(current["environment"] == expected and current["image"] == previous["image"].replace("perf11a", "perf12a") and
+            current["concurrency"]["serving"] == 8 and current["sha256"] == read(tag + "-digest").strip(), "runtime")
+    require(current["environment"] == expected and current["image"] == previous["image"].replace("perf11a", "perf" + tag[1:]) and
             all(current[k] == previous[k] for k in ("model", "cpipe", "f16_rows", "initial_profile_sha256")), "settings")
-    require("accepted " + current["image"] + " " + current["sha256"] in read("p12accept.log"), "launcher")
+    require("accepted " + current["image"] + " " + current["sha256"] in read("p12accept.log" if tag == "p12a" else "p12baccept.log"), "launcher")
     print("Service checks passed")
 
 
 if __name__ == "__main__":
     operators()
     upstream()
-    decode()
-    prefill()
-    gaps()
-    service()
+    for tag in ("p12a", "p12b"):
+        decode("p12control", tag)
+        prefill(tag)
+        service(tag)
+        gaps(tag)
+    decode("p12a", "p12b")
