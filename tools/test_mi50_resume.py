@@ -85,6 +85,8 @@ DEVICE_STUBS = r'''
     int decode_slot_base = 0;
     bool interleave = false, early = false, fill_pipeline = false;
     int wait_rounds[4] = {0, 0, 0, 2};
+    bool advance_clock = false;
+    std::atomic<int> clock_steps{0};
     std::atomic<bool> fourth_chunk{false};
     int ordered_start = 0;
     std::atomic<int> finished[4]{};
@@ -114,7 +116,10 @@ DEVICE_STUBS = r'''
     int head_nm() { return 1; }
     int env_tri(const char*) { return 0; }
     double now_ms() {
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        // Simulate a slow partner without making this test wait ten seconds.
+        if (advance_clock && finished[1] == 15 && decoded == 1) ++clock_steps;
+        return std::chrono::duration<double, std::milli>(now).count() + 11000.0 * clock_steps.load();
     }
     void seq_point(int) {}
     void cache_tick(int n) { ticks += n; }
@@ -337,13 +342,15 @@ DRIVER = r'''
         assert(ck[1].pos == 3199 && mk.size() == 1 && mk[0].pos == 2688);
     }
 
-    void publish_interior_rows(bool uniform) {
+    enum PairTest { paired, uneven, expired, skipped };
+    void publish_interior_rows(PairTest test) {
         early = true;
+        advance_clock = test == expired;
         ordered_start = 100;
         wait_rounds[1] = 1;    // The first row never waits for a partner.
-        wait_rounds[2] = uniform ? 1 : 2;
-        wait_rounds[3] = wait_rounds[2] + 1;
-        const std::vector<int> lengths{1024, 1024, 1024, uniform ? 1024 : 1281};
+        wait_rounds[2] = test == paired ? 1 : 2;
+        wait_rounds[3] = test == skipped ? 2 : wait_rounds[2] + 1;
+        const std::vector<int> lengths{1024, 1024, 1024, test == uneven ? 1281 : 1024};
         std::vector<const int*> data;
         for (int s = 0; s < 4; ++s) {
             ids[s].assign(lengths[s], 10 + s);
@@ -373,14 +380,22 @@ DRIVER = r'''
             ++decoded;
             return false;
         };
-        assert(prompt_batch({0,1,2,3}, data, lengths, std::vector<Marks>(4), {}, {}, err, {},
+        auto stop = [&](int row) { return test == skipped && row == 2; };
+        assert(prompt_batch({0,1,2,3}, data, lengths, std::vector<Marks>(4), stop, {}, err, {},
                             &consumed, decode, publish));
-        if (uniform) assert((rounds == std::vector<std::vector<int>>{{0}, {1,2}}));
+        if (test == paired) assert((rounds == std::vector<std::vector<int>>{{0}, {1,2}}));
+        else if (test == skipped) assert((rounds == std::vector<std::vector<int>>{{0}, {1}}));
         else assert((rounds == std::vector<std::vector<int>>{{0}, {1}, {2}}));
-        assert(err.empty() && pending.empty() && consumed == lengths && sq_bound == 0);
-        assert(st.tokens == std::accumulate(lengths.begin(), lengths.end(), 0) && ticks == st.tokens);
+        auto expected = lengths;
+        if (test == skipped) expected[2] = 0;
+        assert(err.empty() && pending.empty() && consumed == expected && sq_bound == 0);
+        assert(st.tokens == std::accumulate(expected.begin(), expected.end(), 0) && ticks == st.tokens);
         for (int s = 0; s < 4; ++s) {
             seq_bind(s);
+            if (!expected[s]) {
+                assert(!pos && toks.empty() && ctoks.empty() && ck[1].pos == -1);
+                continue;
+            }
             if (s < 3) ids[s].push_back(90 + s);
             assert(pos == int(ids[s].size()) && toks == ids[s] && ctoks.size() == toks.size());
             assert(ctoks.back() == ctok(pos - 1, toks.back()) && ck[1].pos == lengths[s] - 1);
@@ -435,9 +450,9 @@ int main() {
         Trial t;
         t.publish_during_prefill(fail);
     }
-    for (bool uniform : {false, true}) {
+    for (auto test : {Trial::paired, Trial::uneven, Trial::expired, Trial::skipped}) {
         Trial t;
-        t.publish_interior_rows(uniform);
+        t.publish_interior_rows(test);
     }
     {
         // The same answer makes progress on either side of the transition.
