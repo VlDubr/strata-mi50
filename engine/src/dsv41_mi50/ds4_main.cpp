@@ -2352,8 +2352,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
                     lines_posted.load(std::memory_order_acquire) == lines_taken &&
                     !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
-                    // Parked prefill owns slots 0 and 1. Split a fresh pair
-                    // and its optional short guest across slots 2 and 3.
+                    // Parked prefill owns slots 0 and 1. Split up to three
+                    // answering streams across the remaining slots 2 and 3.
                     const int pipe_base = during_prefill ? 2 : 0;
                     std::vector<int> r0((size_t) K), n_c((size_t) K);
                     std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
@@ -2573,7 +2573,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             read_line.insert(at, a);
         };
         // A GEN line into a free conversation, read now or queued in read_line.
-        const auto admit = [&](const std::string& ln) {
+        const auto admit = [&](const std::string& ln, Act** window = nullptr) {
             const bool geni = ln.rfind("GENI ", 0) == 0;
             auto a = std::make_unique<Act>();
             Req& r = a->r;
@@ -2620,7 +2620,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             a->seq = best;
             a->reading = true;
-            if ((!read_pieces || !a->P.pics.empty()) && (geni || !batch_candidate(*a))) {
+            if (!window && (!read_pieces || !a->P.pics.empty()) && (geni || !batch_candidate(*a))) {
                 read_turn(*a, r.ids.size(), false);
                 if (a->ended) {
                     in.forget(rid);
@@ -2629,7 +2629,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             seq_rid[(size_t) best] = rid;
             if (acts.empty()) start_monitor();
-            if (a->reading) {
+            if (window) {
+                *window = a.get();
+            } else if (a->reading) {
                 if (short_rounds && read_line.empty()) {
                     rounds = 0;
                     expedited = interrupted = false;
@@ -2700,7 +2702,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     if (!eng.pump(0)) break;
                 staging_lines = false;
             };
-            const auto join_pair = [&] {
+            Act* window = nullptr;
+            const auto join_turn = [&](bool pair) {
                 if (waiting.empty() || guests >= 2 || acts.size() >= (size_t) nseq || quit ||
                     !short_line(waiting.front())) return;
                 Req r;
@@ -2710,7 +2713,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::string line = std::move(waiting.front());
                 waiting.pop_front();
                 ++guests;
-                admit(line);
+                admit(line, pair ? nullptr : &window);
             };
             int fresh_answers = 0;
             if (stream_rounds) {
@@ -2723,23 +2726,36 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     decode = [&, initial, active] {
                         const int budget = std::max(stream_rounds, std::min(64, fresh_answers * short_rounds));
                         const bool pair = fresh_answers == 2;
-                        if (saturated && fresh_answers) {
-                            stage_lines();
-                            if (pair) join_pair();
+                        const bool ongoing = saturated && fresh_answers == 0;
+                        if (saturated && (fresh_answers || acts.size() < (size_t) nseq)) {
+                            if (lines_posted.load(std::memory_order_acquire) != lines_taken) stage_lines();
+                            const auto running = std::count_if(acts.begin(), acts.end(), active);
+                            if (!window && (pair || (ongoing && running >= 1 && running <= 2)))
+                                join_turn(pair);
                         }
-                        bool more = std::any_of(acts.begin(), acts.end(), active);
+                        if (window) {
+                            // Preserve the usual windows of 16 and leave the
+                            // checkpoint directly before the last token. Do
+                            // one window per pause while other streams run.
+                            const size_t rest = window->r.ids.size() - window->P.done;
+                            read_turn(*window, rest <= 17 ? rest : 16, false);
+                            if (window->done || !window->reading) window = nullptr;
+                        }
+                        const auto streams = std::count_if(acts.begin(), acts.end(), active);
+                        const bool pipeline = pair || (ongoing && guests && streams >= 2 && streams <= 3);
+                        bool more = streams > 0;
                         fresh_answers = 0;
                         int left = budget;
                         while (left > 0 && more) {
                             const bool first = left == budget;
                             --left;
-                            round_turn(true, pair && first && left > 0 ? &left : nullptr);
+                            round_turn(true, pipeline && first && left > 0 ? &left : nullptr);
                             check_gpu_clean();
                             finish_done(true);
                             more = std::any_of(acts.begin(), acts.end(), active);
                         }
                         bind(initial);
-                        return more;
+                        return more || window;
                     };
                 }
             }
@@ -2811,6 +2827,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
                                                 yield, resumable || decode ? &consumed : nullptr, decode, publish);
             check_gpu_clean();
+            // Prefill can end between windows. The ordinary queue resumes
+            // this prompt from its exact cursor and owns cancellation again.
+            if (window) read_line.push_front(window);
             if (std::getenv("DS4_CHUNK_LOG"))
                 std::fprintf(stderr, "ds4 prompt batch: %zu requests, %lld tokens, %s\n", batch.size(),
                              std::accumulate(lengths.begin(), lengths.end(), 0LL),

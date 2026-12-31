@@ -69,12 +69,13 @@ struct Model {
     int paused = -1, paused_slot = -1;
     bool decoding = false;
     int decoded = 0, calls = 0, checked = 0;
+    bool sustained() const { return mode.rfind("sustain", 0) == 0; }
     int admission_ms() const {
         if (mode == "slow-burst") return 32;
         return mode == "burst" || mode == "small-burst" ? 13 : 0;
     }
     int seq_count() const {
-        return mode == "burst" || mode == "slow-burst" || mode == "pair" || mode == "overflow" ? 8 : 3;
+        return mode == "burst" || mode == "slow-burst" || mode == "pair" || mode == "overflow" || sustained() ? 8 : 3;
     }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
@@ -106,6 +107,7 @@ struct Model {
                            const std::function<bool()>& decode = {},
                            const std::function<void(int)>& publish = {}) {
         assert(!decoding && !seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
+        if (sustained() && lengths.front() < 96) return false;  // window feed after batch handoff
         assert(seq.size() > 1 || (consumed && (yield || decode)));
         assert(inner.size() == seq.size());
         if (consumed) *consumed = lengths;
@@ -116,7 +118,8 @@ struct Model {
             assert(!stopped(i));
             if (lengths[i] <= 512) assert(inner[i].empty());
             else {
-                if (mode != "overflow" && lengths[i] > prompt_chunk()) assert(lengths[i] == 8442 + ids[i][0]);
+                if (!sustained() && mode != "overflow" && lengths[i] > prompt_chunk())
+                    assert(lengths[i] == 8442 + ids[i][0]);
                 assert(inner[i].size() == 1 && inner[i][0].first == lengths[i] - 512 && !inner[i][0].second);
             }
             rows.push_back(ids[i][0]);
@@ -136,15 +139,26 @@ struct Model {
                 std::printf("RESUME %d\n", paused);
                 paused = -1;
             }
-            if (mode == "overflow" && arrive) {
+            if ((mode == "overflow" || sustained()) && arrive) {
                 auto post = std::move(arrive);
                 arrive = {};
                 post();
                 assert(!yield || !yield());
             }
-            const int layers = mode == "overflow" && publish ? (int) seq.size() - 1 : 4;
+            // The first stream emits 32 tokens, then 20 four-token turns.
+            // The next row publishes at token 112. The first slot frees
+            // after turn 24, while the second answer is still in progress.
+            const int layers = sustained() ? (mode == "sustain-edge" ? 26 : 50) :
+                               mode == "overflow" && publish ? (int) seq.size() - 1 : 4;
             for (int layer = 0; layer < layers; ++layer) {
-                if (publish && (size_t) layer + 1 < seq.size()) {
+                if (sustained()) {
+                    if (layer == 0 || layer == 21 || (mode == "sustain-three" && layer == 23)) {
+                        const int row = layer == 0 ? 0 : layer == 21 ? 1 : 2;
+                        publish(row);
+                        assert(slot == initial);
+                        std::printf("PUBLISHED %d\n", rows.at(row));
+                    }
+                } else if (publish && (size_t) layer + 1 < seq.size()) {
                     if (mode == "stop-on-publish") in.cancelled = rows.at(layer);
                     publish(layer);
                     assert(slot == initial);
@@ -190,7 +204,7 @@ struct Model {
             }
         for (size_t i = 0; i < seq.size(); ++i)
             if (!stopped(i)) progress(i, lengths[i] / 2);
-        if (mode == "overflow") std::puts("RETURN");
+        if (mode == "overflow" || sustained()) std::puts("RETURN");
         return true;
     }
     bool select_prompt_row(int row, std::string& err) {
@@ -215,14 +229,15 @@ int main(int argc, char** argv) {
     const auto io_read_bytes = [] { return 0; };
     const auto settle_start = [] {};
     const auto settle_stop = [] {};
-    const auto check_gpu_clean = [&] { if (m.decoding) ++m.checked; };
+    // A cancelled read can also check the device before the first round.
+    const auto check_gpu_clean = [&] { if (m.decoding && m.calls) ++m.checked; };
     const auto inject_fatal_now = [] { return false; };
     const auto gpu_fatal_text = [](const std::string&) { return false; };
     const auto die_gpu_fatal = [](const std::string&) { std::abort(); };
     const auto reset_or_die = [&] { std::printf("RESET %d\n", m.slot); };
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
         if (m.decoding) {
-            assert(m.mode == "overflow" && !geni && r.ids.size() < 96 && !in.stopped(r.rid));
+            assert((m.mode == "overflow" || m.sustained()) && !geni && r.ids.size() < 96 && !in.stopped(r.rid));
             std::printf("INSERT %lld %d\n", r.rid, m.slot);
         }
         p.t0 = now_ms();
@@ -243,6 +258,17 @@ int main(int argc, char** argv) {
 SERIAL = r'''
     const auto prompt_piece = [&](Req& r, const std::string& tag, auto stopped, Prompt& p, size_t n, auto) {
         if (stopped()) return finish_read(r, tag, p, false, true, "");
+        if (m.sustained()) {
+            const size_t left = r.ids.size() - p.done;
+            const size_t take = std::min(n, left);
+            assert(take && (!m.decoding || take == (left <= 17 ? left : 16)));
+            std::printf("WINDOW %lld %zu %zu\n", r.rid, p.done, take);
+            if (take < left) {
+                p.done += take;
+                if (m.mode == "sustain-stop") in.cancelled = r.rid;
+                return true;
+            }
+        }
         assert(n >= r.ids.size() - p.done);
         std::printf("SERIAL %lld\n", r.rid);
         p.done = r.ids.size();
@@ -258,15 +284,20 @@ DECODE = r'''
         if (during_prefill) ++m.calls;
         int extra = 0;
         if (remaining) {
-            assert(during_prefill && (m.mode == "pair" || m.mode == "overflow") && m.calls == 1 && *remaining > 0);
+            assert(during_prefill && m.calls == 1 && *remaining > 0);
             const auto fresh = std::count_if(acts.begin(), acts.end(), [](const auto& a) {
                 return !a->reading && !a->produced;
             });
-            assert(fresh == 2 || (fresh == 3 && m.mode == "overflow"));
+            if (m.sustained()) {
+                const auto active = std::count_if(acts.begin(), acts.end(), [](const auto& a) {
+                    return !a->reading && !a->done;
+                });
+                assert(active >= 2 && active <= 3 && fresh <= 1 && *remaining == 3);
+            } else assert(fresh == 2 || (fresh == 3 && m.mode == "overflow"));
             // Simulate a ring drain before the shared budget is exhausted.
             extra = std::min(*remaining, 5);
             for (const auto& a : acts)
-                if (!a->reading) extra = std::min(extra, (int) a->limit - 1);
+                if (!a->reading) extra = std::min(extra, (int) (a->limit - a->produced - 1));
             std::printf("RING %d %d\n", *remaining, extra);
             *remaining -= extra;
         }
@@ -650,6 +681,50 @@ class AdmissionTest(unittest.TestCase):
                     self.assertLess(events.index('T 9 9'), events.index('PUBLISHED 4'))
                 else:
                     self.assertLess(events.index('RETURN'), events.index('SERIAL 9'))
+
+    def test_sustained_overflow_one_window_per_pause(self):
+        long = [gen(i, size=1202, tokens=128) for i in range(1, 9)]
+        for mode, size in [('sustain', 25), ('sustain-three', 33)]:
+            with self.subTest(mode=mode):
+                late = ['during ' + gen(i, size=n, tokens=32) for i, n in [(9, size), (10, 95), (11, 25)]]
+                events = self.check_run(long + late, mode=mode, batches=[tuple(range(1, 9))],
+                                        serial=(9, 10, 11), short_rounds=32, stream_rounds=4)
+                end = events.index('RETURN')
+                self.assertEqual([x for x in events[:end] if x.startswith('INSERT ')],
+                                 ['INSERT 9 0', 'INSERT 10 0'])
+                self.assertEqual([x for x in events[:end] if x.startswith('WINDOW ')],
+                                 ['WINDOW 9 0 16', f'WINDOW 9 16 {size-16}'] +
+                                 [f'WINDOW 10 {i} 16' for i in range(0, 80, 16)] + ['WINDOW 10 80 15'])
+                self.assertEqual([x for x in events[:end] if x.startswith('STREAM ')],
+                                 ['STREAM 0 32 1'] + ['STREAM 0 4 1'] * 49)
+                self.assertEqual(events[:end].count('T 1 1'), 128)
+                self.assertEqual(events[:end].count('T 2 2'), (50 - 21) * 4)
+                self.assertLess(events.index('T 2 2'), events.index('INSERT 9 0'))
+                self.assertLess(events.index('INSERT 9 0'), events.index('INSERT 10 0'))
+                self.assertLess(end, events.index('SERIAL 11'))
+                for rid in (9, 10):
+                    self.assertEqual(events[:end].count(f'T {rid} {rid}'), 32)
+                    window = events.index(f'WINDOW {rid} 0 16')
+                    self.assertEqual(events[window:events.index(f'SERIAL {rid}')].count('T 2 2'),
+                                     (1 if rid == 9 else 5) * 4)
+                    self.assertIn('RING 3 3', events[events.index(f'SERIAL {rid}'):events.index(f'T {rid} {rid}')])
+
+    def test_sustained_window_stop_and_batch_handoff(self):
+        lines = [gen(i, size=1202, tokens=128) for i in range(1, 9)] + ['during ' + gen(9, size=25, tokens=32)]
+        for mode in ('sustain-stop', 'sustain-edge'):
+            with self.subTest(mode=mode):
+                stop = mode == 'sustain-stop'
+                events = self.check_run(lines, mode=mode, batches=[tuple(range(1, 9))],
+                                        serial=() if stop else (9,), cancel=(9,) if stop else (),
+                                        resets=(0,) if stop else (), short_rounds=32, stream_rounds=4)
+                end = events.index('RETURN')
+                self.assertEqual(events[:end].count('WINDOW 9 0 16'), 1)
+                self.assertNotIn('T 9 9', events[:end])
+                if stop:
+                    self.assertNotIn('T 9 9', events)
+                else:
+                    self.assertEqual(events[end:].count('WINDOW 9 16 9'), 1)
+                    self.assertEqual(events[end:].count('T 9 9'), 32)
 
     def test_stream_while_resuming_or_cancelling_a_read(self):
         events = self.check_run([gen(1), 'during ' + gen(2, short=True, tokens=5)],
