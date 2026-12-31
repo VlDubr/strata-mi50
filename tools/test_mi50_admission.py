@@ -134,7 +134,8 @@ struct Model {
             const int initial = slot;
             const bool active = std::find(seq.begin(), seq.end(), initial) == seq.end();
             assert(active || (publish && initial == seq.front()));
-            if (mode == "overflow" && paused >= 0) {
+            const bool resumed = (mode == "overflow" || sustained()) && paused >= 0;
+            if (resumed) {
                 assert(rows.front() == paused && initial == paused_slot);
                 std::printf("RESUME %d\n", paused);
                 paused = -1;
@@ -165,7 +166,8 @@ struct Model {
                     publish(layer);
                     assert(slot == initial);
                     std::printf("PUBLISHED %d\n", rows.at(layer));
-                    if ((mode == "pair" && layer == 1) || (mode == "overflow" && layer > 0 && layer + 1 < layers)) {
+                    if ((mode == "pair" && layer == 1) ||
+                        (mode == "overflow" && !resumed && lengths.front() <= 4096 && layer > 0 && layer + 1 < layers)) {
                         publish(++layer);
                         assert(slot == initial);
                         std::printf("PUBLISHED %d\n", rows.at(layer));
@@ -630,7 +632,7 @@ class AdmissionTest(unittest.TestCase):
         self.check_run(pair, mode='error-after-publish', stream_rounds=1, batches=[(1, 2)],
                        cancel=(2,), errors=(2,), resets=(1,))
 
-    def test_fill_released_slots_during_two_pair_turns(self):
+    def test_fill_released_slots_during_two_fresh_turns(self):
         long = [gen(i, size=2545, tokens=32) for i in range(1, 9)]
         short = [gen(i, size=n, tokens=32) for i, n in [(9, 25), (10, 95), (11, 16)]]
         # A GEN can be in waiting already, in the reader queue when the
@@ -640,22 +642,56 @@ class AdmissionTest(unittest.TestCase):
                 ('waiting', long + short),
                 ('resumed', long[:1] + ['during ' + x for x in long[1:] + short])]:
             with self.subTest(scenario=scenario):
-                batches = ([(1,)] if scenario == 'resumed' else []) + [tuple(range(1, 9))]
+                resumed = scenario == 'resumed'
+                batches = ([(1,)] if resumed else []) + [tuple(range(1, 9))]
                 events = self.check_run(lines, mode='overflow', batches=batches, serial=(9, 10, 11),
                                         stream_rounds=4, short_rounds=32)
-                self.assertEqual('RESUME 1' in events, scenario == 'resumed')
+                self.assertEqual('RESUME 1' in events, resumed)
                 self.assertEqual([x.split()[1] for x in events if x.startswith('INSERT ')], ['9', '10'])
                 self.assertIn('INSERT 9 0', events)  # only the leader's slot is free
-                self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 0 32 0'] * 4)
-                self.assertEqual([x for x in events if x.startswith('RING ')], ['RING 63 5'] * 3)
-                for rid, pair in [(9, 2), (10, 4)]:
-                    start = events.index(f'PUBLISHED {pair+1}')
-                    end = events.index(f'PUBLISHED {pair+2}')
+                # With a resumed leader, each single row gets just its own
+                # 32 rounds. Only the two turns with a guest use the ring.
+                width = 1 if resumed else 2
+                self.assertEqual([x for x in events if x.startswith('STREAM ')],
+                                 ['STREAM 0 32 0'] * (7 if resumed else 4))
+                self.assertEqual([x for x in events if x.startswith('RING ')],
+                                 ['RING 31 5'] * 2 if resumed else ['RING 63 5'] * 3)
+                for rid, first in [(9, 2), (10, 2 + width)]:
+                    start = events.index(f'PUBLISHED {first + width - 1}')
+                    end = events.index(f'PUBLISHED {first + width}')
                     self.assertLess(start, events.index(f'SERIAL {rid}'))
-                    self.assertLess(events.index(f'SERIAL {rid}'), events.index(f'T {pair} {pair}'))
-                    for member in (pair, pair+1, rid):
+                    self.assertLess(events.index(f'SERIAL {rid}'), events.index(f'T {first} {first}'))
+                    for member in [*range(first, first + width), rid]:
                         self.assertEqual(events[start:end].count(f'T {member} {member}'), 32)
                 self.assertLess(events.index('RETURN'), events.index('SERIAL 11'))
+
+    def test_fresh_unpaired_rows_keep_their_own_turn(self):
+        # A fresh prompt beyond the pair threshold publishes singly too.
+        # The resumed-leader shortcut must not apply on this path.
+        lines = [gen(i, size=4097, tokens=32) for i in range(1, 9)]
+        events = self.check_run(lines + ['during ' + gen(9, size=25, tokens=32)], mode='overflow',
+                                batches=[tuple(range(1, 9))], serial=(9,), stream_rounds=4, short_rounds=32)
+        self.assertFalse(any(x.startswith(('INSERT ', 'RING ')) for x in events))
+        self.assertLess(events.index('RETURN'), events.index('SERIAL 9'))
+
+    def test_resumed_single_checks_both_output_limits(self):
+        # Row 1 releases a slot. Row 2 needs one more token than the
+        # initial budget, so a guest must wait for an ongoing-stream turn.
+        lines = [gen(1, size=2545, tokens=32)]
+        lines += ['during ' + gen(i, size=2545, tokens=33 if i == 2 else 1) for i in range(2, 9)]
+        for limit in (1, 33):
+            with self.subTest(limit=limit):
+                events = self.check_run(lines + ['during ' + gen(9, short=True, tokens=limit)], mode='overflow',
+                                        batches=[(1,), tuple(range(1, 9))], serial=(9,), stream_rounds=4, short_rounds=32)
+                self.assertIn('RESUME 1', events)
+                row3 = events.index('PUBLISHED 3')
+                self.assertEqual(events[:row3].count('T 2 2'), 32)
+                self.assertNotIn('INSERT 9 0', events[:row3])
+                if limit == 1:
+                    self.assertLess(row3, events.index('INSERT 9 0'))
+                    self.assertLess(events.index('T 9 9'), events.index('PUBLISHED 4'))
+                else:
+                    self.assertLess(events.index('RETURN'), events.index('SERIAL 9'))
 
     def test_overflow_short_waves_cannot_renew_priority_over_a_waiting_long_read(self):
         # Two full snapshots arrive while all eight slots are in use.
@@ -714,12 +750,15 @@ class AdmissionTest(unittest.TestCase):
                 self.assertLess(events.index('RETURN'), events.index('SERIAL 10'))
 
     def test_parked_read_skips_stopped_head(self):
-        lines = [gen(i, size=2545, tokens=8) for i in range(1, 9)]
-        events = self.check_run(lines + ['during ' + gen(9, short=True), 'STOP 9'], mode='overflow',
-                                batches=[tuple(range(1, 9))], short_rounds=8, stream_rounds=4,
-                                cancel=(9,), resets=(0,))
-        self.assertNotIn('T 9 9', events)
-        self.assertFalse(any(x.startswith('INSERT ') for x in events))
+        long = [gen(i, size=2545, tokens=8) for i in range(1, 9)]
+        for resumed in (False, True):
+            with self.subTest(resumed=resumed):
+                lines = long[:1] + ['during ' + x for x in long[1:]] if resumed else long
+                batches = ([(1,)] if resumed else []) + [tuple(range(1, 9))]
+                events = self.check_run(lines + ['during ' + gen(9, short=True), 'STOP 9'], mode='overflow',
+                                        batches=batches, short_rounds=8, stream_rounds=4, cancel=(9,), resets=(0,))
+                self.assertNotIn('T 9 9', events)
+                self.assertFalse(any(x.startswith('INSERT ') for x in events))
 
     def test_parked_read_needs_room_and_a_fresh_pair(self):
         for replies, budget in [(40, 8), (1, 0), (1, 8)]:
@@ -737,11 +776,15 @@ class AdmissionTest(unittest.TestCase):
 
     def test_sustained_overflow_one_window_per_pause(self):
         long = [gen(i, size=1202, tokens=128) for i in range(1, 9)]
-        for mode, size in [('sustain', 25), ('sustain-three', 33)]:
-            with self.subTest(mode=mode):
-                late = ['during ' + gen(i, size=n, tokens=32) for i, n in [(9, size), (10, 95), (11, 25)]]
-                events = self.check_run(long + late, mode=mode, batches=[tuple(range(1, 9))],
+        for mode, size, resumed in [('sustain', 25, False), ('sustain-three', 33, False), ('sustain', 25, True)]:
+            with self.subTest(mode=mode, resumed=resumed):
+                short = [gen(i, size=n, tokens=32) for i, n in [(9, size), (10, 95), (11, 25)]]
+                split = 1 if resumed else 8
+                lines = long[:split] + ['during ' + x for x in long[split:] + short]
+                batches = ([(1,)] if resumed else []) + [tuple(range(1, 9))]
+                events = self.check_run(lines, mode=mode, batches=batches,
                                         serial=(9, 10, 11), short_rounds=32, stream_rounds=4)
+                self.assertEqual('RESUME 1' in events, resumed)
                 end = events.index('RETURN')
                 self.assertEqual([x for x in events[:end] if x.startswith('INSERT ')],
                                  ['INSERT 9 0', 'INSERT 10 0'])

@@ -405,7 +405,8 @@ DRIVER = r'''
         advance_clock = test == expired;
         ordered_start = 100;
         wait_rounds[1] = 1;    // The first row never waits for a partner.
-        const bool combine = test == paired || test == resumed_leader;
+        // A nonzero flow cursor on any row disables the interior pair wait.
+        const bool combine = test == paired;
         wait_rounds[2] = combine ? 1 : 2;
         wait_rounds[3] = test == skipped ? 2 : wait_rounds[2] + 1;
         const std::vector<int> lengths{1024, 1024, 1024, test == uneven ? 1281 : 1024};

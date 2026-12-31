@@ -14465,9 +14465,7 @@ struct Model::Impl {
         const bool pair_rows = start_on_first && nr >= devs.size() &&
             *bounds.first >= 768 && *bounds.second <= 4096 &&
             *bounds.second - *bounds.first <= *bounds.first / 4 &&
-            // A resumed leader starts alone, so it cannot change the
-            // grouping of the fresh rows behind it.
-            std::all_of(runs.begin() + 1, runs.end(), [](const Run& r) { return r.p0.front() == 0; });
+            std::all_of(runs.begin(), runs.end(), [](const Run& r) { return r.p0.front() == 0; });
         double pair_deadline = 0;
         const auto publish_due = [&] {
             if (!row_ready()) return false;

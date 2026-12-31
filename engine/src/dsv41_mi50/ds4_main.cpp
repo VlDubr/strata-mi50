@@ -2698,6 +2698,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     return !a->done && a->r.ids.size() >= long_limit;
                 });
             int guests = 0;
+            const bool resumed = batch.front()->P.done > 0;
             const auto stage_lines = [&] {
                 // This turn has already left the queue. No other turn can
                 // be posted until settle(). Take a bounded FIFO snapshot,
@@ -2709,7 +2710,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 staging_lines = false;
             };
             Act* window = nullptr;
-            const auto join_turn = [&](bool pair) {
+            const auto join_turn = [&](bool immediate) {
                 if (waiting.empty() || guests >= 2 || acts.size() >= (size_t) nseq || quit ||
                     !short_line(waiting.front())) return;
                 Req r;
@@ -2719,7 +2720,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::string line = std::move(waiting.front());
                 waiting.pop_front();
                 ++guests;
-                admit(line, true, pair ? nullptr : &window);
+                admit(line, true, immediate ? nullptr : &window);
             };
             int fresh_answers = 0;
             if (stream_rounds) {
@@ -2736,8 +2737,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         if (saturated && (fresh_answers || acts.size() < (size_t) nseq)) {
                             if (lines_posted.load(std::memory_order_acquire) != lines_taken) stage_lines();
                             const auto running = std::count_if(acts.begin(), acts.end(), active);
-                            if (!window && (pair || (ongoing && running >= 1 && running <= 2)))
-                                join_turn(pair);
+                            // Resumed batches publish individually. A guest
+                            // can be the second stream without waiting for
+                            // another long row or extending the turn.
+                            const bool single = resumed && fresh_answers == 1 && running == 1 &&
+                                std::any_of(acts.begin(), acts.end(), [&](const std::unique_ptr<Act>& a) {
+                                    return active(a) && a->r.max_new > 0 && a->r.max_new <= short_rounds;
+                                });
+                            if (!window && (pair || single || (ongoing && running >= 1 && running <= 2)))
+                                join_turn(pair || single);
                         }
                         if (window) {
                             // Preserve the usual windows of 16 and leave the
@@ -2748,7 +2756,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             if (window->done || !window->reading) window = nullptr;
                         }
                         const auto streams = std::count_if(acts.begin(), acts.end(), active);
-                        const bool pipeline = pair || (ongoing && guests && streams >= 2 && streams <= 3);
+                        const bool pipeline = pair || (fresh_answers == 1 && streams == 2) ||
+                                              (ongoing && guests && streams >= 2 && streams <= 3);
                         bool more = streams > 0;
                         fresh_answers = 0;
                         int left = budget;
