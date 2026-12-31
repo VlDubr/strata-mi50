@@ -281,6 +281,10 @@ DECODE = r'''
 '''
 
 DRIVER = r'''
+    const auto posted = [&](const std::string& line) {
+        ++lines_posted;
+        if (short_line(line)) ++short_posted;
+    };
     std::vector<std::string> during;
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -294,13 +298,13 @@ DRIVER = r'''
             during.push_back(line.substr(7));
             m.arrive = [&] {
                 for (const auto& next : during) {
-                    post_line_hint(next);
+                    posted(next);
                     eng.add([&, next] { on_line(next); }, kLine);
                 }
             };
             continue;
         }
-        post_line_hint(line.rfind("late ", 0) == 0 ? line.substr(5) : line);
+        posted(line.rfind("late ", 0) == 0 ? line.substr(5) : line);
         if (m.admission_ms() && lines_taken == 1) {
             // The second arrival runs inside the first turn's pump.
             // Queue the remaining lines after the second admission.
@@ -308,7 +312,7 @@ DRIVER = r'''
                 on_line(line);
                 std::string next;
                 while (std::getline(std::cin, next)) {
-                    post_line_hint(next);
+                    posted(next);
                     eng.add([&, next] { on_line(next); }, kLine);
                 }
             }, kTurn);
@@ -320,7 +324,7 @@ DRIVER = r'''
         else on_line(line);
     }
     while (eng.pump(0)) {}
-    assert(!m.arrive && pending_short.empty() && lines_posted.load() == lines_taken);
+    assert(!m.arrive && short_posted.load() == short_taken && lines_posted.load() == lines_taken);
     assert(acts.empty() && read_line.empty() && waiting.empty());
     // A priority QUIT can stop the engine ahead of a previously queued turn.
     assert(!turn_queued || (quit && eng.stopped()));
@@ -625,7 +629,7 @@ class AdmissionTest(unittest.TestCase):
                     for i in range(1, short):
                         self.assertEqual(events.count(f'T {i} {i}'), 1)
 
-    def test_short_position_in_pending_lines(self):
+    def test_one_retry_for_short_waiting_after_yield(self):
         # The first long read has started alone. The other seven long
         # requests can fill every slot before either short line is taken.
         longs = ['during ' + gen(i, tokens=32) for i in range(2, 9)]
@@ -633,20 +637,34 @@ class AdmissionTest(unittest.TestCase):
         for short_first in (False, True):
             with self.subTest(short_first=short_first):
                 arrivals = tiny + longs if short_first else longs + tiny
-                # With the long lines first, preserve the only yield for
-                # the second batch. Request 1 finishes while 2 is decoding.
-                batches = [(1,), tuple(range(1, 9))] if short_first else [
-                    (1,), tuple(range(2, 9)), tuple(range(3, 9))]
-                events = self.check_run([gen(1, tokens=4)] + arrivals, mode='full', short_rounds=16,
-                                        stream_rounds=4, serial=(9, 10), batches=batches)
-                resume = 'RESUME 1' if short_first else 'RESUME 3'
-                self.assertEqual([x for x in events if x.startswith('RESUME ')], [resume])
-                before = events[:events.index(resume)]
+                # The leader always resumes on its original chunk boundary.
+                # Only a short still waiting behind seven longs needs a retry.
+                batches = [(1,), tuple(range(1, 9))]
+                resumes = ['RESUME 1']
                 if not short_first:
-                    self.assertLess(before.index('PUBLISHED 2'), before.index('SERIAL 9'))
-                    self.assertLess(before.index('T 1 1'), before.index('PUBLISHED 2'))
+                    batches.append(tuple(range(2, 9)))
+                    resumes.append('RESUME 2')
+                events = self.check_run([gen(1, tokens=32)] + arrivals, mode='full', short_rounds=32,
+                                        stream_rounds=4, serial=(9, 10), batches=batches)
+                self.assertEqual([x for x in events if x.startswith('RESUME ')], resumes)
+                before = events[:events.index(resumes[-1])]
+                if not short_first:
+                    self.assertEqual(before[:before.index('SERIAL 9')].count('T 1 1'), 32)
+                    self.assertNotIn('PUBLISHED 2', before)
                 for rid in (9, 10):
                     self.assertEqual(before.count(f'T {rid} {rid}'), 3)
+
+    def test_second_short_at_decode_budget_boundary(self):
+        # With one released slot, the first short answer can consume the
+        # entire budget. The next one must be admitted before the restart
+        # and make progress while the remaining long prompts are read.
+        lines = [gen(1, tokens=32)] + ['during ' + gen(i, short=i > 8, tokens=32) for i in range(2, 11)]
+        events = self.check_run(lines, mode='full', short_rounds=32, stream_rounds=4, serial=(9, 10),
+                                batches=[(1,), tuple(range(1, 9)), tuple(range(2, 9))])
+        self.assertEqual([x for x in events if x.startswith('RESUME ')], ['RESUME 1', 'RESUME 2'])
+        self.assertEqual(events[:events.index('SERIAL 10')].count('T 9 9'), 32)
+        self.assertLess(events.index('SERIAL 10'), events.index('RESUME 2'))
+        self.assertLess(events.index('T 10 10'), events.index('PUBLISHED 3'))
 
     def test_full_batch_without_free_slot_keeps_reading(self):
         lines = [gen(i, tokens=80) for i in range(1, 9)] + ['during ' + gen(9, short=True)]
