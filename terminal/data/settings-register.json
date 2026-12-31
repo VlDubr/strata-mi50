@@ -13806,6 +13806,34 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DS4_SHORT_ROUNDS",
+   "backends": [
+    "hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/dsv41_mi50/ds4_main.cpp",
+     "line": 2093,
+     "backend": "hip",
+     "fn": "env_count"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "",
+   "note": "With STRATA_DS4_PROMPT_BATCH=1 on gfx906, set 1 to 64 decode rounds for short text prompts (up to 256 uncached tokens) before the engine resumes long prompts (over 768 uncached tokens). The default is 0 (off). The MI50 deployment uses 32.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DS4_SLOT_CAP",
    "backends": [
     "cuda-hip"

@@ -62,6 +62,8 @@ struct Model {
     std::string mode;
     int slot = 0, logit = -1;
     std::vector<int> rows, slots, empty;
+    std::function<void()> arrive;
+    int paused = -1, paused_slot = -1;
     int seq_count() const { return mode == "burst" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
@@ -69,7 +71,7 @@ struct Model {
     const auto& seq_tokens(int) const { return empty; }
     int restorable(int64_t) const { return -1; }
     int dim() const { return 5120; }
-    int prompt_chunk() const { return 128; }
+    int prompt_chunk() const { return 768; }
     int pipeline_stages() const { return 4; }
     int read_piece_rows() const { return 0; }
     int feed_unit() const { return 32768; }
@@ -88,17 +90,20 @@ struct Model {
                            const std::vector<int>& lengths,
                            const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                            const std::function<bool(int)>& stopped,
-                           const std::function<void(int, int)>& progress, std::string& err) {
-        assert(seq.size() >= 2 && seq.size() == ids.size() && seq.size() == lengths.size());
+                           const std::function<void(int, int)>& progress, std::string& err,
+                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr) {
+        assert(!seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
+        assert(seq.size() > 1 || yield || paused >= 0);
         assert(inner.size() == seq.size());
+        if (consumed) *consumed = lengths;
         slots = seq;
         rows.clear();
         std::printf("BATCH");
         for (size_t i = 0; i < seq.size(); ++i) {
             assert(!stopped(i));
-            if (lengths[i] < 512) assert(inner[i].empty());
+            if (lengths[i] <= 512) assert(inner[i].empty());
             else {
-                assert(lengths[i] == 8442 + ids[i][0]);
+                if (lengths[i] > prompt_chunk()) assert(lengths[i] == 8442 + ids[i][0]);
                 assert(inner[i].size() == 1 && inner[i][0].first == lengths[i] - 512 && !inner[i][0].second);
             }
             rows.push_back(ids[i][0]);
@@ -108,12 +113,36 @@ struct Model {
         if (mode == "fallback") return false;
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
+        if (arrive) {
+            assert(!yield || !yield());
+            auto post = std::move(arrive);
+            arrive = {};
+            post();
+            if (yield && yield()) {
+                assert(consumed && lengths.front() > 768);
+                paused = rows.front();
+                paused_slot = seq.front();
+                consumed->assign(seq.size(), 0);
+                const int chunks = (lengths.front() + prompt_chunk() - 1) / prompt_chunk();
+                (*consumed)[0] = (lengths.front() + chunks - 1) / chunks;
+                progress(0, consumed->front());
+                if (mode == "stop-on-yield") in.cancelled = paused;
+                return true;
+            }
+        }
+        for (size_t i = 0; i < seq.size(); ++i)
+            if (rows[i] == paused) {
+                assert(seq[i] == paused_slot && lengths[i] == 8442 + paused);
+                std::printf("RESUME %d\n", paused);
+                paused = -1;
+            }
         for (size_t i = 0; i < seq.size(); ++i)
             if (!stopped(i)) progress(i, lengths[i] / 2);
         return true;
     }
     bool select_prompt_row(int row, std::string& err) {
         assert(slots.at(row) == slot && !in.stopped(rows.at(row)));
+        assert(rows.at(row) != paused);
         if (mode == "bad-row" && !row) { err = "row failure"; return false; }
         logit = rows.at(row);
         return true;
@@ -145,6 +174,10 @@ int main(int argc, char** argv) {
         if (r.tail > 0) p.cuts.push_back({r.tail, false});
         if (r.shared > 0) p.cuts.push_back({r.shared, true});
         if (m.mode == "reuse" && r.rid == 1) p.from = p.done = 64;
+        if (m.mode == "cache" && r.rid == 1) {
+            p.from = p.done = r.ids.size() - 1;
+            p.cuts.clear();
+        }
         return true;
     };
     const auto prompt_end = [](Prompt&) {};
@@ -167,17 +200,38 @@ DECODE = r'''
         for (auto& a : acts) if (!a->reading) {
             assert(a->tok == a->r.rid && a->counter == 1);
             assert(a->P.done == a->r.ids.size() && a->P.next_cut == a->P.cuts.size());
-            a->produced = 1;
-            a->done = true;
+            std::printf("T %lld %d\n", a->r.rid, a->tok);
+            ++a->produced;
+            a->done = a->produced == a->limit;
         }
     };
 '''
 
 DRIVER = r'''
+    const auto posted = [&](const std::string& line) {
+        ++lines_posted;
+        if (short_line(line)) ++short_posted;
+    };
+    std::vector<std::string> during;
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line == "STOP 1") { in.cancelled = 1; continue; }
-        ++lines_posted;
+        if (line == "idle") {
+            while (eng.pump(0)) {}
+            assert(acts.empty());
+            continue;
+        }
+        if (line.rfind("during ", 0) == 0) {
+            during.push_back(line.substr(7));
+            m.arrive = [&] {
+                for (const auto& next : during) {
+                    posted(next);
+                    eng.add([&, next] { on_line(next); }, kLine);
+                }
+            };
+            continue;
+        }
+        posted(line.rfind("late ", 0) == 0 ? line.substr(5) : line);
         if (m.mode == "burst" && lines_taken == 1) {
             // The second arrival runs inside the first turn's pump. The
             // remaining lines are already queued at 26 ms, before expiry.
@@ -185,7 +239,7 @@ DRIVER = r'''
                 on_line(line);
                 std::string next;
                 while (std::getline(std::cin, next)) {
-                    ++lines_posted;
+                    posted(next);
                     eng.add([&, next] { on_line(next); }, kLine);
                 }
             }, kTurn);
@@ -197,18 +251,21 @@ DRIVER = r'''
         else on_line(line);
     }
     while (eng.pump(0)) {}
-    assert(acts.empty() && read_line.empty() && waiting.empty() && !turn_queued);
+    assert(!m.arrive && short_posted.load() == short_taken);
+    assert(acts.empty() && read_line.empty() && waiting.empty());
+    // A priority QUIT can stop the engine ahead of a previously queued turn.
+    assert(!turn_queued || (quit && eng.stopped()));
     assert(std::all_of(seq_rid.begin(), seq_rid.end(), [](auto id) { return id == -1; }));
 }
 '''
 
 
-def gen(rid, *, short=False, shared=False, image=False, size=None):
+def gen(rid, *, short=False, shared=False, image=False, size=None, tokens=1):
     n = size or (16 if short else 8442 + rid)
     meta = 'shared=128' if shared else f'tail={n - 512}'
     command = 'GENI' if image else 'GEN'
     file = ' pic' if image else ''
-    return f'{command} 1 rid={rid} {meta}{file} ' + ','.join([str(rid)] * n)
+    return f'{command} {tokens} rid={rid} {meta}{file} ' + ','.join([str(rid)] * n)
 
 
 @unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
@@ -222,9 +279,11 @@ class AdmissionTest(unittest.TestCase):
                         '-x', 'c++', '-', '-o', str(cls.binary)], input=harness(), text=True, check=True)
 
     def check_run(self, lines, *, batches=(), serial=(), cancel=(), errors=(), resets=(),
-                  mode='ok', enabled=True, window=5):
+                  mode='ok', enabled=True, window=5, short_rounds=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_'))}
         env.update(STRATA_DS4_PROMPT_BATCH=str(int(enabled)), STRATA_DS4_PROMPT_BATCH_MS=str(window))
+        if short_rounds is not None:
+            env['STRATA_DS4_SHORT_ROUNDS'] = str(short_rounds)
         result = subprocess.run([str(self.binary), mode], input='\n'.join(lines) + '\n', text=True,
                                 capture_output=True, timeout=5, env=env, cwd=self.binary.parent)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -236,15 +295,18 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual([int(row[0]) for row in rows('SERIAL')], list(serial))
         self.assertEqual([int(row[0]) for row in rows('RESET')], list(resets))
         self.assertEqual([int(row[0]) for row in rows('ERR')], list(errors))
-        expected = [int(x.split('rid=')[1].split()[0]) for x in lines if 'rid=' in x]
+        expected = [(int(x.split('rid=')[1].split()[0]), int(x.split(' rid=')[0].split()[-1]))
+                    for x in lines if 'rid=' in x]
         self.assertCountEqual([(int(r[0]), int(r[1]), r[5]) for r in rows('DONE')],
-                              [(rid, 0, 'cancel') if rid in cancel else (rid, 1, 'length') for rid in expected])
+                              [(rid, 0, 'cancel') if rid in cancel else (rid, count, 'length')
+                               for rid, count in expected])
         lengths = {int(x.split('rid=')[1].split()[0]): x.split()[-1].count(',') + 1
                    for x in lines if 'rid=' in x}
         for batch in batches:
             for rid in batch:
                 if rid not in cancel and rid not in serial:
                     self.assertIn([str(rid), str(lengths[rid]), str(lengths[rid])], [r[:3] for r in rows('PP')])
+        return result.stdout.splitlines()
 
     def test_single_and_disabled(self):
         self.check_run([gen(1)], serial=(1,))
@@ -280,6 +342,73 @@ class AdmissionTest(unittest.TestCase):
             with self.subTest(first=first[:40], mode=mode):
                 self.check_run([first, gen(2), gen(3)], mode=mode, batches=[(2, 3)], serial=(1,))
 
+    def test_short_turns_before_long(self):
+        lines = [gen(1), gen(2, size=160, tokens=4), gen(3, size=256, tokens=4)]
+        events = self.check_run(lines, short_rounds=16, batches=[(2, 3), (1,)])
+        before = events[:events.index('BATCH 1')]
+        for rid in (2, 3):
+            self.assertEqual(before.count(f'T {rid} {rid}'), 4)
+        # No split when the long prompt fits in a chunk or priority is off.
+        self.check_run([gen(1, size=768), gen(2, size=160)], short_rounds=16, batches=[(1, 2)])
+        self.check_run(lines, short_rounds=0, batches=[(1, 2, 3)])
+
+    def test_cached_and_tiny_after_idle(self):
+        # A previous stream must not spend the new stream's budget.
+        for mode, prompt in [('cache', gen(1, tokens=4)), ('ok', gen(1, short=True, tokens=4))]:
+            with self.subTest(mode=mode):
+                events = self.check_run([gen(9, short=True, tokens=21), 'idle', gen(2), prompt],
+                                        mode=mode, short_rounds=16, serial=(9, 1), batches=[(2,)])
+                self.assertEqual(events[:events.index('BATCH 2')].count('T 1 1'), 4)
+
+    def test_short_turn_budget(self):
+        # A large output requested from a small prompt must not starve the long read.
+        for requested, budget in [(1, 1), (16, 16), (32, 32), (64, 64), (100, 64)]:
+            with self.subTest(requested=requested):
+                events = self.check_run([gen(1), gen(2, short=True, tokens=budget + 7)],
+                                        short_rounds=requested, serial=(2,), batches=[(1,)])
+                self.assertEqual(events[:events.index('BATCH 1')].count('T 2 2'), budget)
+                self.assertEqual(events.count('T 2 2'), budget + 7)
+
+    def test_short_turns_do_not_renew(self):
+        # Two queued requests acquire the slots released by the short
+        # group. The deferred read must be included in this second batch.
+        lines = [gen(1)] + [gen(i, size=160) for i in range(2, 6)]
+        self.check_run(lines, short_rounds=16, batches=[(2, 3), (1, 4, 5)])
+
+    def test_short_arrives_during_read(self):
+        # Simulate the reader posting a short line while the GPU pipeline
+        # has already consumed part of a long prompt with a tail checkpoint.
+        for long in [(1,), (1, 2)]:
+            with self.subTest(long=long):
+                lines = [gen(i) for i in long] + ['during ' + gen(3, short=True, tokens=4)]
+                events = self.check_run(lines, short_rounds=16, serial=(3,), batches=[long, long])
+                self.assertIn('PP 1 768 8443', [' '.join(x.split()[:4]) for x in events])
+                self.assertEqual(events[:events.index('RESUME 1')].count('T 3 3'), 4)
+                self.assertEqual(events.count('T 1 1'), 1)
+
+    def test_yield_hint_and_slot_limits(self):
+        for size in (96, 256):
+            events = self.check_run([gen(1), 'during ' + gen(2, size=size)], short_rounds=16,
+                                    serial=(2,), batches=[(1,), (1,)])
+            self.assertLess(events.index('T 2 2'), events.index('RESUME 1'))
+        # Neither an over-threshold prompt nor a short one without a free
+        # slot should interrupt the read in progress.
+        self.check_run([gen(1), 'during ' + gen(2, size=257)], short_rounds=16,
+                       serial=(2,), batches=[(1,)])
+        self.check_run([gen(1), gen(2), gen(3), 'during ' + gen(4, short=True)], short_rounds=16,
+                       serial=(4,), batches=[(1, 2, 3)])
+
+    def test_quit_waiting_long(self):
+        self.check_run([gen(1), 'late QUIT'], short_rounds=16, cancel=(1,), resets=(0,))
+        self.check_run([gen(1), 'during ' + gen(2, size=160), 'during QUIT'], short_rounds=16,
+                       batches=[(1,)], cancel=(1, 2), resets=(0, 1))
+
+    def test_stop_on_yield(self):
+        events = self.check_run([gen(1), 'during ' + gen(2, size=160)], short_rounds=16,
+                                mode='stop-on-yield', batches=[(1,)], serial=(2,), cancel=(1,), resets=(0,))
+        self.assertNotIn('RESUME 1', events)
+        self.assertEqual(events.count('T 2 2'), 1)
+
     def test_stop(self):
         self.check_run([gen(1), 'STOP 1', gen(2)], cancel=(1,), resets=(0,), serial=(2,))
         self.check_run([gen(1), gen(2), 'STOP 1'], cancel=(1,), resets=(0,), serial=(2,))
@@ -296,13 +425,15 @@ def dispatch_harness():
     """Run the actual worker loop with the producer ahead of all three readers."""
     src = (SOURCE / 'ds4_model.cu').read_text(encoding='utf-8')
     batch = src[src.index('bool prompt_batch('):]
+    decision = batch[batch.index('bool yielded = false;'):batch.index('std::vector<Run> runs(nr);')]
     init = batch[batch.index('dispatch[i].store(0)'):batch.index('r.prompt_seq =')]
     worker = batch[batch.index('[&, di] {', batch.index('workers[di]->submit(')):]
     worker = worker[:worker.index('});') + 1]
     halt = src[src.index('bool halt_end(int di,'):]
     halt = halt[:halt.index('\n    }') + len('\n    }')]
-    gate = next(line for line in src.splitlines() if 'if (run.allow_chunk &&' in line)
-    return (DISPATCH.replace('@HALT@', halt).replace('@INIT@', init)
+    gate = src[src.index('if (run.allow_chunk &&'):]
+    gate = gate[:gate.index('if (!chunk_go(k))')]
+    return (DISPATCH.replace('@HALT@', halt).replace('@DECISION@', decision).replace('@INIT@', init)
             .replace('@GATE@', gate).replace('@WORKER@', worker))
 
 
@@ -310,14 +441,16 @@ DISPATCH = r'''
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <thread>
 #include <vector>
 
 struct Run {
-    int handoff_base = -1;
+    int prompt_seq = -1, handoff_base = -1;
     std::vector<unsigned> seq;
+    std::vector<int64_t> p0, snap_pos;
     std::function<bool(int, int)> allow_chunk;
 };
 
@@ -339,28 +472,37 @@ struct Pipeline {
     const char* kHalted = "stopped";
     @HALT@
 
-    void exercise(int stop_at, bool error) {
+    void exercise(int stop_at, bool error, bool pause = false, bool at_mark = false) {
         // Complete two chunks, cancel inside a five-chunk row, skip an
         // entire row, then reuse the unissued tickets for the final row.
         constexpr size_t nr = 4;
         constexpr unsigned base = 100;
         Run runs[nr];
+        struct Cursor { int saved = 0; void save(const Chunk&) { ++saved; } };
+        struct { Cursor prompt_flow[4]; } sqs[nr];
         std::atomic<int> dispatch[nr];
         std::atomic<bool> failed{false};
         std::string errors[4];
         std::vector<float> batch_logits(nr);
         struct { int vocab = 1; } g;
         int taken[4][nr]{}, restored[4]{}, finished[4]{};
-        std::function<bool(int)> stopped = [&](int i) {
-            return i == 2 || (i == 1 && taken[0][1] == stop_at);
-        };
+        std::function<bool(int)> stopped;
+        std::function<bool()> yield;
+        if (pause) yield = [&] { return taken[0][0] == 2 && taken[0][1] >= stop_at; };
+        else stopped = [&](int i) { return i == 2 || (i == 1 && taken[0][1] == stop_at); };
+        @DECISION@
         for (size_t i = 0; i < nr; ++i) {
             Run& r = runs[i];
+            r.prompt_seq = (int) i;
             r.seq.resize(i == 1 ? 5 : 2);
+            for (size_t k = 0; k < r.seq.size(); ++k) r.p0.push_back((i == 1 ? 512 : 0) + k * 512);
+            r.snap_pos.push_back(at_mark && i == 1 ? r.p0[stop_at] : r.p0.back() + 511);
             @INIT@
         }
         const auto run_dev_chunks = [&](int di, Run& run, std::string& err) {
             const size_t i = &run - runs;
+            auto* qstate = &sqs[i];
+            Chunk& c = storage[di];
             if (i == 3) assert(restored[di] == 1);
             for (int k = 0; k < (int) run.seq.size(); ++k) {
                 @GATE@
@@ -369,6 +511,7 @@ struct Pipeline {
             return true;
         };
         const auto restore_prompt_stage = [&](int di, std::string& err) {
+            assert(sqs[1].prompt_flow[di].saved == 1);
             assert(err.empty() && storage[di].left == 0);
             assert(storage[di].copies == 1 && devs[di].computes == 1);
             ++restored[di];
@@ -384,6 +527,19 @@ struct Pipeline {
             // stage sees the cancellation before it reads the first ticket.
             auto work = @WORKER@;
             work();
+        }
+        if (pause) {
+            // End before the requested chunk, or finish the row if the
+            // checkpoint in scratch would otherwise be lost.
+            assert(yielded && !failed && dispatch[0] == 2);
+            assert(dispatch[1] == (at_mark ? 5 : -stop_at - 1));
+            assert(dispatch[2] == -1 && dispatch[3] == -1);
+            for (int d = 0; d < 4; ++d) {
+                assert(taken[d][0] == 2 && taken[d][1] == (at_mark ? 5 : stop_at));
+                assert(!taken[d][2] && !taken[d][3] && errors[d].empty());
+                assert(restored[d] == (stop_at > 0 && !at_mark) && finished[d] == (at_mark ? 2 : 1));
+            }
+            return;
         }
         assert(dispatch[1] == -stop_at - 1);
         if (error) {
@@ -404,6 +560,8 @@ struct Pipeline {
 int main() {
     for (int n = 1; n < 5; ++n) Pipeline{}.exercise(n, false);
     Pipeline{}.exercise(2, true);
+    for (int n = 0; n < 5; ++n) Pipeline{}.exercise(n, false, true);
+    Pipeline{}.exercise(2, false, true, true);
 }
 '''
 

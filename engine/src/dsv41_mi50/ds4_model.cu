@@ -1483,11 +1483,31 @@ struct Model::Impl {
     std::vector<Check> mk;
     uint64_t mark_clock = 0;
     bool slot_held = false;           // slot_save took this state and nothing has changed it since
+    // flow_layer splits sums at ring wraps and interleaves VRAM experts.
+    // Keep that order across a yield, without retaining any pending DMA.
+    struct FlowCursor {
+        size_t phase = 0;
+        uint64_t spec = 0, unused = 0;
+        void save(const Chunk& c) {
+            phase = c.ring_n > 0 ? c.n_comp % (size_t) c.ring_n : 0;
+            // flow_layer already called flow_spec for the unissued chunk.
+            // It will be called again when the next run starts.
+            spec = c.it_spec;
+            if (c.spec_k >= 0 && c.n_spec > 0 && (uint64_t) c.n_spec <= spec) spec -= c.n_spec;
+            unused = c.it_spec_unused;
+        }
+        void start(Chunk& c) const {
+            c.base = c.n_read = c.n_dma = c.n_comp = c.ring_n > 0 && phase < (size_t) c.ring_n ? phase : 0;
+            c.it_spec = spec;
+            c.it_spec_unused = unused;
+        }
+    };
     // --parallel (Options::seqs > 1): every conversation's state.  The bound one's host state lives in the fields above
     // (pos, toks, ctoks, ck, mk, mark_clock, slot_held) and its device buffers in the layers and the sources; seq_park()
     // moves that host state here (a multi step reads every conversation's from here), seq_unpark() back.  Every
     // conversation's device pointers stay here, the bound one's too.
     struct SeqState {
+        FlowCursor prompt_flow[4];   // one writer per device in prompt_batch
         int64_t pos = 0;
         std::vector<int32_t> toks, ctoks;
         Check ck[3];
@@ -13214,7 +13234,8 @@ struct Model::Impl {
             CK(cudaStreamSynchronize(s));
             CK(cudaStreamSynchronize(c.cs));
             c.items.clear();
-            c.base = c.n_read = c.n_dma = c.n_comp = 0;
+            if (qstate && run.p0.front() > 0) qstate->prompt_flow[di].start(c);
+            else FlowCursor{}.start(c);
             c.n_file = 0;
             std::fill(c.stage_item.begin(), c.stage_item.end(), -1);
             c.fl_layers.clear();
@@ -13227,7 +13248,7 @@ struct Model::Impl {
             c.fl_cut_r = run.cut_r;
             c.spec_k = c.spec_il = -1;
             c.wait_ms = 0;
-            c.it_file = c.it_ram = c.it_spec = c.it_spec_unused = c.it_lc = 0;
+            c.it_file = c.it_ram = c.it_lc = 0;
             // All the streams of this stage were drained above. The only
             // reusable state is the local expert mapping. Never carry token
             // positions, routing bounds or KV across prompt boundaries.
@@ -13315,7 +13336,10 @@ struct Model::Impl {
                         std::this_thread::sleep_for(std::chrono::microseconds(100));
                     }
             }
-            if (run.allow_chunk && !run.allow_chunk(di, k)) return halt_end(di, err);
+            if (run.allow_chunk && !run.allow_chunk(di, k)) {
+                if (qstate && c.flow) sqs[(size_t) run.prompt_seq].prompt_flow[di].save(c);
+                return halt_end(di, err);
+            }
             if (!chunk_go(k)) return halt_end(di, err);   // (a Stop: the chunks every device reaches are done)
             const int64_t p0 = run.p0[(size_t) k];
             const int transport = run.handoff_base + k;
@@ -14139,9 +14163,11 @@ struct Model::Impl {
                       const std::vector<int>& lengths,
                       const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                       const std::function<bool(int)>& stopped,
-                      const std::function<void(int, int)>& report, std::string& err) {
+                      const std::function<void(int, int)>& report, std::string& err,
+                      const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr) {
         const size_t nr = seq.size();
-        if (nr < 2 || nr > sqs.size() || ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
+        if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() ||
+            ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
             pipe_active || g.glm5 || g.dim != 5120 || g.nl != 40 || g.n_mtp || devs.size() != 4 ||
             groups.size() != devs.size() || workers.size() != devs.size() || chunks.size() != devs.size() ||
             o.expert_cache || prof_on || !imgs.empty() || chunk <= 0 || yoco_layer() >= 0 ||
@@ -14151,6 +14177,15 @@ struct Model::Impl {
         for (const Layer& l : L)
             if (l.nm != 1 || l.pv_n != l.n_slots) return false;
 
+        // Only stage zero decides where to yield. Do not lose a restore
+        // point held in the stage's scratch buffers. Once the first mark
+        // is reached the current row must finish before another can start.
+        bool yielded = false;
+        const auto yield_before = [&](const Run& r, int k) {
+            if (!yield || r.p0[k] >= r.snap_pos.front()) return false;
+            if (!yielded) yielded = yield();
+            return yielded;
+        };
         // Validate the entire group before changing any conversation. Keep
         // chunk sizes, expert order and restore positions identical to a
         // standalone feed. Only transfer slots span prompt boundaries.
@@ -14161,21 +14196,31 @@ struct Model::Impl {
         int events = 0;
         for (size_t i = 0; i < nr; ++i) {
             const int n = lengths[i], s = seq[i];
-            if (s < 0 || s >= (int) sqs.size() || seq_pos(s) != 0 || !ids[i] ||
+            if (s < 0 || s >= (int) sqs.size() || !ids[i] ||
                 std::find(seq.begin(), seq.begin() + i, s) != seq.begin() + i ||
                 n < std::max(2, chunk_min) || n > o.max_context || !pick_path(n) ||
                 inner[i].size() >= (size_t) kSnapN) return false;
-            for (int j = 0; j < n; ++j)
+            // Recomputing per from only the suffix could change the expert
+            // kernel's row count. Resume at an original chunk boundary.
+            const int nc = (n + chunk - 1) / chunk, per = (n + nc - 1) / nc;
+            const int64_t from = seq_pos(s);
+            if (from < 0 || from >= n - 1 || from % per != 0) return false;
+            if (from) {
+                const auto& history = seq_tokens(s);
+                if (!consumed || history.size() != (size_t) from ||
+                    !std::equal(history.begin(), history.end(), ids[i])) return false;
+            }
+            for (int j = (int) from; j < n; ++j)
                 if (ids[i][j] < 0 || ids[i][j] >= g.vocab) return false;
             Run& r = runs[i];
             dispatch[i].store(0);
             // Positive values count chunks committed to the pipeline. A
-            // negative value encodes -(count + 1) at a cancellation boundary.
+            // negative value encodes -(count + 1) at a stop or yield.
             // A lagging stage must still consume every committed transfer.
             r.allow_chunk = [&, i](int di, int k) {
                 if (k == 0) return true;
                 if (di == 0) {
-                    const bool take = !failed.load() && (!stopped || !stopped((int) i));
+                    const bool take = !failed.load() && (!stopped || !stopped((int) i)) && !yield_before(r, k);
                     dispatch[i].store(take ? k + 1 : -k - 1, std::memory_order_release);
                     return take;
                 }
@@ -14190,15 +14235,14 @@ struct Model::Impl {
             r.prompt_seq = s;
             r.failed = &failed;
             r.event_base = events;
-            const int nc = (n + chunk - 1) / chunk, per = (n + nc - 1) / nc;
-            for (int x = 0; x < n; x += per) {
+            for (int x = (int) from; x < n; x += per) {
                 r.p0.push_back(x);
                 r.T.push_back(std::min(per, n - x));
             }
             events += (int) r.T.size();
             r.seq.resize(r.T.size());
             for (const auto& m : inner[i]) {
-                if (m.first <= (r.snap_pos.empty() ? 0 : r.snap_pos.back()) || m.first >= n - 1) return false;
+                if (m.first <= (r.snap_pos.empty() ? from : r.snap_pos.back()) || m.first >= n - 1) return false;
                 r.snap_pos.push_back(m.first);
             }
             r.snap_pos.push_back(n - 1);
@@ -14251,7 +14295,7 @@ struct Model::Impl {
                     // Only the first stage allocates the transfer tickets.
                     // It may reclaim an unissued suffix at a chunk boundary.
                     if (di == 0) {
-                        if (stopped && stopped((int) i)) {
+                        if ((stopped && stopped((int) i)) || yield_before(r, 0)) {
                             dispatch[i].store(-1, std::memory_order_release);
                             continue;
                         }
@@ -14302,18 +14346,33 @@ struct Model::Impl {
         }
         st.layer_ms += now_ms() - t0;
         eg_stats();
+        if (consumed) *consumed = lengths;
         for (size_t i = 0; i < nr; ++i) {
-            if (dispatch[i].load() < 0) {
-                if (std::getenv("DS4_CHUNK_LOG"))
-                    std::fprintf(stderr, "ds4 prompt cancelled: %d tokens, %d of %zu chunks dispatched\n",
-                                 lengths[i], -dispatch[i].load() - 1, runs[i].T.size());
-                continue;
-            }
-            seq_bind(seq[i]);
-            pos = lengths[i];
-            st.tokens += lengths[i];
-            cache_tick(lengths[i]);
             Run& r = runs[i];
+            const int issued = dispatch[i].load();
+            if (issued < 0) {
+                // All four stages have drained the same prefix. Truncate
+                // both histories before another request can use this slot.
+                const int done = (int) r.p0[(size_t) (-issued - 1)];
+                if (consumed) (*consumed)[i] = done;
+                seq_bind(seq[i]);
+                toks.resize((size_t) done);
+                ctoks.resize((size_t) done);
+                pos = done;
+                if (std::getenv("DS4_CHUNK_LOG"))
+                    std::fprintf(stderr, "ds4 prompt %s: %d tokens, %d of %zu chunks dispatched\n",
+                                 stopped && stopped((int) i) ? "cancelled" : "yielded",
+                                 lengths[i], -issued - 1, r.T.size());
+            } else {
+                seq_bind(seq[i]);
+                pos = lengths[i];
+            }
+            const int took = (int) (pos - r.p0.front());
+            if (took > 0) {
+                st.tokens += took;
+                cache_tick(took);
+            }
+            if (issued < 0) continue;
             for (size_t j = 0; j < inner[i].size(); ++j)
                 if (Check* dst = mark_room(inner[i][j].first, inner[i][j].second)) {
                     r.saved[j].shared = dst->shared;
@@ -17793,10 +17852,11 @@ bool Model::feed_prompt_batch(const std::vector<int>& seq, const std::vector<con
                               const std::vector<int>& lengths,
                               const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                               const std::function<bool(int)>& stopped,
-                              const std::function<void(int, int)>& progress, std::string& err) {
+                              const std::function<void(int, int)>& progress, std::string& err,
+                              const std::function<bool()>& yield, std::vector<int>* consumed) {
     if (p_->gpu_dirty(err)) return false;
 #if defined(STRATA_EXPERIMENTAL_GFX906)
-    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err);
+    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed);
 #else
     return false;
 #endif

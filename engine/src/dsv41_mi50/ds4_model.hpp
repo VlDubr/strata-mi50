@@ -145,14 +145,19 @@ public:
     bool feed_marks(const int* tokens, int n, int logits_rows, int slot,
                     const std::vector<std::pair<int64_t, bool>>& inner, std::string& err);
     bool marks_inside(int n, const std::vector<int64_t>& rel) const;
-    /// Pipeline whole, independent fresh prompts across layer groups. Each
-    /// completed row keeps checkpoint 1 before its final token. An empty
-    /// error on refusal means the caller can still feed the rows serially.
+    /// Pipeline independent text prompts across layer groups. Pass the original
+    /// full inputs again to continue yielded rows. Only the first stage calls
+    /// yield, at a row or chunk boundary before the first restore point.
+    /// Yield requires consumed. On success it holds absolute token counts,
+    /// including the committed prefixes of stopped rows. Only completed rows
+    /// have logits and checkpoint 1 before the final token. An empty error on
+    /// refusal means the caller can still feed the remaining tokens serially.
     bool feed_prompt_batch(const std::vector<int>& seq, const std::vector<const int*>& ids,
                            const std::vector<int>& lengths,
                            const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                            const std::function<bool(int)>& stopped,
-                           const std::function<void(int, int)>& progress, std::string& err);
+                           const std::function<void(int, int)>& progress, std::string& err,
+                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr);
     bool select_prompt_row(int row, std::string& err);
     /// The next token from the last feed's last logit row (greedy when temperature <= 0).
     int sample(float temperature, float top_p, int top_k, float min_p, uint64_t seed, uint64_t counter);

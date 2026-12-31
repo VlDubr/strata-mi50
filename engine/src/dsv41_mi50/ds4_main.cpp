@@ -2090,6 +2090,26 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // the reader's lines posted and taken: one waiting, a prompt read alone yields to it
         std::atomic<long long> lines_posted{0};
         long long lines_taken = 0;
+        const int short_rounds = prompt_batch ? std::min(64, env_count("STRATA_DS4_SHORT_ROUNDS", 0)) : 0;
+        constexpr size_t short_limit = 256, long_limit = 768;
+        const auto short_request = [&](const Act& a) {
+            return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
+        };
+        // A hint only. The reader does not parse a GEN twice or inspect
+        // mutable slots. Stop scanning the final ID field at the threshold.
+        const auto short_line = [&](const std::string& line) {
+            if (!short_rounds || line.rfind("GEN ", 0) != 0) return false;
+            size_t commas = 0;
+            const size_t last = line.find_last_not_of(" \r\n");
+            if (last == std::string::npos) return false;
+            for (size_t j = last + 1; j > 0 && line[j - 1] != ' '; --j)
+                if (line[j - 1] == ',' && ++commas >= short_limit) return false;
+            return true;
+        };
+        std::atomic<long long> short_posted{0};
+        long long short_taken = 0;
+        int rounds = 0;   // rounds since the last piece
+        bool expedited = false, interrupted = false;
         // the Monitor's counters: over everything written since the engine was last idle
         double busy_t1 = 0;
         long long busy_n = 0, busy_io = -1;
@@ -2585,6 +2605,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             seq_rid[(size_t) best] = rid;
             if (acts.empty()) start_monitor();
             if (a->reading) {
+                if (short_rounds && read_line.empty()) {
+                    rounds = 0;
+                    expedited = interrupted = false;
+                }
                 if (prompt_batch) read_line.push_back(a.get());
                 else join_read(a.get());
             }
@@ -2598,7 +2622,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         strata::ds4::evt::Engine eng;
         bool quit = false;
         bool turn_queued = false;   // (one turn in the queue at a time: each queues the next as it ends)
-        int rounds = 0;             // (the rounds since the last piece)
         const auto admit_waiting = [&] {
             while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
                 const std::string g = waiting.front();
@@ -2616,15 +2639,17 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (!a->done) read_turn(*a, alone ? a->r.ids.size() : read_piece, alone);
             if (a->reading && !a->done) read_line.push_back(a);
         };
-        const auto read_batch = [&] {
+        const auto read_batch = [&](bool short_only, bool resumable) {
             std::vector<Act*> batch;
-            while (!read_line.empty()) {
+            for (size_t left = read_line.size(); left; --left) {
                 Act* a = read_line.front();
                 read_line.pop_front();
                 if (in.stopped(a->r.rid)) read_turn(*a, 0, false);
+                else if (short_only && !short_request(*a)) read_line.push_back(a);
                 else batch.push_back(a);
             }
-            if (batch.size() < 2) {
+            if (batch.empty()) return;
+            if (batch.size() == 1 && !resumable) {
                 for (Act* a : batch) read_turn(*a, a->r.ids.size(), false);
                 return;
             }
@@ -2648,7 +2673,16 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             };
             std::string failure;
             bind(seq.front());   // set aside any pictures held by a conversation outside this text batch
-            const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure);
+            std::vector<int> consumed;
+            std::function<bool()> yield;
+            if (resumable) {
+                const bool available = !interrupted && !expedited && acts.size() < (size_t) nseq;
+                yield = [&, available] {
+                    return available && short_posted.load(std::memory_order_acquire) > short_taken;
+                };
+            }
+            const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
+                                                yield, resumable ? &consumed : nullptr);
             check_gpu_clean();
             if (std::getenv("DS4_CHUNK_LOG"))
                 std::fprintf(stderr, "ds4 prompt batch: %zu requests, %lld tokens, %s\n", batch.size(),
@@ -2663,6 +2697,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 bind(a.seq);
                 std::string why = failure;
                 const bool cancel = stopped((int) i);
+                if (ok && !cancel && resumable && consumed[i] < lengths[i]) {
+                    a.P.done = (size_t) consumed[i];
+                    interrupted = true;
+                    read_line.push_back(&a);
+                    if (consumed[i]) progress((int) i, consumed[i]);
+                    continue;
+                }
                 const bool ready = ok && !cancel && m.select_prompt_row((int) i, why);
                 if (!ready && !cancel && why.empty()) why = "missing prompt logit row";
                 if (!finish_read(a.r, " " + std::to_string(a.r.rid), a.P, ready, cancel, why)) {
@@ -2708,9 +2749,23 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (acts.empty()) return;
                 const bool answering = std::any_of(acts.begin(), acts.end(),
                                                    [](const std::unique_ptr<Act>& a) { return !a->reading; });
-                if (!read_line.empty() && (!answering || rounds >= read_rounds)) {
+                // One short group and one bounded decode budget per waiting
+                // long group. Later arrivals cannot renew that budget. A
+                // resumed run must advance even if more short lines arrive.
+                const bool large = short_rounds && std::any_of(read_line.begin(), read_line.end(),
+                    [&](const Act* a) { return a->r.ids.size() - a->P.from > long_limit; });
+                const bool first = large && !expedited;
+                const bool small = first && std::any_of(read_line.begin(), read_line.end(),
+                    [&](const Act* a) { return short_request(*a); });
+                if (small || (first && answering && std::any_of(acts.begin(), acts.end(),
+                        [&](const std::unique_ptr<Act>& a) { return !a->reading && short_request(*a); }))) {
+                    expedited = true;
+                    rounds = 0;
+                }
+                const int budget = large && expedited ? short_rounds : read_rounds;
+                if (!read_line.empty() && (small || !answering || rounds >= budget)) {
                     if (prompt_batch) {
-                        read_batch();
+                        read_batch(small, large && !small);
                         // As for a single read on admission, start measuring decode
                         // after the initial prefill, including a one-request batch.
                         if (!answering && !busy_n) start_monitor();
@@ -2746,6 +2801,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 queue_turn();
                 return;
             }
+            if (short_rounds) {
+                rounds = 0;
+                expedited = interrupted = false;
+            }
             if (quit) {
                 eng.stop();
                 return;
@@ -2759,6 +2818,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // they are), anything else answered at once (STOP <rid> is the reader's)
         const auto on_line = [&](const std::string& ln) {
             ++lines_taken;
+            if (short_line(ln)) ++short_taken;
             if (ln == "QUIT") {
                 quit = true;
                 in.stop_all.store(true);
@@ -2780,6 +2840,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             while (!quit_seen && in.next(l)) {
                 quit_seen = l == "QUIT";
                 lines_posted.fetch_add(1, std::memory_order_release);
+                if (short_line(l)) short_posted.fetch_add(1, std::memory_order_release);
                 eng.add([&, l] { on_line(l); }, kLine);
             }
             if (!quit_seen) {
