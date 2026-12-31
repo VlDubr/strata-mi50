@@ -7,6 +7,7 @@
     python3 tools/mi50_overflow.py --stagger --reference stagger.jsonl >candidate-stagger.jsonl
     python3 tools/mi50_overflow.py --seed 1 >fresh.jsonl
     python3 tools/mi50_overflow.py --seed 2 --long-tokens 128 >sustained.jsonl
+    python3 tools/mi50_overflow.py --seed 3 --compact --long-tokens 128 >compact.jsonl
     python3 tools/mi50_overflow.py --compare baseline.jsonl candidate.jsonl
 
 Use the same --prefix and --seed on both builds with independent empty test
@@ -40,8 +41,9 @@ LEAD = .7
 LONG_LIMITS = (32, 128)
 
 
-def prompts(prefix, seed=None):
-    texts = [f"{name} {prefix} " + perf4_prompt(8, i) for i, name in enumerate(LONG)] + [
+def prompts(prefix, seed=None, compact=False):
+    records = 96 if compact else 208
+    texts = [f"{name} {prefix} " + perf4_prompt(8, i, records=records) for i, name in enumerate(LONG)] + [
         f"{name} {prefix} component check. Give a numbered list of 40 technical details. Start at 1."
         for name in ("Prism", "Linen")]
     if seed is None:
@@ -60,6 +62,10 @@ def long_metrics(rows):
                 long_decode=median(r["decode"] for r in rows[:8]))
 
 
+def long_size(n, compact):
+    return 1150 <= n <= 1250 if compact else 2500 <= n <= 2600
+
+
 def snapshot(b, generation):
     metrics = b.get("metrics")
     require(metrics["engine"]["gen"] == generation, "Engine restarted")
@@ -70,7 +76,7 @@ def snapshot(b, generation):
                                    "outside_slots", "generated", "parallel")}
     state.update(active=b.active(), at=time.perf_counter(), occupied=len(slots),
                  long_reads=sum(s["state"] == "reading" and not s["generated"]
-                                and 2500 <= s["prompt_tokens"] <= 2600 for s in slots),
+                                and long_size(s["prompt_tokens"], getattr(b.args, "compact", False)) for s in slots),
                  short_slots=sum(s["prompt_tokens"] < 96 for s in slots))
     return state
 
@@ -88,6 +94,8 @@ def full(state, n):
 def validate(run, messages):
     rows = run["rows"]
     long_tokens = run.get("long_tokens", 32)
+    compact = run.get("compact", False)
+    require(type(compact) is bool, "Invalid compact flag")
     require(type(long_tokens) is int and long_tokens in LONG_LIMITS, "Invalid long token limit")
     require(run["model"] == MODEL and run["case"] in ("overflow", "stagger") and run["mode"] == "parallel"
             and not run["errors"] and run["stable"] and run["pending"] == 0
@@ -125,7 +133,7 @@ def validate(run, messages):
                 f"Incomplete row {i}")
         require(t["cache_n"] == u["prompt_tokens_details"]["cached_tokens"] == 0
                 and t["prompt_n"] == u["prompt_tokens"]
-                and (2500 <= t["prompt_n"] <= 2600 if i < 8 else 12 <= t["prompt_n"] < 96),
+                and (long_size(t["prompt_n"], compact) if i < 8 else 12 <= t["prompt_n"] < 96),
                 f"Cached or unexpected prompt {i}")
         require(0 < row["ttft"] < row["seconds"] and math.isfinite(row["seconds"])
                 and 0 < row["decode"] < math.inf
@@ -159,7 +167,7 @@ def compare(before, after, prefix=None):
         require(long_tokens == new.get("long_tokens", 32), f"Different long token limits in pair {k}")
         fallback = default_prefix(old["case"] == "stagger") if prefix is None else prefix
         for run in (old, new):
-            texts = prompts(run.get("prefix", fallback), run.get("seed"))
+            texts = prompts(run.get("prefix", fallback), run.get("seed"), run.get("compact", False))
             validate(run, [[dict(role="user", content=t)] for t in texts])
         check_rows(old, new)
         a, b = report_metrics(old), report_metrics(new)
@@ -232,6 +240,7 @@ def measure(b, texts):
                first_long_end=min(r["end"] for r in rows[:8]), wall=max(r["end"] for r in rows),
                short_ttft=sorted(r["ttft"] for r in rows[8:]), median_decode=median(r["decode"] for r in rows),
                pending=b.active(), stable=generation == b.get("metrics")["engine"]["gen"], **long_metrics(rows), **samples)
+    run["compact"] = getattr(b.args, "compact", False)
     validate(run, messages)
     if ref:
         check_rows(ref, run)
@@ -244,6 +253,7 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--timeout", type=float, default=240)
     parser.add_argument("--stagger", action="store_true", help="Send one long prompt 0.7 s before the other seven")
+    parser.add_argument("--compact", action="store_true", help="Use 96 records per long prompt (~1,200 tokens).")
     parser.add_argument("--prefix", help="Prompt tag (default Ridge, or Fjord with --stagger). Also for legacy files.")
     parser.add_argument("--seed", type=int, help="Prepend a distinct number to each prompt. Does not change sampling.")
     parser.add_argument("--long-tokens", type=int, choices=LONG_LIMITS,
@@ -254,7 +264,7 @@ if __name__ == "__main__":
                        help="Validate and compare JSONL files offline in record order")
     args = parser.parse_args()
     if args.compare:
-        if args.stagger or args.seed is not None or args.long_tokens is not None:
+        if args.stagger or args.compact or args.seed is not None or args.long_tokens is not None:
             parser.error("--compare reads the case, seed and output limits from the captures")
         try:
             files = [[json.loads(s) for s in path.read_text(encoding="utf-8-sig").splitlines() if s.strip()]
@@ -269,6 +279,6 @@ if __name__ == "__main__":
         parser.error("--seed must be nonnegative")
     if args.long_tokens is None:
         args.long_tokens = 32
-    result = measure(Bench(args), prompts(args.prefix, args.seed))
+    result = measure(Bench(args), prompts(args.prefix, args.seed, args.compact))
     result.update(prefix=args.prefix, seed=args.seed)
     print(json.dumps(result), flush=True)

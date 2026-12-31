@@ -34,11 +34,11 @@ TOPICS = ("wind turbines", "mechanical watches", "diesel engines", "suspension b
           "flywheels", "high speed rail", "lead batteries")
 
 
-def perf4_prompt(n, i):
+def perf4_prompt(n, i, *, records=208):
     """Keep these bytes identical to p4parallel.py in the perf4 results."""
     title = TOPICS[i + {1: 0, 2: 1, 8: 3}[n]].title()
     return (f"{title} data sheet. Inspect the records.\n"
-            + "Temperature, pressure, flow and torque were recorded every second.\n" * 208
+            + "Temperature, pressure, flow and torque were recorded every second.\n" * records
             + f"Task {i+1}: describe {TOPICS[i]} in detail. "
             + "Write a numbered technical handbook of 40 sections with 3 complete sentences per section. Start at 1.")
 

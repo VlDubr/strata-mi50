@@ -23,6 +23,22 @@ class OverflowTest(unittest.TestCase):
         cls.mismatch = json.loads((folder / "p9fstagger.jsonl").read_bytes())
         cls.messages = [[dict(role="user", content=t)] for t in prompts("Ridge")]
 
+    def test_compact_prompts_and_capture(self):
+        labels = prompts("Ridge", 18, True)
+        self.assertEqual(labels[8:], prompts("Ridge", 18)[8:])
+        self.assertTrue(all(t.count("Temperature, pressure") == 96 for t in labels[:8]))
+        data = deepcopy(self.run_data)
+        data.update(seed=18, compact=True)
+        for i, (row, text) in enumerate(zip(data["rows"], labels)):
+            row["input_hash"] = digest(json.dumps([dict(role="user", content=text)]))
+            if i < 8:
+                row["timings"]["prompt_n"] = row["usage"]["prompt_tokens"] = 1202
+                row["usage"]["total_tokens"] = 1234
+        self.assertIn("overflow", compare([data], [data]))
+        data["compact"] = False
+        with self.assertRaises(RuntimeError):
+            compare([data], [data])
+
     def test_seeded_inputs(self):
         baseline = prompts("Ridge")
         seeded = prompts("Ridge", 0)
