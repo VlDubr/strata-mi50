@@ -2677,6 +2677,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
                 [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
             const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
+            // Stage zero may check for a short request after an early
+            // answer has released a slot. Only the controller owns acts.
+            std::atomic<size_t> free_slots{(size_t) nseq - acts.size()};
             int fresh_answers = 0;
             if (stream_rounds) {
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
@@ -2699,6 +2702,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             finish_done(true);
                             more = std::any_of(acts.begin(), acts.end(), active);
                         }
+                        free_slots.store((size_t) nseq - acts.size(), std::memory_order_release);
                         bind(initial);
                         return more;
                     };
@@ -2764,9 +2768,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<int> consumed;
             std::function<bool()> yield;
             if (resumable) {
-                const bool available = !interrupted && !expedited && acts.size() < (size_t) nseq;
-                yield = [&, available] {
-                    return available && short_posted.load(std::memory_order_acquire) > short_taken;
+                // Lines already consumed by on_line are counted in short_taken
+                // even if every slot was occupied. Keep their FIFO order.
+                size_t ahead = 0;
+                while (ahead < waiting.size() && ahead < (size_t) nseq && !short_line(waiting[ahead])) ++ahead;
+                const bool queued = ahead < waiting.size() && ahead < (size_t) nseq;
+                const bool allowed = !interrupted && !expedited;
+                yield = [&, allowed, ahead, queued] {
+                    return allowed && free_slots.load(std::memory_order_acquire) > ahead &&
+                           (queued || short_posted.load(std::memory_order_acquire) > short_taken);
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,

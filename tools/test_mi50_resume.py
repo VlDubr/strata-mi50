@@ -342,6 +342,63 @@ DRIVER = r'''
         assert(ck[1].pos == 3199 && mk.size() == 1 && mk[0].pos == 2688);
     }
 
+    void yield_after_publication() {
+        early = true;
+        ordered_start = 100;
+        // All slots are taken. Stage zero has issued row one's first
+        // chunk when the controller publishes row zero and frees a slot.
+        wait_rounds[1] = 1;
+        constexpr int length = 2546;
+        std::vector<const int*> data;
+        for (int s = 0; s < 4; ++s) {
+            ids[s].assign(length, 10 + s);
+            marks[s] = {{length - 512, false}};
+            data.push_back(ids[s].data());
+        }
+        std::vector<int> consumed;
+        std::string err;
+        bool published = false;
+        const auto controller = std::this_thread::get_id();
+        auto publish = [&](int row) {
+            assert(std::this_thread::get_id() == controller && !published && row == 0);
+            assert(finished[0] == 15 && sq_bound == 0 && pos == length && toks == ids[0]);
+            published = true;
+        };
+        auto decode = [&] {
+            assert(std::this_thread::get_id() == controller && published && !decoded);
+            check_ordered();
+            toks.push_back(90);
+            ctoks.push_back(ctok(pos, 90));
+            ++pos;
+            ++decoded;
+            return false;
+        };
+        auto yield = [&] { return decoded.load() != 0; };
+        assert(prompt_batch({0,1,2,3}, data, std::vector<int>(4, length),
+                            std::vector<Marks>(marks, marks + 4), {}, {}, err, yield,
+                            &consumed, decode, publish));
+        assert(err.empty() && published && decoded == 1 && decode_slot_base == 0);
+        assert((consumed == std::vector<int>{length,637,0,0}));
+        assert(st.tokens == length + 637 && ticks == st.tokens);
+        for (int s = 1; s < 4; ++s) {
+            seq_bind(s);
+            assert(pos == consumed[s] && toks.size() == size_t(pos) && ctoks.size() == toks.size());
+            assert(ck[1].pos == -1 && mk.empty() && !finished[s]);
+            for (int j = 0; j < pos; ++j) assert(toks[j] == ids[s][j] && ctoks[j] == ctok(j, toks[j]));
+        }
+        seq_bind(0);
+        assert(pos == length + 1 && toks.size() == size_t(pos) && ctoks.size() == toks.size());
+        for (int j = 0; j < length; ++j) assert(toks[j] == ids[0][j] && ctoks[j] == ctok(j, toks[j]));
+        assert(ck[1].pos == length - 1 && mk.size() == 1 && mk[0].pos == length - 512);
+        early = false;
+        run({1,2,3}, {length,length,length});
+        assert(sq_bound == 0 && pos == length + 1 && toks.back() == 90 && ctoks.back() == ctok(length, 90));
+        assert(ck[1].pos == length - 1 && mk.size() == 1 && mk[0].pos == length - 512);
+        assert(st.tokens == 4 * length && ticks == st.tokens);
+        for (auto& stage : trace)
+            for (auto& row : stage) assert((row == std::vector<int>{637,637,637,635}));
+    }
+
     enum PairTest { paired, uneven, expired, skipped };
     void publish_interior_rows(PairTest test) {
         early = true;
@@ -449,6 +506,10 @@ int main() {
     for (bool fail : {false, true}) {
         Trial t;
         t.publish_during_prefill(fail);
+    }
+    {
+        Trial t;
+        t.yield_after_publication();
     }
     for (auto test : {Trial::paired, Trial::uneven, Trial::expired, Trial::skipped}) {
         Trial t;

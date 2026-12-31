@@ -73,7 +73,9 @@ struct Model {
         if (mode == "slow-burst") return 32;
         return mode == "burst" || mode == "small-burst" ? 13 : 0;
     }
-    int seq_count() const { return mode == "burst" || mode == "slow-burst" || mode == "pair" ? 8 : 3; }
+    int seq_count() const {
+        return mode == "burst" || mode == "slow-burst" || mode == "pair" || mode == "full" ? 8 : 3;
+    }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& tokens() const { return empty; }
@@ -124,7 +126,36 @@ struct Model {
         if (mode == "fallback") return false;
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
+        const auto resume_at = [&](size_t i) {
+            if (rows[i] == paused) {
+                assert(seq[i] == paused_slot && lengths[i] == 8442 + paused);
+                std::printf("RESUME %d\n", paused);
+                paused = -1;
+            }
+        };
+        if (arrive) {
+            assert(!yield || !yield());
+            auto post = std::move(arrive);
+            arrive = {};
+            post();
+        }
+        // Check for a short request before delivery and after each decode
+        // turn. Published rows are complete and their Acts may be gone.
+        const auto yield_at = [&](size_t i) {
+            if (!yield || !yield()) return false;
+            assert(consumed && i < lengths.size() && lengths[i] > 768);
+            paused = rows[i];
+            paused_slot = seq[i];
+            std::fill(consumed->begin() + i, consumed->end(), 0);
+            const int chunks = (lengths[i] + prompt_chunk() - 1) / prompt_chunk();
+            (*consumed)[i] = (lengths[i] + chunks - 1) / chunks;
+            progress((int) i, (*consumed)[i]);
+            if (mode == "stop-on-yield") in.cancelled = paused;
+            return true;
+        };
+        if (yield_at(0)) return true;
         if (publish) assert(decode && seq.size() > 1);
+        size_t published = 0;
         if (decode) {
             const int initial = slot;
             const bool active = std::find(seq.begin(), seq.end(), initial) == seq.end();
@@ -132,14 +163,17 @@ struct Model {
             for (int layer = 0; layer < 4; ++layer) {
                 if (publish && (size_t) layer + 1 < seq.size()) {
                     if (mode == "stop-on-publish") in.cancelled = rows.at(layer);
+                    resume_at(layer);
                     publish(layer);
                     assert(slot == initial);
                     std::printf("PUBLISHED %d\n", rows.at(layer));
                     if (mode == "pair" && layer == 1) {
-                        publish(++layer);
+                        resume_at(++layer);
+                        publish(layer);
                         assert(slot == initial);
                         std::printf("PUBLISHED %d\n", rows.at(layer));
                     }
+                    published = layer + 1;
                 }
                 decoding = true;
                 decoded = calls = checked = 0;
@@ -147,35 +181,15 @@ struct Model {
                 decoding = false;
                 assert(slot == initial && calls == checked && (decoded || !more));
                 std::printf("STREAM %d %d %d\n", initial, decoded, (int) more);
+                if (yield_at(published)) return true;
                 if (!more && (!publish || (size_t) layer + 2 >= seq.size())) break;
             }
             if (mode == "error-after-publish") { err = "batch failure"; return false; }
         } else assert(slot == seq.front());
-        if (arrive) {
-            assert(!yield || !yield());
-            auto post = std::move(arrive);
-            arrive = {};
-            post();
-            if (yield && yield()) {
-                assert(consumed && lengths.front() > 768);
-                paused = rows.front();
-                paused_slot = seq.front();
-                consumed->assign(seq.size(), 0);
-                const int chunks = (lengths.front() + prompt_chunk() - 1) / prompt_chunk();
-                (*consumed)[0] = (lengths.front() + chunks - 1) / chunks;
-                progress(0, consumed->front());
-                if (mode == "stop-on-yield") in.cancelled = paused;
-                return true;
-            }
-        }
-        for (size_t i = 0; i < seq.size(); ++i)
-            if (rows[i] == paused) {
-                assert(seq[i] == paused_slot && lengths[i] == 8442 + paused);
-                std::printf("RESUME %d\n", paused);
-                paused = -1;
-            }
-        for (size_t i = 0; i < seq.size(); ++i)
+        for (size_t i = published; i < seq.size(); ++i) {
+            resume_at(i);
             if (!stopped(i)) progress(i, lengths[i] / 2);
+        }
         return true;
     }
     bool select_prompt_row(int row, std::string& err) {
@@ -592,6 +606,36 @@ class AdmissionTest(unittest.TestCase):
                        serial=(2,), batches=[(1,)])
         self.check_run([gen(1), gen(2), gen(3), 'during ' + gen(4, short=True)], short_rounds=16,
                        serial=(4,), batches=[(1, 2, 3)])
+
+    def test_full_batch_releases_slot_for_short(self):
+        # An already admitted line in waiting has been counted by short_taken.
+        # A late line has only been posted. Neither can bypass an older GEN.
+        for late in (False, True):
+            for queued_long in (False, True):
+                with self.subTest(late=late, queued_long=queued_long):
+                    lines = [gen(i) for i in range(1, 9)]
+                    if queued_long:
+                        lines.append(gen(9))
+                    short = 10 if queued_long else 9
+                    lines.append(('during ' if late else '') + gen(short, short=True, tokens=3))
+                    resume = 3 if queued_long else 2
+                    events = self.check_run(lines, mode='full', short_rounds=16, stream_rounds=4,
+                                            serial=(short,), batches=[tuple(range(1, 9)), tuple(range(resume, short))])
+                    self.assertEqual([x for x in events if x.startswith('RESUME ')], [f'RESUME {resume}'])
+                    before = events[:events.index(f'RESUME {resume}')]
+                    self.assertEqual([x for x in before if x.startswith('PUBLISHED ')],
+                                     [f'PUBLISHED {i}' for i in range(1, resume)])
+                    self.assertEqual(before.count(f'T {short} {short}'), 3)
+                    self.assertTrue(any(x.startswith(f'PP {resume} 768 ') for x in before))
+                    for i in range(1, short):
+                        self.assertEqual(events.count(f'T {i} {i}'), 1)
+
+    def test_full_batch_without_free_slot_keeps_reading(self):
+        lines = [gen(i, tokens=80) for i in range(1, 9)] + ['during ' + gen(9, short=True)]
+        events = self.check_run(lines, mode='full', short_rounds=16, stream_rounds=4,
+                                serial=(9,), batches=[tuple(range(1, 9))])
+        self.assertFalse(any(x.startswith('RESUME ') for x in events))
+        self.assertLess(events.index('T 8 8'), events.index('SERIAL 9'))
 
     def test_quit_waiting_long(self):
         self.check_run([gen(1), 'late QUIT'], short_rounds=16, cancel=(1,), resets=(0,))
