@@ -2573,7 +2573,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             read_line.insert(at, a);
         };
         // A GEN line into a free conversation, read now or queued in read_line.
-        const auto admit = [&](const std::string& ln, Act** window = nullptr) {
+        const auto admit = [&](const std::string& ln, bool guest = false, Act** window = nullptr) {
             const bool geni = ln.rfind("GENI ", 0) == 0;
             auto a = std::make_unique<Act>();
             Req& r = a->r;
@@ -2588,9 +2588,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 return;
             }
             // the conversation: the idle one the prompt reuses the most of (its whole state continued, else a
-            // checkpoint it can go back to), else an empty one, else the least recently used
+            // checkpoint it can go back to), else an empty one, else the least recently used.
+            // With no reuse, prefer a short history over a slot save while prefill is parked.
             int best = -1;
             int64_t best_u = -1;
+            int best_cost = 0;
             for (int s = 0; s < nseq; ++s) {
                 if (seq_rid[(size_t) s] >= 0) continue;
                 bind(s);
@@ -2600,11 +2602,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 int64_t u = 0;
                 if (!st.empty() && c == st.size() && st.size() < r.ids.size()) u = (int64_t) st.size();
                 else if (c > 0) u = std::max<int64_t>(0, m.restorable((int64_t) std::min(c, r.ids.size() - 1)));
-                const bool better = best < 0 || u > best_u ||
-                                    (u == best_u && (st.empty() != m.seq_tokens(best).empty()
-                                                         ? st.empty()
-                                                         : seq_used[(size_t) s] < seq_used[(size_t) best]));
-                if (better) best = s, best_u = u;
+                const int cost = st.empty() ? 0 : (guest && !u && slot_max > 0 && st.size() >= slot_min ? 2 : 1);
+                if (best < 0 || u > best_u || (u == best_u &&
+                        (cost < best_cost || (cost == best_cost && seq_used[(size_t) s] < seq_used[(size_t) best])))) {
+                    best = s;
+                    best_u = u;
+                    best_cost = cost;
+                }
             }
             if (best < 0) {   // (the server gives each conversation one request: a request over that waits)
                 waiting.push_front(ln);
@@ -2686,10 +2690,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             // the decode streams, but a second chunk pass would deadlock
             // on warm_mu and overwrite the parked batch's transfers.
             const char* pick = std::getenv("DS4_PICK");
+            // A leading long request can already be answering when the
+            // other slots start reading. Count it towards saturation too.
             const bool saturated = early && resumable && short_rounds && batch.size() >= 4 &&
-                batch.size() == (size_t) nseq && (!pick || std::string(pick) != "adaptive") &&
-                std::all_of(batch.begin(), batch.end(), [&](const Act* a) {
-                    return a->r.ids.size() >= long_limit;
+                acts.size() == (size_t) nseq && (!pick || std::string(pick) != "adaptive") &&
+                std::all_of(acts.begin(), acts.end(), [&](const std::unique_ptr<Act>& a) {
+                    return !a->done && a->r.ids.size() >= long_limit;
                 });
             int guests = 0;
             const auto stage_lines = [&] {
@@ -2713,7 +2719,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::string line = std::move(waiting.front());
                 waiting.pop_front();
                 ++guests;
-                admit(line, pair ? nullptr : &window);
+                admit(line, true, pair ? nullptr : &window);
             };
             int fresh_answers = 0;
             if (stream_rounds) {

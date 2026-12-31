@@ -64,7 +64,7 @@ struct Model {
     Input& in;
     std::string mode;
     int slot = 0, logit = -1;
-    std::vector<int> rows, slots, empty;
+    std::vector<int> rows, slots, empty, parked_history[8];
     std::function<void()> arrive;
     int paused = -1, paused_slot = -1;
     bool decoding = false;
@@ -79,9 +79,9 @@ struct Model {
     }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
-    const auto& tokens() const { return empty; }
-    const auto& seq_tokens(int) const { return empty; }
-    int restorable(int64_t) const { return -1; }
+    const auto& seq_tokens(int s) const { return decoding ? parked_history[s] : empty; }
+    const auto& tokens() const { return seq_tokens(slot); }
+    int restorable(int64_t prefix) const { return decoding ? (int) prefix : -1; }
     int dim() const { return 5120; }
     int prompt_chunk() const { return 768; }
     int pipeline_stages() const { return 4; }
@@ -148,12 +148,14 @@ struct Model {
             // The first stream emits 32 tokens, then 20 four-token turns.
             // The next row publishes at token 112. The first slot frees
             // after turn 24, while the second answer is still in progress.
-            const int layers = sustained() ? (mode == "sustain-edge" ? 26 : 50) :
+            const int layers = mode == "sustain-active" ? 70 :
+                               sustained() ? (mode == "sustain-edge" ? 26 : 50) :
                                mode == "overflow" && publish ? (int) seq.size() - 1 : 4;
             for (int layer = 0; layer < layers; ++layer) {
                 if (sustained()) {
-                    if (layer == 0 || layer == 21 || (mode == "sustain-three" && layer == 23)) {
-                        const int row = layer == 0 ? 0 : layer == 21 ? 1 : 2;
+                    const int first = active ? 18 : 0, second = active ? 40 : 21;
+                    if (layer == first || layer == second || (mode == "sustain-three" && layer == 23)) {
+                        const int row = layer == first ? 0 : layer == second ? 1 : 2;
                         publish(row);
                         assert(slot == initial);
                         std::printf("PUBLISHED %d\n", rows.at(row));
@@ -223,6 +225,8 @@ int main(int argc, char** argv) {
     Input in;
     Model m{in, argv[1]};
     std::vector<Pic> held;
+    constexpr int slot_max = 4;
+    constexpr size_t slot_min = 1024;
     // Only admission advances this clock. Engine::pump still times out when idle.
     double clock_ms = 0;
     const auto now_ms = [&] { return clock_ms; };
@@ -327,6 +331,19 @@ DRIVER = r'''
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.rfind("STOP ", 0) == 0) { in.cancelled = std::stoll(line.substr(5)); continue; }
+        if (line == "first-token") {
+            assert(eng.pump(0) && eng.pump(0));
+            assert(acts.size() == 1 && acts.front()->produced == 1);
+            continue;
+        }
+        if (line.rfind("history ", 0) == 0) {
+            std::istringstream fields(line.substr(8));
+            int seq, count, token;
+            assert(fields >> seq >> count >> token);
+            assert(seq >= 0 && seq < m.seq_count() && count >= 0);
+            m.parked_history[seq].assign(count, token);
+            continue;
+        }
         if (line == "idle") {
             while (eng.pump(0)) {}
             assert(acts.empty());
@@ -640,6 +657,42 @@ class AdmissionTest(unittest.TestCase):
                         self.assertEqual(events[start:end].count(f'T {member} {member}'), 32)
                 self.assertLess(events.index('RETURN'), events.index('SERIAL 11'))
 
+    def test_overflow_short_waves_cannot_renew_priority_over_a_waiting_long_read(self):
+        # Two full snapshots arrive while all eight slots are in use.
+        # Only 9 may join a pair. The long request at 10 blocks 11..24.
+        lines = [gen(i, size=2545, tokens=32) for i in range(1, 9)]
+        lines += ['during ' + gen(i, size=2545 if i == 10 else 25, tokens=32) for i in range(9, 25)]
+        events = self.check_run(lines, mode='overflow', batches=[tuple(range(1, 9)), (10,)],
+                                serial=[9, *range(11, 25)], short_rounds=32, stream_rounds=4)
+        self.assertEqual([x for x in events if x.startswith('INSERT ')], ['INSERT 9 0'])
+        self.assertLess(events.index('RETURN'), events.index('SERIAL 11'))
+
+        # The last original answer gets all its turns alongside 11..16.
+        # The next wave occupies the freed slots but cannot get another
+        # 32 rounds before the queued long prompt starts.
+        read = events.index('BATCH 10')
+        self.assertEqual(events[:read].count('T 8 8'), 32)
+        self.assertLess(events.index('SERIAL 17'), read)
+        for rid in range(17, 24):
+            self.assertLess(read, events.index(f'T {rid} {rid}'))
+        self.assertLess(events.index('T 10 10'), events.index('SERIAL 24'))
+
+    def test_parked_slot_prefers_reuse_then_avoids_a_save_then_uses_lru(self):
+        long = [gen(i, size=2545, tokens=32) for i in range(1, 9)]
+        late = ['during ' + gen(i, size=25, tokens=32) for i in (9, 10)]
+        # After guest 9, slots 1, 2 and 0 have been released in that order.
+        # Give the free slots controlled histories while the workers are parked.
+        for lengths, match, expected in [((1023, 1024, 1025), None, 0),  # avoid a save
+                                         ((1023, 1024, 0), None, 2),     # empty
+                                         ((1024, 1024, 1024), None, 1),  # LRU tie
+                                         ((1023, 1024, 0), 1, 1)]:       # reusable prefix
+            with self.subTest(lengths=lengths, match=match):
+                history = [f'history {i} {n} {10 if i == match else 0}' for i, n in enumerate(lengths)]
+                events = self.check_run(history + long + late, mode='overflow', batches=[tuple(range(1, 9))],
+                                        serial=(9, 10), short_rounds=32, stream_rounds=4)
+                self.assertEqual([x for x in events if x.startswith('INSERT ')],
+                                 ['INSERT 9 0', f'INSERT 10 {expected}'])
+
     def test_parked_read_preserves_fifo_and_window_path(self):
         long = [gen(i, size=2545, tokens=8) for i in range(1, 9)]
         # A flow read would re-enter the held model mutex. Do not start
@@ -708,6 +761,25 @@ class AdmissionTest(unittest.TestCase):
                     self.assertEqual(events[window:events.index(f'SERIAL {rid}')].count('T 2 2'),
                                      (1 if rid == 9 else 5) * 4)
                     self.assertIn('RING 3 3', events[events.index(f'SERIAL {rid}'):events.index(f'T {rid} {rid}')])
+
+    def test_sustained_answer_and_seven_reads_fill_the_pipeline(self):
+        lines = [gen(1, size=1202, tokens=192), 'first-token']
+        lines += [gen(i, size=1202, tokens=256) for i in range(2, 9)]
+        lines += ['during ' + gen(i, size=25, tokens=32) for i in (9, 10)]
+        events = self.check_run(lines, mode='sustain-active', window=0, short_rounds=32, stream_rounds=4,
+                                batches=[(1,), tuple(range(2, 9))], serial=(9, 10))
+        start = events.index('BATCH 2 3 4 5 6 7 8')
+        end = events.index('RETURN', start)
+        done = next(i for i, x in enumerate(events) if x.startswith('DONE 1 '))
+        self.assertLess(events.index('T 1 1'), start)
+        self.assertLess(events.index('T 3 3'), done)
+        self.assertEqual([x for x in events[done:end] if x.startswith('INSERT ')],
+                         ['INSERT 9 0', 'INSERT 10 0'])
+        for rid in (9, 10):
+            self.assertEqual(events[done:end].count(f'T {rid} {rid}'), 32)
+        # Both published reads keep all four tokens per callback.
+        for rid, published in [(2, 18), (3, 40)]:
+            self.assertEqual(events[start:end].count(f'T {rid} {rid}'), (70 - published) * 4)
 
     def test_sustained_window_stop_and_batch_handoff(self):
         lines = [gen(i, size=1202, tokens=128) for i in range(1, 9)] + ['during ' + gen(9, size=25, tokens=32)]
