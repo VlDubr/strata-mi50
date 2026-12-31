@@ -2110,7 +2110,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::atomic<long long> short_posted{0};
         long long short_taken = 0;
         int rounds = 0;   // rounds since the last piece
-        bool expedited = false, interrupted = false, retried = false;
+        bool expedited = false, interrupted = false;
         // the Monitor's counters: over everything written since the engine was last idle
         double busy_t1 = 0;
         long long busy_n = 0, busy_io = -1;
@@ -2630,7 +2630,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (a->reading) {
                 if (short_rounds && read_line.empty()) {
                     rounds = 0;
-                    expedited = interrupted = retried = false;
+                    expedited = interrupted = false;
                 }
                 if (prompt_batch) read_line.push_back(a.get());
                 else join_read(a.get());
@@ -2677,9 +2677,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
                 [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
             const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
-            // Stage zero may check for a short request after an early
-            // answer has released a slot. Only the controller owns acts.
-            std::atomic<size_t> free_slots{(size_t) nseq - acts.size()};
             int fresh_answers = 0;
             if (stream_rounds) {
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
@@ -2702,7 +2699,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             finish_done(true);
                             more = std::any_of(acts.begin(), acts.end(), active);
                         }
-                        free_slots.store((size_t) nseq - acts.size(), std::memory_order_release);
                         bind(initial);
                         return more;
                     };
@@ -2768,23 +2764,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<int> consumed;
             std::function<bool()> yield;
             if (resumable) {
-                // Requests waiting for a slot precede any new lines that
-                // the reader has posted but the controller has yet to take.
-                size_t ahead = 0;
-                while (ahead < waiting.size() && ahead < (size_t) nseq && !short_line(waiting[ahead])) ++ahead;
-                const bool queued = ahead < waiting.size() && ahead < (size_t) nseq;
-                // A short line can wake a partially filled batch but end
-                // up in waiting behind enough older GEN lines to fill it.
-                // Keep the original leader's checkpoint and first turn.
-                // Allow one more handoff only for an already queued short
-                // request once enough slots have actually been released.
-                const bool retry = interrupted && !retried && !expedited && queued &&
-                                   early && acts.size() == (size_t) nseq;
-                if (retry) retried = true;
-                const bool allowed = !expedited && (!interrupted || retry);
-                yield = [&, allowed, ahead, queued] {
-                    return allowed && free_slots.load(std::memory_order_acquire) > ahead &&
-                           (queued || short_posted.load(std::memory_order_acquire) > short_taken);
+                const bool available = !interrupted && !expedited && acts.size() < (size_t) nseq;
+                yield = [&, available] {
+                    return available && short_posted.load(std::memory_order_acquire) > short_taken;
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
@@ -2830,11 +2812,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                acts.size() < (size_t) nseq;
                     };
                     while (collecting()) {
-                        // Tokenization is serial. Do not spend the first
-                        // long input's entire window on saving its old slot.
-                        // Wait at most one window after each admission, with
-                        // a fixed deadline for the entire burst.
-                        const bool burst = stream_rounds && nseq >= 4 &&
+                        // The server tokenizes one input at a time. Two
+                        // fresh long prompts can be the start of a burst
+                        // even if the fourth misses the initial deadline.
+                        // Wait at most one quiet window between arrivals,
+                        // with a fixed deadline for the entire burst.
+                        const bool burst = stream_rounds && nseq >= 4 && read_line.size() >= 2 &&
                             std::all_of(read_line.begin(), read_line.end(), [&](const Act* a) {
                                 return !a->P.done && a->r.ids.size() >= long_limit;
                             });
@@ -2897,7 +2880,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             if (short_rounds) {
                 rounds = 0;
-                expedited = interrupted = retried = false;
+                expedited = interrupted = false;
             }
             if (quit) {
                 eng.stop();
