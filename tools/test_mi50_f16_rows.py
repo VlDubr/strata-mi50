@@ -105,10 +105,11 @@ template<int T> void compare() {
         w[i + 1] = (uint8_t) ((w[i + 1] & 0x9f) | 0x10);
     std::vector<uint16_t> ref(n * k, 0x7e01), got(n * k, 0x7e02);
     for (blockIdx.x = 0; blockIdx.x < gridDim.x; ++blockIdx.x)
-        for (threadIdx.x = 0; threadIdx.x < kThreads; ++threadIdx.x) {
+        for (threadIdx.x = 0; threadIdx.x < kThreads; ++threadIdx.x)
             f16_rows_kernel<T>(w.data(), k, n, ref.data(), k);
-            if (blockIdx.x < kMi50F16Blocks) mi50_f16_rows_kernel<T>(w.data(), got.data());
-        }
+    for (blockIdx.x = 0; blockIdx.x < kMi50F16Blocks; ++blockIdx.x)
+        for (threadIdx.x = 0; threadIdx.x < kMi50F16Threads; ++threadIdx.x)
+            mi50_f16_rows_kernel<T>(w.data(), reinterpret_cast<uint4*>(got.data()));
     assert(ref == got);
 }
 int main(int argc, char**) {

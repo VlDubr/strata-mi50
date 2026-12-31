@@ -1803,36 +1803,49 @@ __global__ void __launch_bounds__(kThreads) f16_rows_kernel(const uint8_t* __res
     }
 }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-// A 1214 expert matrix in either orientation has 1,474,560 groups of eight
-// weights. Five passes per block amortize the IQ2 table load. Both the
-// packed input and the half output are contiguous for these shapes.
+// The 1214 matrices in either orientation have exactly 1,474,560 groups
+// of eight weights. Both input and output are contiguous for these shapes.
 static constexpr int kMi50F16Groups = mi50_iq::kDim * mi50_iq::kFf / 8;
-static constexpr int kMi50F16Blocks = kMi50F16Groups / (5 * kThreads);
-static_assert(kMi50F16Blocks * kThreads * 5 == kMi50F16Groups);
+static constexpr int kMi50F16Threads = 128;
+static constexpr int kMi50F16Blocks = kMi50F16Groups / kMi50F16Threads;
+static_assert(kMi50F16Blocks * kMi50F16Threads == kMi50F16Groups);
+
+// Each Q3_K block is halfword aligned. Extract four signed codes together
+// from its low bits and high mask. Keep deq8's scale and FP32 multiply.
+__device__ __forceinline__ void mi50_q3_packed(const uint8_t* w, int i, float* vals) {
+    const uint8_t* b = w + (i >> 5) * Ty<kQ3_K>::B;
+    const int p = i & 3, ib = (i >> 2) & 7, n = ib >> 2, jj = ib & 3;
+    const float dl = h2f(b + 108) * (float) q3k_scale(b + 96, 8 * n + 2 * jj + (p >> 1));
+#pragma unroll
+    for (int j = 0; j < 2; ++j) {
+        const uint8_t* q = b + 8 * p + j * 4;
+        const unsigned lo = (ld2(q + 32 + 32 * n) >> (2 * jj)) & 0x03030303u;
+        const unsigned hi = ((~ld2(q) >> ib) & 0x01010101u) * 0xfcu;
+#pragma unroll
+        for (int t = 0; t < 4; ++t)
+            vals[4 * j + t] = dl * (float) (int8_t) ((lo | hi) >> (t * 8));
+    }
+}
 
 template <int T>
-__global__ void __launch_bounds__(kThreads) mi50_f16_rows_kernel(const uint8_t* __restrict__ w,
-                                                                  uint16_t* __restrict__ dst) {
+__global__ void __launch_bounds__(kMi50F16Threads) mi50_f16_rows_kernel(const uint8_t* __restrict__ w,
+                                                                        uint4* __restrict__ out) {
     static_assert(kQK<T> == 256);
-    __shared__ __align__(16) uint32_t tab[Ty<T>::TAB > 0 ? Ty<T>::TAB : 1];
-    if constexpr (Ty<T>::TAB > 0) {
-        load_tab<T>(tab);
-        __syncthreads();
-    }
-#pragma unroll 1
-    for (int i = blockIdx.x * kThreads + threadIdx.x; i < kMi50F16Groups; i += kMi50F16Blocks * kThreads) {
-        // Every row starts on a block boundary. deq8 derives its block
-        // and sub-block from the global index without a row division.
-        float w8[8];
+    const int i = blockIdx.x * kMi50F16Threads + threadIdx.x;
+    float w8[8];
+    if constexpr (T == kQ3_K) {
+        mi50_q3_packed(w, i, w8);
+    } else {
+        // A single lookup per lane uses the global IQ2 table directly.
+        static_assert(T == kIQ2_XXS || T == kIQ2_XS || T == kIQ2_S);
+        const uint32_t* tab = T == kIQ2_XXS ? (const uint32_t*) iq2xxs_grid :
+                              T == kIQ2_XS ? (const uint32_t*) iq2xs_grid : (const uint32_t*) iq2s_grid;
         deq8<T>(w, i >> 2, i & 3, tab, w8);
-        union {
-            uint4 v;
-            uint16_t h[8];
-        } u;
-#pragma unroll
-        for (int j = 0; j < 8; ++j) u.h[j] = __half_as_ushort(__float2half_rn(w8[j]));
-        reinterpret_cast<uint4*>(dst)[i] = u.v;
     }
+    union { uint4 v; uint16_t h[8]; } u;
+#pragma unroll
+    for (int j = 0; j < 8; ++j) u.h[j] = __half_as_ushort(__float2half_rn(w8[j]));
+    out[i] = u.v;
 }
 
 static bool mi50_f16_rows(int type, int k, int n, int ldd) {
@@ -1897,7 +1910,7 @@ bool f16_rows(int type, const uint8_t* w, int k, int n, uint16_t* dst, int ldd, 
     if (k % 256 != 0 || n < 1 || ldd % 8 != 0 || ((uintptr_t) dst & 15) != 0) return false;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if (mi50_f16_rows(type, k, n, ldd)) {
-#define FR_MI50_(T) strata_ds4_launch(mi50_f16_rows_kernel<T>, kMi50F16Blocks, kThreads, 0, s, w, dst)
+#define FR_MI50_(T) strata_ds4_launch(mi50_f16_rows_kernel<T>, kMi50F16Blocks, kMi50F16Threads, 0, s, w, reinterpret_cast<uint4*>(dst))
         switch (type) {
             case kIQ2_XXS: FR_MI50_(kIQ2_XXS); break;
             case kIQ2_XS:  FR_MI50_(kIQ2_XS);  break;
