@@ -1418,6 +1418,7 @@ bool light_set(const SetArgs& a, bool gu, cudaStream_t s) {
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_gemv12.inc"
+#include "ds4_sub8_hip.inc"
 #endif
 
 template <int T>
@@ -1425,6 +1426,9 @@ void mv_nc(const Jobs& J, int nj, int max_n, int max_c, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if constexpr (T == kQ5_K) {
         if (mi50_gemv::enabled(max_c) && mi50_gemv::eligible(J, nj, max_n, max_c)) {
+            if (mi50_sub8::enabled() &&
+                (max_c == 1 ? mi50_sub8::dispatch<1>(J, nj, max_n, s)
+                            : mi50_sub8::dispatch<2>(J, nj, max_n, s))) return;
             if (max_c == 1 ? mi50_gemv::dispatch<1>(J, nj, max_n, s)
                            : mi50_gemv::dispatch<2>(J, nj, max_n, s)) return;
         }

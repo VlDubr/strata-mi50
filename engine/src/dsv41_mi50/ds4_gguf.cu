@@ -1268,6 +1268,10 @@ bool iq_args(const x3::ExpertLayout& lay, int n_embd, int n_ff, float limit, iq:
     }
     return true;
 }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_q8_proj.inc"
+#endif
+
 template <int NC>
 void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t s) {
     const dim3 grid((unsigned) ((max_n + kWarps - 1) / kWarps), (unsigned) nj);
@@ -1285,6 +1289,14 @@ void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t
             ::strata::dsv41::metal_host::mx_mv((const void*) &J, nj, max_n, sizeof(BfJob), 2)) return;
 #endif
         if (vec) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if constexpr (NC == 1 || NC == 2) {
+                if (mi50_q8::enabled(NC) && mi50_q8::eligible(J, nj, max_n, NC)) {
+                    mi50_q8::selected<NC>(J, nj, s);
+                    return;
+                }
+            }
+#endif
             const dim3 g2((unsigned) ((max_n + kWarps * kQ8Rows<NC, true> - 1) / (kWarps * kQ8Rows<NC, true>)), (unsigned) nj);
             strata_ds4_launch(q8_mv_kernel<NC, true>, g2, kThreads, 0, s, J);
         } else strata_ds4_launch(q8_mv_kernel<NC, false>, grid, kThreads, 0, s, J);

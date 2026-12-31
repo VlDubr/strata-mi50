@@ -21,11 +21,12 @@ ENGINE = Path(__file__).resolve().parents[1] / "engine"
 def harness():
     src = mi50_gemv12.source(ENGINE)
     # DPP exchanges are done in the same inline function in every round.
-    # Eight rounds of up to 20 exchanges fit in the enlarged history.
+    # Nine Q5_K blocks of up to 20 exchanges fit in the enlarged history.
     sim = test_mi50_gpu11.PRELUDE.replace("[48]", "[192]").replace("k < 48", "k < 192")
     sim = sim.replace("grid.y == 17", "grid.y == expected_jobs && grid.x == expected_grid && nt == blockDim.x")
     sim = sim.replace("int expected_grid;", "int expected_grid, expected_jobs;")
     kernels = src[src.index("constexpr int kQ5_K ="):src.index("void check(hipError_t err)")]
+    kernels += (ENGINE / "src/dsv41_mi50/ds4_sub8_hip.inc").read_text(encoding="utf-8")
     kernels = kernels.replace("#if defined(__gfx906__)", "#if 1")
     # Exercise the actual dispatch, including the unmodified generic path.
     cu = (ENGINE / "src/dsv41_mi50/ds4_iq.cu").read_text(encoding="utf-8")
@@ -67,11 +68,13 @@ void simulate(Jobs jobs, float* out) {
     blockIdx.y = 1;
     MvJob& a = jobs.j[1];
     a.y = out;
-    for (blockIdx.x = 0; blockIdx.x * (NT / 32) < a.n; ++blockIdx.x)
+    constexpr int rows = NT / (M <= -2 ? 8 : 32);
+    for (blockIdx.x = 0; blockIdx.x * rows < a.n; ++blockIdx.x)
         for (int step = 0; step < 8; ++step) {
             ++epoch;
             for (threadIdx.x = 0; threadIdx.x < NT; ++threadIdx.x) {
-                if constexpr (M < 0) mv_kernel<kQ5_K, NC>(jobs);
+                if constexpr (M <= -2) mi50_sub8::q5<NC, K, NT, M == -2>(jobs);
+                else if constexpr (M < 0) mv_kernel<kQ5_K, NC>(jobs);
                 else mi50_gemv::q5<NC, NT, M, K>(jobs);
             }
         }
@@ -124,10 +127,20 @@ void test(std::mt19937& rng) {
     TRY(128,13,0); TRY(128,14,0); TRY(128,15,0);
     TRY(128,24,0); TRY(128,25,0); TRY(128,26,0); TRY(128,27,0); TRY(128,31,0);
     TRY(128,8,K); TRY(128,11,K); TRY(128,15,K); TRY(128,24,K); TRY(128,27,K); TRY(128,31,K);
+    if constexpr (K == 1280 || K == 2304) {
+        TRY(64,-2,K); TRY(128,-2,K); TRY(128,-3,K);
+    }
 #undef TRY
 }
 
-void test_guard(int flags) {
+template<int K>
+Kernel expected_sub8(int nc) {
+    return nc == 1 ? reinterpret_cast<Kernel>(mi50_sub8::q5<1,K,64,true>)
+                   : reinterpret_cast<Kernel>(mi50_sub8::q5<2,K,128,true>);
+}
+
+void test_guard(int flags, bool sub8) {
+    assert(mi50_sub8::enabled() == sub8);
     for (int d : {0, 1, 2, 3, 4, 5, -1, 0}) {
         device = d;
         for (int nc : {0, 1, 2, 3, 4, 8})
@@ -161,14 +174,19 @@ void test_guard(int flags) {
                                          : reinterpret_cast<Kernel>(mv_kernel<kQ5_K,2>);
             auto verify = [&](const Jobs& x, bool fast) {
                 selected = nullptr;
-                blockDim.x = fast ? (k == 8192 && nc == 1 ? 64 : 128) : kThreads;
-                expected_grid = n / (blockDim.x / 32);
+                const bool use8 = fast && sub8 && (k == 1280 || k == 2304);
+                blockDim.x = fast ? ((use8 || k == 8192) && nc == 1 ? 64 : 128) : kThreads;
+                expected_grid = n / (blockDim.x / (use8 ? 8 : 32));
                 mv_nc<kQ5_K>(x,nj,n,nc,nullptr);
-                assert(selected == (fast ? chosen : generic));
+                const Kernel expected = use8 ? (k == 1280 ? expected_sub8<1280>(nc) : expected_sub8<2304>(nc))
+                                             : (fast ? chosen : generic);
+                assert(selected == expected);
             };
             verify(jobs,flags & nc);
-            device = 1;
-            verify(jobs,false);
+            for (int d : {1, 2, 3, 4, 5, -1}) {
+                device = d;
+                verify(jobs,d == 2 && (flags & nc));
+            }
             device = 0;
             assert(!mi50_gemv::eligible(jobs,0,n,nc));
             assert(!mi50_gemv::eligible(jobs,nj,n-1,nc));
@@ -184,7 +202,7 @@ void test_guard(int flags) {
     }
 }
 int main(int argc, char** argv) {
-    if (argc > 1) { test_guard(std::atoi(argv[1])); return 0; }
+    if (argc > 1) { assert(argc == 3); test_guard(std::atoi(argv[1]), std::atoi(argv[2])); return 0; }
     std::mt19937 rng(1214);
 #define ONE(k) test<k,1>(rng); test<k,2>(rng)
     ONE(1280); ONE(4096); ONE(8192); ONE(5120); ONE(2304);
@@ -203,11 +221,16 @@ class Gemv(unittest.TestCase):
                            input=harness(), text=True, check=True)
             subprocess.run([exe], check=True, timeout=60)
             for flag in (None, "0", "1", "2", "3", "4", "11", "x", ""):
-                env = dict(os.environ)
-                env.pop("DS4_MI50_GEMV", None)
-                if flag is not None:
-                    env["DS4_MI50_GEMV"] = flag
-                subprocess.run([exe, flag if flag in ("1", "2", "3") else "0"], env=env, check=True)
+                for sub8 in (None, "0", "1", "2", "11", "x", ""):
+                    with self.subTest(gemv=flag, sub8=sub8):
+                        env = dict(os.environ)
+                        for name, value in (("DS4_MI50_GEMV", flag), ("DS4_MI50_SUB8", sub8)):
+                            if value is None:
+                                env.pop(name, None)
+                            else:
+                                env[name] = value
+                        expected = flag if flag in ("1", "2", "3") else "0"
+                        subprocess.run([exe, expected, "1" if sub8 == "1" else "0"], env=env, check=True)
 
 
 if __name__ == "__main__":
