@@ -177,6 +177,7 @@ class MuseGlimmerServingVision(unittest.TestCase):
         import threading
         from serve import server
         eng = object.__new__(server.StrataEngine)
+        eng.proc = object()
         eng.muse_engine = True
         eng.hy4_engine = False
         eng.inkling_engine = False
@@ -205,14 +206,17 @@ class MuseGlimmerServingVision(unittest.TestCase):
         eng.alive = lambda: True
         sent = []
         eng._send = sent.append
-        eng._send_for = lambda born, line: sent.append(line)
+        eng._send_for = lambda born, line, proc=None: sent.append(line)
         eng._last_done = None
         eng._ctl_mode = None
         eng._ctl_result = None
         eng._yielded = None
         eng._ctl_erred = False
         eng.last = {}
-        def fake_control(cancel, arrived, stop_when=None, on_quiet=None, want_lp=False, lines_q=None, on_progress=None):
+        def fake_control(cancel, arrived, stop_when=None, on_quiet=None, want_lp=False, lines_q=None,
+                         mask_answer=None, on_progress=None, born=None, proc=None):
+            self.assertEqual(born, eng.gen)
+            self.assertIs(proc, eng.proc)
             # Must NOT allow stop_when interruption / promotion to BGEN
             assert stop_when is None
             assert on_quiet is None
@@ -232,6 +236,7 @@ class MuseGlimmerServingVision(unittest.TestCase):
         import time
         from serve import server
         eng = object.__new__(server.StrataEngine)
+        eng.proc = object()
         eng.muse_engine = True
         eng.hy4_engine = False
         eng.inkling_engine = False
@@ -259,7 +264,7 @@ class MuseGlimmerServingVision(unittest.TestCase):
         eng.info = {"images": 1, "slot_cache": 1}
         eng.alive = lambda: True
         eng._send = lambda line: None
-        eng._send_for = lambda born, line: None
+        eng._send_for = lambda born, line, proc=None: None
         eng._last_done = None
         eng._ctl_mode = None
         eng._ctl_result = None
@@ -267,7 +272,10 @@ class MuseGlimmerServingVision(unittest.TestCase):
         eng._ctl_erred = False
         eng.last = {}
         observed = {}
-        def fake_control(cancel, arrived, stop_when=None, on_quiet=None, want_lp=False, lines_q=None, on_progress=None):
+        def fake_control(cancel, arrived, stop_when=None, on_quiet=None, want_lp=False, lines_q=None,
+                         mask_answer=None, on_progress=None, born=None, proc=None):
+            self.assertEqual(born, eng.gen)
+            self.assertIs(proc, eng.proc)
             arrived(7)
             eng._last_done = "DONE 1 68 1.0 1.0 stop 0 0 0"
             eng.last = {"finish": "stop", "generated": 1, "prompt_tokens": 68}

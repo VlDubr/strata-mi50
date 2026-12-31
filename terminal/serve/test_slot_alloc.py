@@ -20,6 +20,9 @@ def engine(batch, groups, pipelined=True):
     e.slot_order = [g * gs + t for t in range(gs) for g in range(groups)]
     e.slot_busy = [False] * batch
     e.slot_held = [[] for _ in range(batch)]
+    e.slot_prompt = [[] for _ in range(batch)]
+    e.slot_groups = groups
+    e.slot_group = [b // gs for b in range(batch)]
     e.slot_used = [0.0] * batch
     e.slot_gs = gs if pipelined and groups > 1 else 0
     return e
