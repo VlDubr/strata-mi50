@@ -148,13 +148,15 @@ static int iq256_mode() {
 static int min_tokens(int type) { return type == 21 ? 1 : type == 29 ? 1 : 2; }
 
 #if defined(STRATA_OWN_CPU_QUANT)
-// Upstream AVX2 kernels. IQ2_XXS expands sign masks in registers even at one
+// Upstream AVX2 kernels. IQ2_XXS and IQ2_XS expand signs in registers even at one
 // token. Q3_K reuses one activation across four rows; ggml handles the tail.
 static bool quant_rows(int type, const uint8_t* w, size_t rb, int n, const void* const* act, int nt,
                        float* const* out, int r0, int r1) {
     namespace sq = strata::quant;
-    if (type == GGML_TYPE_IQ2_XXS) {
-        static const auto* mt = sq::dot_mt_kernel(sq::Type::IQ2_XXS, sq::Arith::Avx2, sq::Isa::Avx2);
+    if (type == GGML_TYPE_IQ2_XXS || type == GGML_TYPE_IQ2_XS) {
+        static const auto* xxs = sq::dot_mt_kernel(sq::Type::IQ2_XXS, sq::Arith::Avx2, sq::Isa::Avx2);
+        static const auto* xs = sq::dot_mt_kernel(sq::Type::IQ2_XS, sq::Arith::Avx2, sq::Isa::Avx2);
+        const auto* mt = type == GGML_TYPE_IQ2_XS ? xs : xxs;
         if (!mt || !mt->fn) return false;
         mt->fn(n, w, rb, act, nt, out, r0, r1, 1.f);
         return true;
@@ -308,13 +310,21 @@ static int use_iq256(int type, int nt) {
     const int mode = iq256_mode();
     if (mode == 0) return 0;
 #if defined(STRATA_OWN_CPU_QUANT)
-    // DS4_QUANT_ROWS=1 enables both types; 16 or 11 isolates one for A/B.
+    // Keep 1 (XXS and Q3_K), 16 and 11 unchanged. 17 selects XS alone.
+    // The 1214 pack uses 16,17 to select both IQ2 formats without Q3_K.
+    constexpr int q3 = 1, xxs = 2, xs = 4;
     static const int quant = [] {
         const char* v = std::getenv("DS4_QUANT_ROWS");
-        return v && strata::kernels::cpu::cpu_avx2_ok() ? std::atoi(v) : 0;
+        if (!v || !strata::kernels::cpu::cpu_avx2_ok()) return 0;
+        if (!std::strcmp(v, "16,17")) return xxs | xs;
+        if (!std::strcmp(v, "17")) return xs;
+        const int legacy = std::atoi(v);
+        return legacy == 1 ? q3 | xxs : legacy == 11 ? q3 : legacy == 16 ? xxs : 0;
     }();
-    if ((quant == 1 || quant == type) && (type == GGML_TYPE_IQ2_XXS || (type == GGML_TYPE_Q3_K && nt == 1)) &&
-        own_ok(type, 2)) return 3;
+    // At seven tokens iq256x_rows switches to its wide implementation.
+    if ((((quant & q3) && type == GGML_TYPE_Q3_K && nt == 1) ||
+         ((quant & xxs) && type == GGML_TYPE_IQ2_XXS) ||
+         ((quant & xs) && type == GGML_TYPE_IQ2_XS && nt <= 6)) && own_ok(type, 2)) return 3;
 #endif
     if (want_512(type, nt) && own_ok(type, 1)) return 2;
     if (!strata::kernels::cpu::iq256x_supported(type)) return 0;
