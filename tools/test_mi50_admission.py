@@ -66,7 +66,7 @@ struct Model {
     int paused = -1, paused_slot = -1;
     bool decoding = false;
     int decoded = 0, checked = 0;
-    int seq_count() const { return mode == "burst" ? 8 : 3; }
+    int seq_count() const { return mode == "burst" || mode == "pair" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& tokens() const { return empty; }
@@ -128,6 +128,11 @@ struct Model {
                     publish(layer);
                     assert(slot == initial);
                     std::printf("PUBLISHED %d\n", rows.at(layer));
+                    if (mode == "pair" && layer == 1) {
+                        publish(++layer);
+                        assert(slot == initial);
+                        std::printf("PUBLISHED %d\n", rows.at(layer));
+                    }
                 }
                 decoding = true;
                 decoded = checked = 0;
@@ -469,6 +474,21 @@ class AdmissionTest(unittest.TestCase):
         events = self.check_run([gen(1, tokens=8), gen(2)], batches=[(1, 2)],
                                 stream_rounds=4, short_rounds=1)
         self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 0 4 1', 'STREAM 0 4 0'])
+
+    def test_joint_publish_budget(self):
+        for short, expected in [(0, 4), (12, 24), (32, 64), (64, 64)]:
+            with self.subTest(short=short):
+                events = self.check_run([gen(1), gen(2, tokens=70), gen(3, tokens=70), gen(4)],
+                                        mode='pair', batches=[(1, 2, 3, 4)],
+                                        stream_rounds=4, short_rounds=short)
+                start = events.index('PUBLISHED 3')
+                end = events.index(f'STREAM 0 {expected} 1', start)
+                for rid in (2, 3):
+                    self.assertEqual(events[start:end].count(f'T {rid} {rid}'), expected)
+        events = self.check_run([gen(i, tokens=80) for i in range(1, 5)], mode='pair',
+                                batches=[(1, 2, 3, 4)], stream_rounds=4, short_rounds=32)
+        self.assertEqual([x for x in events if x.startswith('STREAM ')],
+                         ['STREAM 0 32 1', 'STREAM 0 4 1', 'STREAM 0 4 1'])
 
     def test_publish_cancel_and_error(self):
         pair = [gen(1), gen(2)]

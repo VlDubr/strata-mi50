@@ -84,6 +84,7 @@ DEVICE_STUBS = r'''
     std::vector<std::unique_ptr<Worker>> workers, prompt_workers;
     int decode_slot_base = 0;
     bool interleave = false, early = false, fill_pipeline = false;
+    int wait_rounds[4] = {0, 0, 0, 2};
     std::atomic<bool> fourth_chunk{false};
     int ordered_start = 0;
     std::atomic<int> finished[4]{};
@@ -158,7 +159,7 @@ DEVICE_STUBS = r'''
         const int s = run.prompt_seq;
         // Let the head finish before stage zero. The head's logit row
         // alone cannot establish that the other stages saved their KV.
-        if (s == 1 && di == 0) {
+        if ((s == 1 || s == 2) && di == 0) {
             while (!(finished[s].load() & 8)) {
                 prompt_poll();
                 if (run.failed->load()) return false;
@@ -235,11 +236,10 @@ DEVICE_STUBS = r'''
             c.spec_k = k;
             c.it_spec += c.n_spec;
             @GATE@
-            // Prompt 3 cannot finish until prompt 1 has been published
-            // and its answer has advanced while prompt 3 is in flight.
-            if (early && run.prompt_seq == 3 && !k) {
+            // Hold a later prompt in flight until the expected decode turn.
+            if (early && !k && wait_rounds[run.prompt_seq]) {
                 assert(active_prompt_gate);
-                while (decoded < 2) {
+                while (decoded < wait_rounds[run.prompt_seq]) {
                     prompt_poll();
                     if (run.failed->load()) return false;
                     std::this_thread::yield();
@@ -337,6 +337,56 @@ DRIVER = r'''
         assert(ck[1].pos == 3199 && mk.size() == 1 && mk[0].pos == 2688);
     }
 
+    void publish_interior_rows(bool uniform) {
+        early = true;
+        ordered_start = 100;
+        wait_rounds[1] = 1;    // The first row never waits for a partner.
+        wait_rounds[2] = uniform ? 1 : 2;
+        wait_rounds[3] = wait_rounds[2] + 1;
+        const std::vector<int> lengths{1024, 1024, 1024, uniform ? 1024 : 1281};
+        std::vector<const int*> data;
+        for (int s = 0; s < 4; ++s) {
+            ids[s].assign(lengths[s], 10 + s);
+            data.push_back(ids[s].data());
+        }
+        std::vector<int> pending, consumed;
+        std::vector<std::vector<int>> rounds;
+        std::string err;
+        auto publish = [&](int row) {
+            check_ordered();
+            assert(sq_bound == 0 && row < 3 && finished[row] == 15);
+            assert(batch_logits.at(row * g.vocab) == row && seq_tokens(row) == ids[row]);
+            assert(seq_pos(row) == lengths[row] && seq_pos(3) == 0);
+            pending.push_back(row);
+        };
+        auto decode = [&] {
+            assert(!pending.empty() && sq_bound == 0 && decode_slot_base == 2);
+            for (int row : pending) {
+                seq_bind(row);
+                toks.push_back(90 + row);
+                ctoks.push_back(ctok(pos, toks.back()));
+                ++pos;
+            }
+            seq_bind(0);
+            rounds.push_back(pending);
+            pending.clear();
+            ++decoded;
+            return false;
+        };
+        assert(prompt_batch({0,1,2,3}, data, lengths, std::vector<Marks>(4), {}, {}, err, {},
+                            &consumed, decode, publish));
+        if (uniform) assert((rounds == std::vector<std::vector<int>>{{0}, {1,2}}));
+        else assert((rounds == std::vector<std::vector<int>>{{0}, {1}, {2}}));
+        assert(err.empty() && pending.empty() && consumed == lengths && sq_bound == 0);
+        assert(st.tokens == std::accumulate(lengths.begin(), lengths.end(), 0) && ticks == st.tokens);
+        for (int s = 0; s < 4; ++s) {
+            seq_bind(s);
+            if (s < 3) ids[s].push_back(90 + s);
+            assert(pos == int(ids[s].size()) && toks == ids[s] && ctoks.size() == toks.size());
+            assert(ctoks.back() == ctok(pos - 1, toks.back()) && ck[1].pos == lengths[s] - 1);
+        }
+    }
+
     void run(std::vector<int> slots, std::vector<int> expected, int yield_at = -1, int cancel = -1) {
         std::vector<const int*> data;
         std::vector<int> lengths, consumed;
@@ -384,6 +434,10 @@ int main() {
     for (bool fail : {false, true}) {
         Trial t;
         t.publish_during_prefill(fail);
+    }
+    for (bool uniform : {false, true}) {
+        Trial t;
+        t.publish_interior_rows(uniform);
     }
     {
         // The same answer makes progress on either side of the transition.

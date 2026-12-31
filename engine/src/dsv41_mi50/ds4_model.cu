@@ -14455,13 +14455,37 @@ struct Model::Impl {
                    finished[published].load(std::memory_order_acquire) == (int) devs.size();
         };
         bool answering = decode && !start_on_first;
+        // A separate decode burst per prompt stops all four prefill
+        // workers each time. Share a burst between adjacent interior
+        // rows of a full, uniform batch. The first row starts immediately
+        // and the caller still owns the final row.
+        const auto bounds = std::minmax_element(lengths.begin(), lengths.end());
+        // Avoid holding a ready reply for an unbounded context. At the
+        // measured four-stage rate, one 4K row already takes about 10 s.
+        const bool pair_rows = start_on_first && nr >= devs.size() &&
+            *bounds.first >= 768 && *bounds.second <= 4096 &&
+            *bounds.second - *bounds.first <= *bounds.first / 4 &&
+            std::all_of(runs.begin(), runs.end(), [](const Run& r) { return r.p0.front() == 0; });
+        double pair_deadline = 0;
+        const auto publish_due = [&] {
+            if (!row_ready()) return false;
+            if (!pair_rows || answering || published == 0 || published + 2 >= nr) return true;
+            // A withdrawn or yielded partner must not strand a ready row.
+            const size_t next = published + 1;
+            if (finished[next].load(std::memory_order_acquire) == (int) devs.size() ||
+                dispatch[next].load(std::memory_order_acquire) < 0 ||
+                (stopped && (stopped((int) published) || stopped((int) next)))) return true;
+            const double now = now_ms();
+            if (!pair_deadline) pair_deadline = now + 10000;
+            return now >= pair_deadline;
+        };
         constexpr double slice_ms = 30;
         double due = t0 + slice_ms, decode_ms = 0;
         for (;;) {
             bool all = true;
             for (auto& w : stages) all = all && w->idle();
             if (all) break;
-            if (!failed.load() && (row_ready() || (answering && now_ms() >= due))) {
+            if (!failed.load() && (publish_due() || (answering && now_ms() >= due))) {
                 if (gate.pause()) {
                     if (!failed.load()) {
                         const double begin = now_ms();
@@ -14474,6 +14498,7 @@ struct Model::Impl {
                         decode_slot_base = 2;
                         try {
                             while (row_ready()) {
+                                pair_deadline = 0;
                                 const size_t i = published++;
                                 commit_row(i);
                                 seq_bind(bound);

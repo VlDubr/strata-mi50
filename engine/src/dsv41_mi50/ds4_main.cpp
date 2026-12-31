@@ -2670,7 +2670,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
                 [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
             const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
-            int next_rounds = stream_rounds;
+            int fresh_answers = 0;
             if (stream_rounds) {
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
                 if (first != acts.end()) initial = (*first)->seq;
@@ -2680,8 +2680,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // even if its answer finished during the first round.
                     decode = [&, initial, active] {
                         bool more = std::any_of(acts.begin(), acts.end(), active);
-                        const int budget = next_rounds;
-                        next_rounds = stream_rounds;
+                        const int budget = std::max(stream_rounds, std::min(64, fresh_answers * short_rounds));
+                        fresh_answers = 0;
                         for (int i = 0; i < budget && more; ++i) {
                             round_turn(true);
                             check_gpu_clean();
@@ -2740,11 +2740,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 // Workers are parked and this row's KV and logits are ready.
                 // The next decode turn can erase the Act before the batch ends.
                 publish = [&](int i) {
-                    // Give a newly started stream one short-answer budget
-                    // only when no earlier stream is still generating.
-                    if (std::none_of(acts.begin(), acts.end(), active))
-                        next_rounds = std::max(short_rounds, stream_rounds);
+                    // Share the initial budgets of rows published at the
+                    // same pause. Never extend a pre-existing answer's turn.
+                    const bool fresh = fresh_answers || std::none_of(acts.begin(), acts.end(), active);
                     finish_row((size_t) i, true, stopped(i));
+                    if (fresh && !batch[i]->reading && !batch[i]->done) ++fresh_answers;
                     batch[(size_t) i] = nullptr;
                     bind(initial);
                 };
