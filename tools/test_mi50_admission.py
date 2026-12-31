@@ -64,6 +64,8 @@ struct Model {
     std::vector<int> rows, slots, empty;
     std::function<void()> arrive;
     int paused = -1, paused_slot = -1;
+    bool decoding = false;
+    int decoded = 0, checked = 0;
     int seq_count() const { return mode == "burst" ? 8 : 3; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
@@ -91,9 +93,10 @@ struct Model {
                            const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                            const std::function<bool(int)>& stopped,
                            const std::function<void(int, int)>& progress, std::string& err,
-                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr) {
+                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
+                           const std::function<bool()>& decode = {}) {
         assert(!seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
-        assert(seq.size() > 1 || yield || paused >= 0);
+        assert(seq.size() > 1 || (consumed && (yield || decode)));
         assert(inner.size() == seq.size());
         if (consumed) *consumed = lengths;
         slots = seq;
@@ -113,6 +116,19 @@ struct Model {
         if (mode == "fallback") return false;
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
+        if (decode) {
+            const int initial = slot;
+            assert(std::find(seq.begin(), seq.end(), initial) == seq.end());
+            decoding = true;
+            for (int layer = 0; layer < 4; ++layer) {
+                decoded = checked = 0;
+                const bool more = decode();
+                assert(slot == initial && decoded > 0 && decoded == checked);
+                std::printf("STREAM %d %d %d\n", initial, decoded, (int) more);
+                if (!more) break;
+            }
+            decoding = false;
+        } else assert(slot == seq.front());
         if (arrive) {
             assert(!yield || !yield());
             auto post = std::move(arrive);
@@ -162,12 +178,13 @@ int main(int argc, char** argv) {
     const auto io_read_bytes = [] { return 0; };
     const auto settle_start = [] {};
     const auto settle_stop = [] {};
-    const auto check_gpu_clean = [] {};
+    const auto check_gpu_clean = [&] { if (m.decoding) ++m.checked; };
     const auto inject_fatal_now = [] { return false; };
     const auto gpu_fatal_text = [](const std::string&) { return false; };
     const auto die_gpu_fatal = [](const std::string&) { std::abort(); };
     const auto reset_or_die = [&] { std::printf("RESET %d\n", m.slot); };
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
+        assert(!m.decoding);
         p.t0 = now_ms();
         if (m.mode == "burst") clock_ms += 13;
         if (geni) p.pics.emplace_back();
@@ -196,8 +213,12 @@ SERIAL = r'''
 '''
 
 DECODE = r'''
-    const auto round_turn = [&] {
+    const auto round_turn = [&](bool during_prefill = false) {
+        assert(m.decoding == during_prefill);
+        if (during_prefill) ++m.decoded;
         for (auto& a : acts) if (!a->reading) {
+            assert(!a->done);
+            if (during_prefill) bind(a->seq);
             assert(a->tok == a->r.rid && a->counter == 1);
             assert(a->P.done == a->r.ids.size() && a->P.next_cut == a->P.cuts.size());
             std::printf("T %lld %d\n", a->r.rid, a->tok);
@@ -279,11 +300,13 @@ class AdmissionTest(unittest.TestCase):
                         '-x', 'c++', '-', '-o', str(cls.binary)], input=harness(), text=True, check=True)
 
     def check_run(self, lines, *, batches=(), serial=(), cancel=(), errors=(), resets=(),
-                  mode='ok', enabled=True, window=5, short_rounds=None):
+                  mode='ok', enabled=True, window=5, short_rounds=None, stream_rounds=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_'))}
         env.update(STRATA_DS4_PROMPT_BATCH=str(int(enabled)), STRATA_DS4_PROMPT_BATCH_MS=str(window))
         if short_rounds is not None:
             env['STRATA_DS4_SHORT_ROUNDS'] = str(short_rounds)
+        if stream_rounds is not None:
+            env['STRATA_DS4_STREAM_ROUNDS'] = str(stream_rounds)
         result = subprocess.run([str(self.binary), mode], input='\n'.join(lines) + '\n', text=True,
                                 capture_output=True, timeout=5, env=env, cwd=self.binary.parent)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -375,6 +398,41 @@ class AdmissionTest(unittest.TestCase):
         lines = [gen(1)] + [gen(i, size=160) for i in range(2, 6)]
         self.check_run(lines, short_rounds=16, batches=[(2, 3), (1, 4, 5)])
 
+    def test_stream_answers_during_single_read(self):
+        # The first answer finishes before the second. Its slot stays
+        # bound across callbacks and is reusable once the batch returns.
+        lines = [gen(1), gen(2, short=True, tokens=2), gen(3, short=True, tokens=6), gen(4, short=True)]
+        events = self.check_run(lines, stream_rounds=2, batches=[(1,)], serial=(2, 3, 4))
+        self.assertEqual([x for x in events if x.startswith('STREAM ')],
+                         ['STREAM 1 2 1', 'STREAM 1 2 1', 'STREAM 1 1 0'])
+        first_done = next(i for i, x in enumerate(events) if x.startswith('DONE 2 '))
+        self.assertLess(events.index('BATCH 1'), first_done)
+        self.assertLess(first_done, events.index('STREAM 1 2 1'))
+        self.assertLess(events.index('STREAM 1 1 0'), events.index('SERIAL 4'))
+        self.assertLess(events.index('SERIAL 4'), events.index('T 1 1'))
+
+    def test_stream_round_limit_and_disabled(self):
+        lines = [gen(1), gen(2), gen(3, short=True, tokens=70)]
+        for requested, expected in [(None, 0), (0, 0), (1, 1), (100, 16)]:
+            with self.subTest(stream_rounds=requested):
+                events = self.check_run(lines, stream_rounds=requested, short_rounds=1,
+                                        serial=(3,), batches=[(1, 2)])
+                streams = [x for x in events if x.startswith('STREAM ')]
+                self.assertEqual(streams, [f'STREAM 2 {expected} 1'] * (4 if expected else 0))
+                self.assertEqual(events.count('T 3 3'), 70)
+        self.check_run([gen(1), gen(2, short=True, tokens=3)], serial=(2, 1))
+        self.check_run(lines, stream_rounds=2, enabled=False, serial=(1, 2, 3))
+
+    def test_stream_while_resuming_or_cancelling_a_read(self):
+        events = self.check_run([gen(1), 'during ' + gen(2, short=True, tokens=5)],
+                                short_rounds=1, stream_rounds=2, serial=(2,), batches=[(1,), (1,)])
+        self.assertEqual(events[:events.index('RESUME 1')].count('T 2 2'), 5)
+        self.assertIn('STREAM 1 2 0', events)
+        events = self.check_run([gen(1), gen(2, short=True, tokens=4)], mode='stop',
+                                stream_rounds=2, serial=(2,), batches=[(1,)], cancel=(1,), resets=(0,))
+        self.assertLess(events.index('STREAM 1 1 0'), events.index('RESET 0'))
+        self.assertNotIn('T 1 1', events)
+
     def test_short_arrives_during_read(self):
         # Simulate the reader posting a short line while the GPU pipeline
         # has already consumed part of a long prompt with a tail checkpoint.
@@ -427,7 +485,7 @@ def dispatch_harness():
     batch = src[src.index('bool prompt_batch('):]
     decision = batch[batch.index('bool yielded = false;'):batch.index('std::vector<Run> runs(nr);')]
     init = batch[batch.index('dispatch[i].store(0)'):batch.index('r.prompt_seq =')]
-    worker = batch[batch.index('[&, di] {', batch.index('workers[di]->submit(')):]
+    worker = batch[batch.index('[&, di] {', batch.index('stages[di]->submit(')):]
     worker = worker[:worker.index('});') + 1]
     halt = src[src.index('bool halt_end(int di,'):]
     halt = halt[:halt.index('\n    }') + len('\n    }')]
@@ -438,6 +496,7 @@ def dispatch_harness():
 
 
 DISPATCH = r'''
+#include "ds4_prompt_gate.hpp"
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -446,6 +505,7 @@ DISPATCH = r'''
 #include <string>
 #include <thread>
 #include <vector>
+using namespace strata::ds4;
 
 struct Run {
     int prompt_seq = -1, handoff_base = -1;
@@ -488,6 +548,8 @@ struct Pipeline {
         int taken[4][nr]{}, restored[4]{}, finished[4]{};
         std::function<bool(int)> stopped;
         std::function<bool()> yield;
+        const bool decode = pause;
+        PromptGate gate(4);
         if (pause) yield = [&] { return taken[0][0] == 2 && taken[0][1] >= stop_at; };
         else stopped = [&](int i) { return i == 2 || (i == 1 && taken[0][1] == stop_at); };
         @DECISION@
@@ -527,8 +589,10 @@ struct Pipeline {
             // stage sees the cancellation before it reads the first ticket.
             auto work = @WORKER@;
             work();
+            assert(!active_prompt_gate);
         }
         if (pause) {
+            assert(!gate.pause());
             // End before the requested chunk, or finish the row if the
             // checkpoint in scratch would otherwise be lost.
             assert(yielded && !failed && dispatch[0] == 2);
@@ -571,7 +635,7 @@ class DispatchTest(unittest.TestCase):
     def test_cancel_drain_and_reuse(self):
         with tempfile.TemporaryDirectory(prefix='strata-dispatch-') as tmp:
             binary = Path(tmp) / 'dispatch'
-            subprocess.run([CXX, '-std=c++17', '-pthread', '-x', 'c++', '-', '-o', str(binary)],
+            subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(binary)],
                            input=dispatch_harness(), text=True, check=True)
             subprocess.run([str(binary)], cwd=tmp, timeout=5, check=True)
 

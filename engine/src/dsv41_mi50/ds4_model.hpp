@@ -157,7 +157,8 @@ public:
                            const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                            const std::function<bool(int)>& stopped,
                            const std::function<void(int, int)>& progress, std::string& err,
-                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr);
+                           const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
+                           const std::function<bool()>& decode = {});
     bool select_prompt_row(int row, std::string& err);
     /// The next token from the last feed's last logit row (greedy when temperature <= 0).
     int sample(float temperature, float top_p, int top_k, float min_p, uint64_t seed, uint64_t counter);

@@ -20,6 +20,7 @@
 #include "ds4_experts_rule.hpp"
 #include "ds4_placement.hpp"
 #include "ds4_prompt_reuse.hpp"
+#include "ds4_prompt_gate.hpp"
 #include "ds4_engram_io.hpp"
 
 #include "ds4_gguf.cuh"
@@ -142,6 +143,7 @@ size_t align256(size_t n) { return (n + 255) & ~(size_t) 255; }
 bool host_wait_at_least(const unsigned* flag, unsigned seq, const std::atomic<bool>* failed = nullptr) {
     for (int spin = 0; (int) (*(volatile const unsigned*) flag - seq) < 0; ++spin) {
         if (failed && failed->load(std::memory_order_acquire)) return false;
+        prompt_poll();
         if (spin < 1000) std::this_thread::yield();
         else std::this_thread::sleep_for(std::chrono::microseconds(20));
     }
@@ -1227,6 +1229,8 @@ struct Model::Impl {
     std::vector<Src> srcs;
     std::vector<Group> groups;
     std::vector<std::unique_ptr<Worker>> workers;   // threads mode: one per device
+    std::vector<std::unique_ptr<Worker>> prompt_workers;   // lazily started for interleaved reads
+    int decode_slot_base = 0;   // slots 0 and 1 still hold live prompt transfers during a decode turn
     bool par = false;                 // threads mode (the windows: decode)
     mutable int all_gfx12 = -1;       // rdna4(): -1 not asked yet
     // Every GPU the engine uses is a gfx1200 / gfx1201 (RDNA4: R9700, RX 9000) in a HIP build.  The DeepSeek engine's share-based defaults (the small
@@ -2132,6 +2136,7 @@ struct Model::Impl {
         if (warm_bg.joinable()) warm_bg.join();   // (the warm-up uses the BLAS handles destroyed below)
         warm_end();
         eg_io.stop();   // (its threads write into h_eg)
+        for (auto& w : prompt_workers) w->stop();
         for (auto& w : workers) w->stop();
         for (size_t i = 0; i < chunks.size(); ++i)
             if (chunks[i] && chunks[i]->blas) {
@@ -13255,7 +13260,8 @@ struct Model::Impl {
             const bool first = run.handoff_base == 0;
             if (first) c.wire = c.hits = c.fills = c.restores = c.copies = 0;
             c.reuse_after = run.reuse_chunks ? run.reuse_chunks - run.event_base - nk : 0;
-            c.reuse_enabled = !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
+            // Decode needs its resident experts intact at every layer boundary.
+            c.reuse_enabled = !active_prompt_gate && !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
             if (c.reuse_enabled && (first || !run.reuse_chunks))
                 for (int il : c.fl_layers) {
                     Layer& l = L[il];
@@ -13373,6 +13379,7 @@ struct Model::Impl {
                 for (int m = 0; m < L0.nm; ++m)
                     if (member(L0, m).dev == di) mi = m;
                 if (mi < 0) continue;
+                prompt_poll();
                 if (!started) {   // the chunk's input: its embedding rows, or the previous group's hand-off
                     started = true;
                     if (il == 0) {
@@ -14164,7 +14171,8 @@ struct Model::Impl {
                       const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                       const std::function<bool(int)>& stopped,
                       const std::function<void(int, int)>& report, std::string& err,
-                      const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr) {
+                      const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
+                      const std::function<bool()>& decode = {}) {
         const size_t nr = seq.size();
         if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() ||
             ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
@@ -14177,6 +14185,9 @@ struct Model::Impl {
         for (const Layer& l : L)
             if (l.nm != 1 || l.pv_n != l.n_slots) return false;
 
+        // Keep the bound answer separate from the prompt histories. Engram
+        // readers may still be looking at those histories during a pause.
+        if (decode && std::find(seq.begin(), seq.end(), sq_bound) != seq.end()) return false;
         // Only stage zero decides where to yield. Do not lose a restore
         // point held in the stage's scratch buffers. Once the first mark
         // is reached the current row must finish before another can start.
@@ -14229,6 +14240,7 @@ struct Model::Impl {
                     if (d < 0) return k < -d - 1;
                     if (d > k) return true;
                     if (failed.load()) return false;
+                    prompt_poll();
                     std::this_thread::sleep_for(std::chrono::microseconds(100));
                 }
             };
@@ -14275,6 +14287,16 @@ struct Model::Impl {
             halt_k = INT_MAX;
             halt_seen = -1;
         }
+        // The normal pool remains available to the decode scheduler. The
+        // two pools never enqueue compute work at the same time.
+        if (decode && prompt_workers.empty()) {
+            for (size_t di = 0; di < devs.size(); ++di) {
+                prompt_workers.push_back(std::make_unique<Worker>());
+                prompt_workers.back()->start();
+            }
+        }
+        auto& stages = decode ? prompt_workers : workers;
+        PromptGate gate(stages.size());
         const int bound = sq_bound;
         seq_park();
         for (size_t i = 0; i < nr; ++i) {
@@ -14288,7 +14310,8 @@ struct Model::Impl {
         const unsigned base = win_seq;
         win_seq += events;
         for (size_t di = 0; di < devs.size(); ++di)
-            workers[di]->submit([&, di] {
+            stages[di]->submit([&, di] {
+                if (decode) active_prompt_gate = &gate;
                 int next = 0;
                 for (size_t i = 0; i < nr && !failed.load(); ++i) {
                     Run& r = runs[i];
@@ -14303,8 +14326,10 @@ struct Model::Impl {
                         for (auto& ticket : r.seq) ticket = base + ++next;
                         dispatch[i].store(1, std::memory_order_release);
                     } else {
-                        while (!dispatch[i].load(std::memory_order_acquire) && !failed.load())
+                        while (!dispatch[i].load(std::memory_order_acquire) && !failed.load()) {
+                            prompt_poll();
                             std::this_thread::sleep_for(std::chrono::microseconds(100));
+                        }
                         if (failed.load() || dispatch[i].load() == -1) continue;
                     }
                     const bool ok = run_dev_chunks((int) di, r, errors[di]);
@@ -14320,12 +14345,54 @@ struct Model::Impl {
                         break;
                     }
                 }
+                if (decode) {
+                    active_prompt_gate = nullptr;
+                    gate.depart();
+                }
             });
         std::vector<size_t> seen(nr);
+        bool answering = (bool) decode;
+        constexpr double slice_ms = 30;
+        double due = t0 + slice_ms, decode_ms = 0;
         for (;;) {
             bool all = true;
-            for (auto& w : workers) all = all && w->idle();
+            for (auto& w : stages) all = all && w->idle();
             if (all) break;
+            if (answering && !failed.load() && now_ms() >= due) {
+                answering = gate.pause();
+                if (answering) {
+                    // Host-side waits also poll the gate, so no compute stream
+                    // waits for a transfer that has not yet been submitted.
+                    for (auto& d : devs) {
+                        if (failed.load()) break;
+                        auto e = cudaSetDevice(d.id);
+                        if (e == cudaSuccess) e = cudaStreamSynchronize(d.st);
+                        if (e != cudaSuccess) {
+                            err = cudaGetErrorString(e);
+                            failed.store(true);
+                        }
+                    }
+                    if (!failed.load()) {
+                        const double begin = now_ms();
+                        seq_unpark();
+                        decode_slot_base = 2;
+                        try {
+                            answering = decode();
+                        } catch (...) {
+                            err = "interleaved generation failed";
+                            failed.store(true);
+                        }
+                        decode_slot_base = 0;
+                        seq_bind(bound);
+                        seq_park();
+                        n_logits = 1;
+                        logits_all = false;
+                        decode_ms += now_ms() - begin;
+                    }
+                    gate.resume();
+                    due = now_ms() + slice_ms;
+                }
+            }
             for (size_t i = 0; report && i < nr; ++i) {
                 const Run& r = runs[i];
                 while (seen[i] + 1 < r.T.size()) {
@@ -14344,7 +14411,7 @@ struct Model::Impl {
             gpu_reset_err_ = err = "prompt pipeline failed: " + err;
             return false;
         }
-        st.layer_ms += now_ms() - t0;
+        st.layer_ms += now_ms() - t0 - decode_ms;
         eg_stats();
         if (consumed) *consumed = lengths;
         for (size_t i = 0; i < nr; ++i) {
@@ -15068,7 +15135,7 @@ struct Model::Impl {
         wplan.win = ++win_seq;
         wplan.r0 = 0;   // (a single window: the whole step's rows, the legacy hand-off slot)
         wplan.k0 = 0;
-        wplan.pipe_slot = 0;
+        wplan.pipe_slot = decode_slot_base;
         wplan.head_rows = -1;
         std::vector<std::string> errs(devs.size());
         for (size_t di = 0; di < devs.size(); ++di)
@@ -17139,7 +17206,7 @@ struct Model::Impl {
                 w.nrow = nt;
                 w.r0 = r0;
                 w.k0 = bnd[mb];
-                w.pipe_slot = mb % 2;
+                w.pipe_slot = decode_slot_base + mb % 2;
                 w.head_rows = nt;
                 w.win = ++win_seq;
                 w.rtok = tk.data() + r0;
@@ -17853,10 +17920,11 @@ bool Model::feed_prompt_batch(const std::vector<int>& seq, const std::vector<con
                               const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                               const std::function<bool(int)>& stopped,
                               const std::function<void(int, int)>& progress, std::string& err,
-                              const std::function<bool()>& yield, std::vector<int>* consumed) {
+                              const std::function<bool()>& yield, std::vector<int>* consumed,
+                              const std::function<bool()>& decode) {
     if (p_->gpu_dirty(err)) return false;
 #if defined(STRATA_EXPERIMENTAL_GFX906)
-    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed);
+    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed, decode);
 #else
     return false;
 #endif

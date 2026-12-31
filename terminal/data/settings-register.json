@@ -14042,6 +14042,34 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DS4_STREAM_ROUNDS",
+   "backends": [
+    "hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/dsv41_mi50/ds4_main.cpp",
+     "line": 2094,
+     "backend": "hip",
+     "fn": "env_count"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [],
+   "status": "opt-in",
+   "owner": "",
+   "note": "Experimental on gfx906 with STRATA_DS4_PROMPT_BATCH=1. Set 1 to 16 decode rounds for active streams between prefill chunks. The default is 0 (off). The MI50 test candidate uses 4.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DS4_SYCL_SPILLS_ALL",
    "backends": [
     "sycl"

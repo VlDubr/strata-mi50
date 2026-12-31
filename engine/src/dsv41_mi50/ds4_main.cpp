@@ -2091,6 +2091,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::atomic<long long> lines_posted{0};
         long long lines_taken = 0;
         const int short_rounds = prompt_batch ? std::min(64, env_count("STRATA_DS4_SHORT_ROUNDS", 0)) : 0;
+        const int stream_rounds = prompt_batch ? std::min(16, env_count("STRATA_DS4_STREAM_ROUNDS", 0)) : 0;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2165,9 +2166,24 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                          acts.size() + 1, a.d_acc, a.d_off);
             release(a);
         };
+        // While a prompt batch owns its rows, only finished answers may leave.
+        // Admit queued requests after the model returns to the event loop.
+        const auto finish_done = [&](bool answers_only) {
+            for (size_t i = 0; i < acts.size();) {
+                if (!acts[i]->done || (answers_only && acts[i]->reading)) {
+                    ++i;
+                    continue;
+                }
+                std::unique_ptr<Act> a = std::move(acts[i]);
+                acts.erase(acts.begin() + (long) i);
+                if (a->reading) read_line.erase(std::remove(read_line.begin(), read_line.end(), a.get()), read_line.end());
+                if (a->ended) release(*a);   // (its DONE written as its prompt was read)
+                else finish_act(*a);
+            }
+        };
         // one round of the running requests: each writes its next token, the model makes the next ones (a plain step, its rounds with
         // drafts alone, or one multi step for several)
-        const auto round_turn = [&]() {
+        const auto round_turn = [&](bool during_prefill = false) {
         // each running request writes its next token; those whose next one the model must make go below
         std::vector<Act*> need;
         const long long n0 = busy_n;
@@ -2324,7 +2340,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 // the others compute, so one step's GPU work overlaps the next's.  Entered only when every answering
                 // request is here (none ended this round, so settle() / DONE is never delayed), no prompt read or
                 // line is pending, and nothing is stopped; else the plain step_multi round below, untouched.
-                const int k_cfg = cpipe_k_cfg();
+                const int k_cfg = during_prefill ? 0 : cpipe_k_cfg();
                 int K = 0;
                 if (k_cfg < 0) K = std::min(nn, 4);
                 else if (k_cfg >= 2) K = std::min({k_cfg, nn, 4});
@@ -2649,7 +2665,30 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 else batch.push_back(a);
             }
             if (batch.empty()) return;
-            if (batch.size() == 1 && !resumable) {
+            int initial = batch.front()->seq;
+            std::function<bool()> decode;
+            if (stream_rounds) {
+                const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
+                const auto first = std::find_if(acts.begin(), acts.end(), active);
+                if (first != acts.end()) {
+                    initial = (*first)->seq;
+                    // The model calls back on this thread between layers.
+                    // Always return with the same slot bound for seq_park(),
+                    // even if its answer finished during the first round.
+                    decode = [&, initial, active] {
+                        bool more = true;
+                        for (int i = 0; i < stream_rounds && more; ++i) {
+                            round_turn(true);
+                            check_gpu_clean();
+                            finish_done(true);
+                            more = std::any_of(acts.begin(), acts.end(), active);
+                        }
+                        bind(initial);
+                        return more;
+                    };
+                }
+            }
+            if (batch.size() == 1 && !resumable && !decode) {
                 for (Act* a : batch) read_turn(*a, a->r.ids.size(), false);
                 return;
             }
@@ -2672,7 +2711,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::fflush(stdout);
             };
             std::string failure;
-            bind(seq.front());   // set aside any pictures held by a conversation outside this text batch
+            bind(initial);
             std::vector<int> consumed;
             std::function<bool()> yield;
             if (resumable) {
@@ -2682,7 +2721,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
-                                                yield, resumable ? &consumed : nullptr);
+                                                yield, resumable || decode ? &consumed : nullptr, decode);
             check_gpu_clean();
             if (std::getenv("DS4_CHUNK_LOG"))
                 std::fprintf(stderr, "ds4 prompt batch: %zu requests, %lld tokens, %s\n", batch.size(),
@@ -2783,20 +2822,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         settle = [&] {
             for (auto& ap : acts)
                 if (ap->reading && !ap->done && in.stopped(ap->r.rid)) read_turn(*ap, 0, false);
-            bool freed = false;
-            for (size_t i = 0; i < acts.size();) {
-                if (!acts[i]->done) {
-                    ++i;
-                    continue;
-                }
-                std::unique_ptr<Act> a = std::move(acts[i]);
-                acts.erase(acts.begin() + (long) i);
-                read_line.erase(std::remove(read_line.begin(), read_line.end(), a.get()), read_line.end());
-                if (a->ended) release(*a);   // (its DONE written as its prompt was read)
-                else finish_act(*a);
-                freed = true;
-            }
-            if (freed) admit_waiting();
+            finish_done(false);
+            if (!waiting.empty()) admit_waiting();
             if (!acts.empty()) {
                 queue_turn();
                 return;

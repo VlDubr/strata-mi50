@@ -101,6 +101,19 @@ class SettingsRegister(unittest.TestCase):
             self.assertEqual({site["backend"] for site in reads[name]}, {"cuda"})
             self.assertEqual((entry["parse"], entry["code_default"], entry["backends"]), ("int", default, ["cuda"]))
 
+    def test_mi50_decode_rounds_are_opt_in(self):
+        reads, _ = sr.scan_engine()
+        catalog = json.loads((sr.ROOT / "app/host/server/expert-settings-catalog.json").read_text(encoding="utf-8"))
+        for name in ("STRATA_DS4_SHORT_ROUNDS", "STRATA_DS4_STREAM_ROUNDS"):
+            with self.subTest(name=name):
+                entry = next(e for e in self.entries if e["name"] == name)
+                self.assertEqual(sr._merge_parse(reads[name]), ("int", None, "0"))
+                self.assertEqual((entry["parse"], entry["code_default"], entry["status"], entry["backends"]),
+                                 ("int", "0", "opt-in", ["hip"]))
+                self.assertIn("STRATA_DS4_PROMPT_BATCH=1", entry["note"])
+                self.assertEqual([(e["s"], e["p"], e["b"], e["f"], e["t"]) for e in catalog if e["n"] == name],
+                                 [("opt-in", "int", ["hip"], ["dsv41"], entry["note"])])
+
     def test_scan_sees_the_known_shapes(self):
         # guards the scanner itself: a plain getenv, a helper, and an off-switch
         self.assertIn("STRATA_HIPBLASLT_TUNING", self.engine)

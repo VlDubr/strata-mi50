@@ -3,10 +3,11 @@
 
 CXX=g++ UBSAN=1 python3 tools/test_mi50_resume.py
 CXX=clang++ UBSAN=1 python3 tools/test_mi50_resume.py
+CXX=g++ TSAN=1 python3 tools/test_mi50_resume.py
 
-Compile the full production method, four real workers, conversation switching
-and restore-point bookkeeping. Stand in for GPU operations with per-stage
-chunk traces and a deterministic token mapping.
+Compile the full production method, prefill and decode workers, conversation
+switching and restore-point bookkeeping. Stand in for GPU operations with
+per-stage chunk traces and a deterministic token mapping.
 """
 import os
 from pathlib import Path
@@ -42,6 +43,7 @@ def harness():
 
 HEADERS = r'''
 #include "ds4_marks.hpp"
+#include "ds4_prompt_gate.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -71,11 +73,15 @@ struct Chunk {
 
 DEVICE_STUBS = r'''
     struct Layer { int dev = 0, nm = 1, pv_n = 4, n_slots = 4; };
-    struct Device { int id = 0; };
+    struct Device { int id = 0, st = 0; };
     std::vector<Layer> L{40};
     std::vector<Device> devs{4};
     std::vector<int> groups = std::vector<int>(4), imgs;
-    std::vector<std::unique_ptr<Worker>> workers;
+    std::vector<std::unique_ptr<Worker>> workers, prompt_workers;
+    int decode_slot_base = 0;
+    bool interleave = false;
+    std::atomic<int> at_layer{0}, decoded{0};
+    int jobs[4]{};
     std::vector<std::unique_ptr<Chunk>> chunks;
     struct { bool glm5 = false; int dim = 5120, nl = 40, n_mtp = 0, vocab = 1024; } g;
     struct { bool expert_cache = false; int max_context = 262144; } o;
@@ -90,13 +96,18 @@ DEVICE_STUBS = r'''
     std::atomic<bool> flow_used{false}, halt{false}, yielding{false};
     std::atomic<int> chunk_rec[16]{};
     int chunk_done[16]{}, cudaSuccess = 0;
+    int cudaSetDevice(int) { return cudaSuccess; }
+    int cudaStreamSynchronize(int& stream) { ++stream; return cudaSuccess; }
+    const char* cudaGetErrorString(int) { return "sync failed"; }
     int cudaEventQuery(int) { return cudaSuccess; }
     int ctok(int j, int t) { return j * 1024 + t; }
     int marks_cap() { return 4; }
     int yoco_layer() { return -1; }
     int head_nm() { return 1; }
     int env_tri(const char*) { return 0; }
-    int now_ms() { return 0; }
+    double now_ms() {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
     void seq_point(int) {}
     void cache_tick(int n) { ticks += n; }
     void cache_settle() {}
@@ -118,7 +129,32 @@ DEVICE_STUBS = r'''
             workers.back()->start();
         }
     }
-    ~Trial() { for (auto& w : workers) w->stop(); }
+    ~Trial() {
+        for (auto& w : prompt_workers) w->stop();
+        for (auto& w : workers) w->stop();
+    }
+
+    bool decode_turn() {
+        assert(!active_prompt_gate && decode_slot_base == 2);
+        if (at_layer != 15) return true;   // the workers are still starting
+        assert(sq_bound == 2 && pos == 1 && toks.at(0) == 71);
+        for (auto& d : devs) assert(d.st > decoded);
+        seq_bind(0);
+        assert(pos == decoded && toks.size() == size_t(pos));
+        for (int d = 0; d < 4; ++d) {
+            assert(workers[d]->idle());
+            workers[d]->submit([this, d] {
+                assert(!active_prompt_gate && decode_slot_base == 2);
+                ++jobs[d];
+            });
+        }
+        for (auto& w : workers) w->wait();
+        toks.push_back(90 + decoded);
+        ctoks.push_back(ctok(pos, toks.back()));
+        ++pos;
+        n_logits = 2;
+        return ++decoded < 2;
+    }
 
     std::vector<int> trace[4][4];
     bool halt_end(int, std::string& err) { err = kHalted; return false; }
@@ -138,6 +174,18 @@ DEVICE_STUBS = r'''
             c.spec_k = k;
             c.it_spec += c.n_spec;
             @GATE@
+            // Hold the producer inside a layer. Other stages reach the
+            // production allow_chunk wait for the next transfer.
+            if (interleave && run.prompt_seq == 1 && !k) {
+                assert(active_prompt_gate);
+                at_layer.fetch_or(1 << di);
+                while (di == 0 && decoded < 2) {
+                    prompt_poll();
+                    if (run.failed->load()) return false;
+                    std::this_thread::yield();
+                }
+                assert(n_logits == 1 && decode_slot_base == 0);
+            }
             assert(run.p0[k] == std::accumulate(log.begin(), log.end(), 0));
             assert(qstate->ctoks.at(run.p0[k]) == ctok(run.p0[k], qstate->toks.at(run.p0[k])));
             assert(c.n_comp % c.ring_n == log.size() * items % c.ring_n);
@@ -165,13 +213,14 @@ DRIVER = r'''
             inner.push_back(marks[s]);
         }
         const int bound = sq_bound;
-        std::function<bool()> pause;
+        std::function<bool()> pause, decode;
+        if (interleave) decode = [&] { return decode_turn(); };
         std::function<bool(int)> stopped;
         int checks = 0, stops = 0;
         if (yield_at >= 0) pause = [&] { return checks++ == yield_at; };
         if (cancel >= 0) stopped = [&](int row) { return row == cancel && stops++ >= 2; };
         std::string err;
-        assert(prompt_batch(slots, data, lengths, inner, stopped, {}, err, pause, &consumed));
+        assert(prompt_batch(slots, data, lengths, inner, stopped, {}, err, pause, &consumed, decode));
         assert(err.empty() && consumed == expected && sq_bound == bound);
         for (size_t i = 0; i < slots.size(); ++i) {
             const int s = slots[i], n = consumed[i];
@@ -198,6 +247,38 @@ int main() {
     cursor.save(c);
     cursor.start(c);
     assert(c.n_comp == 0);   // a device with no ring
+    {
+        Trial t;
+        t.seq_bind(1);
+        t.run({1,3}, {617,0}, 1);
+        std::string err;
+        std::vector<int> consumed;
+        // The currently bound answer must not alias a prompt's live Engram history.
+        assert(!t.prompt_batch({1}, {t.ids[1].data()}, {3081}, {t.marks[1]}, {}, {}, err, {}, &consumed,
+                               [] { return true; }));
+        t.seq_bind(2);
+        t.pos = 1;
+        t.toks = {71};
+        t.ctoks = {t.ctok(0, 71)};
+        t.interleave = true;
+        t.run({1,3}, {3081,3200});
+        assert(t.decoded == 2 && t.decode_slot_base == 0);
+        for (int n : t.jobs) assert(n == 2);
+        t.seq_bind(0);
+        assert(t.pos == 2 && (t.toks == std::vector<int>{90,91}));
+        assert((t.ctoks == std::vector<int>{t.ctok(0, 90),t.ctok(1, 91)}));
+    }
+    {
+        // A failed decode must release every worker and restore the binding.
+        Trial t;
+        t.interleave = true;
+        std::string err;
+        std::vector<int> consumed;
+        auto fail = [&]() -> bool { t.seq_bind(2); throw 1; };
+        assert(!t.prompt_batch({1}, {t.ids[1].data()}, {3081}, {t.marks[1]}, {}, {}, err, {}, &consumed, fail));
+        assert(t.sq_bound == 0 && t.decode_slot_base == 0 && !err.empty() && t.gpu_reset_err_ == err);
+        for (auto& w : t.prompt_workers) assert(w->idle());
+    }
     for (int bound = 0; bound < 4; ++bound) {
         Trial t;
         t.seq_bind(bound);
@@ -255,7 +336,9 @@ int main() {
 class ResumeTest(unittest.TestCase):
     def test_prompt_batch_resume(self):
         flags = ['-std=c++17', '-pthread', '-I', str(SOURCE)]
-        if os.environ.get('UBSAN') == '1':
+        if os.environ.get('TSAN') == '1':
+            flags += ['-fsanitize=thread', '-fno-pie', '-no-pie']
+        elif os.environ.get('UBSAN') == '1':
             flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
         with tempfile.TemporaryDirectory(prefix='strata-resume-') as tmp:
             binary = Path(tmp) / 'resume'
