@@ -14,7 +14,7 @@
 # HSA_ENABLE_SDMA=1: --prompt-ring's copies go on the copy engines, beside the kernels.
 set -e
 NAME="${STRATA_CONTAINER:-strata-dsv41}"
-IMAGE="${IMAGE:-strata-gfx906:0.2.47-mi50-dsv41-perf8b}"
+IMAGE="${IMAGE:-strata-gfx906:0.2.47-mi50-dsv41-perf9c}"
 CFG="${DSV41_CONFIG:-/data/config/dsv41.json}"
 RENDER_GID="$(getent group render | cut -d: -f3)"   # (the host's render group, the way run.sh passes it)
 for other in strata-mi50 strata-split strata-glm5 strata-dsv41 strata-qwen4; do

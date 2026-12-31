@@ -1,0 +1,26 @@
+deploy9c.log
+14:51:17 begin strata-gfx906:0.2.47-mi50-dsv41-perf9c 58850 80850
+14:59:07 loaded {'serving': 8, 'requested': 8}
+15:12:40 activated strata-gfx906:0.2.47-mi50-dsv41-perf9c {'serving': 8, 'requested': 8} 62850
+deploy9d.log
+15:17:53 begin strata-gfx906:0.2.47-mi50-dsv41-perf9d 57850 80850
+15:24:45 loaded {'serving': 8, 'requested': 8}
+15:35:28 rollback
+15:48:03 restored {'serving': 8, 'requested': 8}
+deploy9e.log
+15:49:19 begin strata-gfx906:0.2.47-mi50-dsv41-perf9e 53850 76850
+15:55:54 loaded {'serving': 8, 'requested': 8}
+15:58:12 rollback
+16:07:19 restored {'serving': 8, 'requested': 8}
+deploy9f.log
+16:08:22 begin strata-gfx906:0.2.47-mi50-dsv41-perf9f 50850 74850
+16:13:44 loaded {'serving': 8, 'requested': 8}
+16:16:01 rollback
+16:22:32 restored {'serving': 8, 'requested': 8}
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 108.7 s
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 48.1 s
+ds4: 4719 of the CPU lane's 4719 experts copied into RAM (53.9 GB, 1 NUMA part) in 126.2 s
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 84.3 s
+ds4: 4719 of the CPU lane's 4719 experts copied into RAM (53.9 GB, 1 NUMA part) in 63.8 s
+ds4: 4717 of the CPU lane's 4717 experts copied into RAM (53.9 GB, 1 NUMA part) in 65.8 s
+ds4: 4719 of the CPU lane's 4719 experts copied into RAM (53.9 GB, 1 NUMA part) in 68.8 s
