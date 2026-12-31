@@ -94,7 +94,8 @@ struct Model {
                            const std::function<bool(int)>& stopped,
                            const std::function<void(int, int)>& progress, std::string& err,
                            const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
-                           const std::function<bool()>& decode = {}) {
+                           const std::function<bool()>& decode = {},
+                           const std::function<void(int)>& publish = {}) {
         assert(!seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
         assert(seq.size() > 1 || (consumed && (yield || decode)));
         assert(inner.size() == seq.size());
@@ -116,18 +117,27 @@ struct Model {
         if (mode == "fallback") return false;
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
+        if (publish) assert(decode && seq.size() > 1);
         if (decode) {
             const int initial = slot;
-            assert(std::find(seq.begin(), seq.end(), initial) == seq.end());
-            decoding = true;
+            const bool active = std::find(seq.begin(), seq.end(), initial) == seq.end();
+            assert(active || (publish && initial == seq.front()));
             for (int layer = 0; layer < 4; ++layer) {
+                if (publish && (size_t) layer + 1 < seq.size()) {
+                    if (mode == "stop-on-publish") in.cancelled = rows.at(layer);
+                    publish(layer);
+                    assert(slot == initial);
+                    std::printf("PUBLISHED %d\n", rows.at(layer));
+                }
+                decoding = true;
                 decoded = checked = 0;
                 const bool more = decode();
-                assert(slot == initial && decoded > 0 && decoded == checked);
+                decoding = false;
+                assert(slot == initial && decoded == checked && (decoded || !more));
                 std::printf("STREAM %d %d %d\n", initial, decoded, (int) more);
-                if (!more) break;
+                if (!more && (!publish || (size_t) layer + 2 >= seq.size())) break;
             }
-            decoding = false;
+            if (mode == "error-after-publish") { err = "batch failure"; return false; }
         } else assert(slot == seq.front());
         if (arrive) {
             assert(!yield || !yield());
@@ -423,6 +433,38 @@ class AdmissionTest(unittest.TestCase):
         self.check_run([gen(1), gen(2, short=True, tokens=3)], serial=(2, 1))
         self.check_run(lines, stream_rounds=2, enabled=False, serial=(1, 2, 3))
 
+    def test_publish_before_last_prompt(self):
+        events = self.check_run([gen(1), gen(2), gen(3), gen(4, short=True)],
+                                batches=[(1, 2, 3)], serial=(4,), stream_rounds=2)
+        self.assertEqual([x for x in events if x.startswith('PUBLISHED ')], ['PUBLISHED 1', 'PUBLISHED 2'])
+        self.assertLess(events.index('T 1 1'), events.index('PUBLISHED 2'))
+        self.assertLess(events.index('T 2 2'), events.index('SERIAL 4'))
+        self.assertEqual(events.count('STREAM 0 1 0'), 2)
+        for rid in (1, 2):
+            self.assertEqual(sum(x.startswith(f'PP {rid} ') for x in events), 1)
+        for size in (767, 768):
+            events = self.check_run([gen(1, size=160), gen(2, size=size)], batches=[(1, 2)], stream_rounds=1)
+            self.assertEqual('PUBLISHED 1' in events, size == 768)
+
+    def test_publish_during_active_stream(self):
+        events = self.check_run([gen(1), gen(2), gen(3, short=True, tokens=4)], stream_rounds=2,
+                                batches=[(1, 2)], serial=(3,))
+        first = events.index('PUBLISHED 1')
+        turn = events.index('STREAM 2 2 1')
+        self.assertIn('T 1 1', events[first:turn])
+        self.assertEqual(events[first:turn].count('T 3 3'), 2)
+        self.assertLess(turn, events.index('T 2 2'))
+
+    def test_publish_cancel_and_error(self):
+        pair = [gen(1), gen(2)]
+        for mode, failed in [('stop-on-publish', ()), ('bad-row', (1,))]:
+            events = self.check_run(pair, mode=mode, stream_rounds=1, batches=[(1, 2)],
+                                    cancel=(1,), errors=failed, resets=(0,))
+            self.assertNotIn('T 1 1', events)
+            self.assertIn('STREAM 0 0 0', events)
+        self.check_run(pair, mode='error-after-publish', stream_rounds=1, batches=[(1, 2)],
+                       cancel=(2,), errors=(2,), resets=(1,))
+
     def test_stream_while_resuming_or_cancelling_a_read(self):
         events = self.check_run([gen(1), 'during ' + gen(2, short=True, tokens=5)],
                                 short_rounds=1, stream_rounds=2, serial=(2,), batches=[(1,), (1,)])
@@ -545,7 +587,9 @@ struct Pipeline {
         std::string errors[4];
         std::vector<float> batch_logits(nr);
         struct { int vocab = 1; } g;
-        int taken[4][nr]{}, restored[4]{}, finished[4]{};
+        int taken[4][nr]{}, restored[4]{}, per_stage[4]{};
+        std::atomic<int> finished[nr]{};
+        const bool publish = pause;
         std::function<bool(int)> stopped;
         std::function<bool()> yield;
         const bool decode = pause;
@@ -581,7 +625,7 @@ struct Pipeline {
             return !error;
         };
         const auto finish_prompt_stage = [&](int di, Run&, float*, std::string&) {
-            ++finished[di];
+            ++per_stage[di];
             return true;
         };
         for (size_t di = 0; di < 4; ++di) {
@@ -598,10 +642,12 @@ struct Pipeline {
             assert(yielded && !failed && dispatch[0] == 2);
             assert(dispatch[1] == (at_mark ? 5 : -stop_at - 1));
             assert(dispatch[2] == -1 && dispatch[3] == -1);
+            assert(finished[0] == 4 && finished[1] == (at_mark ? 4 : 0));
+            assert(!finished[2] && !finished[3]);
             for (int d = 0; d < 4; ++d) {
                 assert(taken[d][0] == 2 && taken[d][1] == (at_mark ? 5 : stop_at));
                 assert(!taken[d][2] && !taken[d][3] && errors[d].empty());
-                assert(restored[d] == (stop_at > 0 && !at_mark) && finished[d] == (at_mark ? 2 : 1));
+                assert(restored[d] == (stop_at > 0 && !at_mark) && per_stage[d] == (at_mark ? 2 : 1));
             }
             return;
         }
@@ -616,7 +662,7 @@ struct Pipeline {
         assert(runs[3].seq.front() == base + 3 + stop_at);
         for (int d = 0; d < 4; ++d) {
             assert(taken[d][0] == 2 && taken[d][1] == stop_at && !taken[d][2] && taken[d][3] == 2);
-            assert(restored[d] == 1 && finished[d] == 2 && errors[d].empty());
+            assert(restored[d] == 1 && per_stage[d] == 2 && errors[d].empty());
         }
     }
 };

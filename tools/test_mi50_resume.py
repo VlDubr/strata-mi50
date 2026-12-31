@@ -5,9 +5,9 @@ CXX=g++ UBSAN=1 python3 tools/test_mi50_resume.py
 CXX=clang++ UBSAN=1 python3 tools/test_mi50_resume.py
 CXX=g++ TSAN=1 python3 tools/test_mi50_resume.py
 
-Compile the full production method, prefill and decode workers, conversation
-switching and restore-point bookkeeping. Stand in for GPU operations with
-per-stage chunk traces and a deterministic token mapping.
+Compile the full production method, prefill and decode workers, early row
+publication, conversation switching and restore-point bookkeeping. Stand in
+for GPU operations with per-stage chunk traces and a deterministic token mapping.
 """
 import os
 from pathlib import Path
@@ -37,7 +37,7 @@ def harness():
         between('    struct Run {', '        void snaps('), '    };',
         DEVICE_STUBS.replace('@START@', between('if (qstate && run.p0.front()', 'c.n_file = 0;'))
                     .replace('@GATE@', between('if (run.allow_chunk &&', 'if (!chunk_go(k))')),
-        between('    bool prompt_batch(', '\n#endif'), DRIVER,
+        between('    void swap_decode_streams()', '\n#endif'), DRIVER,
     ])
 
 
@@ -61,6 +61,7 @@ HEADERS = r'''
 #include <thread>
 #include <vector>
 using namespace strata::ds4;
+#define CK(call) do { if ((call) != cudaSuccess) { err = "stream error"; return false; } } while (0)
 
 struct Chunk {
     bool flow = true, borrow = false, lm = false;
@@ -73,13 +74,17 @@ struct Chunk {
 
 DEVICE_STUBS = r'''
     struct Layer { int dev = 0, nm = 1, pv_n = 4, n_slots = 4; };
-    struct Device { int id = 0, st = 0; };
+    struct Device {
+        int id = 0, st = 0, decode_st = 0;
+        int xcnt = 0, decode_xcnt = 11, attn_scr = 0, decode_attn = 22;
+    };
     std::vector<Layer> L{40};
     std::vector<Device> devs{4};
     std::vector<int> groups = std::vector<int>(4), imgs;
     std::vector<std::unique_ptr<Worker>> workers, prompt_workers;
     int decode_slot_base = 0;
-    bool interleave = false;
+    bool interleave = false, early = false;
+    std::atomic<int> finished[4]{};
     std::atomic<int> at_layer{0}, decoded{0};
     int jobs[4]{};
     std::vector<std::unique_ptr<Chunk>> chunks;
@@ -118,7 +123,48 @@ DEVICE_STUBS = r'''
     bool prepare_prompt_events(int n, std::string&) { return n <= 16; }
     bool ensure_prompt_snapshots(size_t, std::string&) { return true; }
     bool restore_prompt_stage(int, std::string&) { return true; }
-    bool finish_prompt_stage(int, Run&, float*, std::string&) { return true; }
+    bool prepare_decode_streams(std::string&) {
+        for (auto& d : devs)
+            if (!d.decode_st) d.decode_st = 100;
+        return true;
+    }
+    void check_swapped() {
+        for (auto& d : devs) {
+            assert(!d.decode_st && d.st >= 100 && d.xcnt == 11 && d.attn_scr == 22);
+            assert(!d.decode_xcnt && !d.decode_attn);
+        }
+    }
+    void check_streams() {
+        // The real drain must run even on an exception. Only the decode
+        // stream should have accumulated synchronization calls.
+        for (auto& d : devs) {
+            assert(!d.st && !d.xcnt && !d.attn_scr);
+            assert(d.decode_st >= 100 + std::max(1, decoded.load()));
+            assert(d.decode_xcnt == 11 && d.decode_attn == 22);
+        }
+    }
+    bool finish_prompt_stage(int di, Run& run, float* row, std::string&) {
+        if (!early) return true;
+        const int s = run.prompt_seq;
+        // Let the head finish before stage zero. The head's logit row
+        // alone cannot establish that the other stages saved their KV.
+        if (s == 1 && di == 0) {
+            while (!(finished[s].load() & 8)) {
+                prompt_poll();
+                if (run.failed->load()) return false;
+                std::this_thread::yield();
+            }
+            const double until = now_ms() + 55;
+            do {
+                prompt_poll();
+                if (run.failed->load()) return false;
+                std::this_thread::yield();
+            } while (now_ms() < until);
+        }
+        if (di == 3) row[0] = float(s);
+        assert(!(finished[s].fetch_or(1 << di) & (1 << di)));
+        return true;
+    }
     bool prompt_finish(std::string&) { return true; }
 
     Trial() {
@@ -138,7 +184,7 @@ DEVICE_STUBS = r'''
         assert(!active_prompt_gate && decode_slot_base == 2);
         if (at_layer != 15) return true;   // the workers are still starting
         assert(sq_bound == 2 && pos == 1 && toks.at(0) == 71);
-        for (auto& d : devs) assert(d.st > decoded);
+        check_swapped();
         seq_bind(0);
         assert(pos == decoded && toks.size() == size_t(pos));
         for (int d = 0; d < 4; ++d) {
@@ -174,6 +220,17 @@ DEVICE_STUBS = r'''
             c.spec_k = k;
             c.it_spec += c.n_spec;
             @GATE@
+            // Prompt 3 cannot finish until prompt 1 has been published
+            // and its answer has advanced while prompt 3 is in flight.
+            if (early && run.prompt_seq == 3 && !k) {
+                assert(active_prompt_gate);
+                while (decoded < 2) {
+                    prompt_poll();
+                    if (run.failed->load()) return false;
+                    std::this_thread::yield();
+                }
+                assert(n_logits == 1 && decode_slot_base == 0);
+            }
             // Hold the producer inside a layer. Other stages reach the
             // production allow_chunk wait for the next transfer.
             if (interleave && run.prompt_seq == 1 && !k) {
@@ -202,6 +259,58 @@ DRIVER = r'''
     using Marks = std::vector<std::pair<int64_t, bool>>;
     std::vector<int> ids[4] = {{}, std::vector<int>(3081, 7), std::vector<int>(1589, 96), std::vector<int>(3200, 11)};
     Marks marks[4] = {{}, {{2569, false}}, {{1077, true}}, {{2688, false}}};
+
+    void publish_during_prefill(bool throw_on_publish) {
+        early = true;
+        const auto controller = std::this_thread::get_id();
+        seq_bind(1);
+        std::vector<int> published, consumed;
+        std::string err;
+        auto publish = [&](int row) {
+            assert(std::this_thread::get_id() == controller && !active_prompt_gate);
+            check_swapped();
+            assert(row == 0 && published.empty());   // final row belongs to the caller
+            const int s = 1;
+            assert(finished[s] == 15 && batch_logits.at(row * g.vocab) == s);
+            assert(sq_bound == 1 && seq_pos(s) == int(ids[s].size()) && seq_tokens(s) == ids[s]);
+            published.push_back(row);
+            assert(!finished[3] && !decoded);
+            assert(ck[1].pos == 3080 && mk.size() == 1 && mk[0].pos == 2569);
+            assert(seq_pos(3) == 0 && seq_tokens(3) == ids[3]);
+            if (throw_on_publish) throw 1;
+        };
+        auto decode = [&] {
+            assert(std::this_thread::get_id() == controller && !active_prompt_gate);
+            check_swapped();
+            assert(decode_slot_base == 2 && sq_bound == 1 && !published.empty());
+            assert(!finished[3] && decoded < 2 && pos == 3081 + decoded);
+            assert(seq_pos(3) == 0 && seq_tokens(3) == ids[3]);
+            toks.push_back(90 + decoded);
+            ctoks.push_back(ctok(pos, toks.back()));
+            ++pos;
+            n_logits = 2;
+            return ++decoded < 2;
+        };
+        const bool ok = prompt_batch({1,3}, {ids[1].data(), ids[3].data()}, {3081,3200},
+                                     {marks[1], marks[3]}, {}, {}, err, {}, &consumed, decode, publish);
+        assert(sq_bound == 1 && decode_slot_base == 0 && !published.empty());
+        check_streams();
+        for (auto& w : prompt_workers) assert(w->idle());
+        if (throw_on_publish) {
+            assert(!ok && !err.empty() && gpu_reset_err_ == err && !decoded);
+            return;
+        }
+        assert(ok && err.empty() && (consumed == std::vector<int>{3081,3200}));
+        assert(finished[3] == 15 && decoded == 2 && st.tokens == 6281 && ticks == 6281);
+        // A second commit of row zero would discard the two decoded tokens,
+        // overwrite its checkpoint or double count its prefill work.
+        assert(pos == 3083 && toks.size() == 3083 && ctoks.size() == 3083);
+        assert(toks[3081] == 90 && toks[3082] == 91 && ctoks[3082] == ctok(3082, 91));
+        assert(ck[1].pos == 3080 && mk.size() == 1 && mk[0].pos == 2569);
+        seq_bind(3);
+        assert(pos == 3200 && toks == ids[3] && ctoks.size() == 3200);
+        assert(ck[1].pos == 3199 && mk.size() == 1 && mk[0].pos == 2688);
+    }
 
     void run(std::vector<int> slots, std::vector<int> expected, int yield_at = -1, int cancel = -1) {
         std::vector<const int*> data;
@@ -247,6 +356,10 @@ int main() {
     cursor.save(c);
     cursor.start(c);
     assert(c.n_comp == 0);   // a device with no ring
+    for (bool fail : {false, true}) {
+        Trial t;
+        t.publish_during_prefill(fail);
+    }
     {
         Trial t;
         t.seq_bind(1);
@@ -263,6 +376,7 @@ int main() {
         t.interleave = true;
         t.run({1,3}, {3081,3200});
         assert(t.decoded == 2 && t.decode_slot_base == 0);
+        t.check_streams();
         for (int n : t.jobs) assert(n == 2);
         t.seq_bind(0);
         assert(t.pos == 2 && (t.toks == std::vector<int>{90,91}));
@@ -277,6 +391,7 @@ int main() {
         auto fail = [&]() -> bool { t.seq_bind(2); throw 1; };
         assert(!t.prompt_batch({1}, {t.ids[1].data()}, {3081}, {t.marks[1]}, {}, {}, err, {}, &consumed, fail));
         assert(t.sq_bound == 0 && t.decode_slot_base == 0 && !err.empty() && t.gpu_reset_err_ == err);
+        t.check_streams();
         for (auto& w : t.prompt_workers) assert(w->idle());
     }
     for (int bound = 0; bound < 4; ++bound) {

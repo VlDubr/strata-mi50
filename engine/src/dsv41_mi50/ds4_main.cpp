@@ -2667,16 +2667,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (batch.empty()) return;
             int initial = batch.front()->seq;
             std::function<bool()> decode;
+            const bool early = stream_rounds && batch.size() > 1 && std::any_of(batch.begin(), batch.end(),
+                [&](const Act* a) { return a->r.ids.size() - a->P.from >= long_limit; });
             if (stream_rounds) {
                 const auto active = [](const std::unique_ptr<Act>& a) { return !a->reading && !a->done; };
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
-                if (first != acts.end()) {
-                    initial = (*first)->seq;
+                if (first != acts.end()) initial = (*first)->seq;
+                if (first != acts.end() || early) {
                     // The model calls back on this thread between layers.
                     // Always return with the same slot bound for seq_park(),
                     // even if its answer finished during the first round.
                     decode = [&, initial, active] {
-                        bool more = true;
+                        bool more = std::any_of(acts.begin(), acts.end(), active);
                         for (int i = 0; i < stream_rounds && more; ++i) {
                             round_turn(true);
                             check_gpu_clean();
@@ -2702,8 +2704,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 inner.emplace_back();
                 for (const auto& cut : a->P.cuts) inner.back().emplace_back(cut.pos, cut.shared);
             }
-            const auto stopped = [&](int row) { return in.stopped(batch[(size_t) row]->r.rid); };
+            const auto stopped = [&](int row) {
+                const Act* a = batch[(size_t) row];
+                return a && in.stopped(a->r.rid);
+            };
             const auto progress = [&](int row, int done) {
+                if (!batch[(size_t) row]) return;
                 const Act& a = *batch[(size_t) row];
                 const double ms = now_ms() - a.P.t0;
                 std::printf("PP %lld %d %zu %.1f %.1f 0\n", a.r.rid, done, a.r.ids.size(), ms,
@@ -2711,6 +2717,31 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::fflush(stdout);
             };
             std::string failure;
+            const auto finish_row = [&](size_t i, bool ok, bool cancel) {
+                Act& a = *batch[i];
+                bind(a.seq);
+                std::string why = failure;
+                const bool ready = ok && !cancel && m.select_prompt_row((int) i, why);
+                if (!ready && !cancel && why.empty()) why = "missing prompt logit row";
+                if (!finish_read(a.r, " " + std::to_string(a.r.rid), a.P, ready, cancel, why)) {
+                    a.ended = a.done = true;
+                    return;
+                }
+                a.P.done = a.r.ids.size();
+                a.P.next_cut = a.P.cuts.size();
+                progress((int) i, lengths[i]);
+                start_answer(a);
+            };
+            std::function<void(int)> publish;
+            if (early) {
+                // Workers are parked and this row's KV and logits are ready.
+                // The next decode turn can erase the Act before the batch ends.
+                publish = [&](int i) {
+                    finish_row((size_t) i, true, stopped(i));
+                    batch[(size_t) i] = nullptr;
+                    bind(initial);
+                };
+            }
             bind(initial);
             std::vector<int> consumed;
             std::function<bool()> yield;
@@ -2721,38 +2752,28 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
-                                                yield, resumable || decode ? &consumed : nullptr, decode);
+                                                yield, resumable || decode ? &consumed : nullptr, decode, publish);
             check_gpu_clean();
             if (std::getenv("DS4_CHUNK_LOG"))
                 std::fprintf(stderr, "ds4 prompt batch: %zu requests, %lld tokens, %s\n", batch.size(),
                              std::accumulate(lengths.begin(), lengths.end(), 0LL),
                              ok ? "completed" : failure.empty() ? "fallback" : "failed");
             if (!ok && failure.empty()) {   // unsupported layout, no state changed
-                for (Act* a : batch) read_turn(*a, a->r.ids.size(), false);
+                for (Act* a : batch) if (a) read_turn(*a, a->r.ids.size(), false);
                 return;
             }
             for (size_t i = 0; i < batch.size(); ++i) {
-                Act& a = *batch[i];
-                bind(a.seq);
-                std::string why = failure;
+                if (!batch[i]) continue;
                 const bool cancel = stopped((int) i);
                 if (ok && !cancel && resumable && consumed[i] < lengths[i]) {
+                    Act& a = *batch[i];
                     a.P.done = (size_t) consumed[i];
                     interrupted = true;
                     read_line.push_back(&a);
                     if (consumed[i]) progress((int) i, consumed[i]);
                     continue;
                 }
-                const bool ready = ok && !cancel && m.select_prompt_row((int) i, why);
-                if (!ready && !cancel && why.empty()) why = "missing prompt logit row";
-                if (!finish_read(a.r, " " + std::to_string(a.r.rid), a.P, ready, cancel, why)) {
-                    a.ended = a.done = true;
-                    continue;
-                }
-                a.P.done = a.r.ids.size();
-                a.P.next_cut = a.P.cuts.size();
-                progress((int) i, lengths[i]);
-                start_answer(a);
+                finish_row(i, ok, cancel);
             }
         };
         std::function<void()> settle;

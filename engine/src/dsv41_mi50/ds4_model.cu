@@ -702,6 +702,11 @@ struct Dev {
     int grp = 0, mi = 0;
     unsigned ar_seq = 0;
     unsigned* xcnt = nullptr;
+    // Private state for the decode work submitted while a prompt's
+    // expert kernels and transfers finish on the original stream.
+    cudaStream_t decode_st = nullptr;
+    unsigned* decode_xcnt = nullptr;
+    AttnScratch decode_attn{};
     unsigned* hccnt = nullptr;   // [kWin] hc_mix_split's per-token block counters (zeroed at allocation, left zero)
     // the head group's members (the last layer's group): each its columns (split128 of V) of the head and the norms;
     // logits_part: a member's share of the logits (the lead's: where the others' land before they join its rows)
@@ -2185,6 +2190,7 @@ struct Model::Impl {
         for (Dev& d : devs) {
             cudaSetDevice(d.id);
             for (void* p : d.allocs) cudaFree(p);
+            if (d.decode_st) cudaStreamDestroy(d.decode_st);
             if (d.st) cudaStreamDestroy(d.st);
             if (d.ev) cudaEventDestroy(d.ev);
         }
@@ -14166,13 +14172,57 @@ struct Model::Impl {
         return true;
     }
 
+    // Allocate after placement. Reserving extra scratch before placing
+    // weights would change which experts are resident during normal decode.
+    bool prepare_decode_streams(std::string& err) {
+        for (auto& d : devs) {
+            if (d.decode_st) continue;
+            CK(cudaSetDevice(d.id));
+            if (!d.decode_xcnt && !dalloc(d, d.decode_xcnt, 4, err)) return false;
+            d.decode_attn.max_t = d.attn_scr.max_t;
+            d.decode_attn.cap = d.attn_scr.cap;
+            if (!d.decode_attn.rows && !dalloc(d, d.decode_attn.rows,
+                    (size_t) kAttnScratchT * topk_stride() * g.hd, err)) return false;
+            cudaStream_t stream = nullptr;
+            CK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+            if (!x3::prepare(stream) || (pk.gguf && !gg::prepare(stream))) {
+                cudaStreamDestroy(stream);
+                err = "interleaved decode scratch unavailable";
+                return false;
+            }
+            d.decode_st = stream;
+        }
+        return true;
+    }
+
+    // Only the controller may swap, with all prompt workers parked.
+    // Prompt GEMMs retain their original handles and stream. Decode
+    // GEMV scratch is keyed by stream. The head's shared logits have
+    // already been collected before a worker can park after head_share.
+    void swap_decode_streams() {
+        for (auto& d : devs) {
+            std::swap(d.st, d.decode_st);
+            std::swap(d.xcnt, d.decode_xcnt);
+            std::swap(d.attn_scr, d.decode_attn);
+        }
+    }
+
+    bool drain_decode_streams(std::string& err) {
+        for (auto& d : devs) {
+            CK(cudaSetDevice(d.id));
+            CK(cudaStreamSynchronize(d.st));
+        }
+        return true;
+    }
+
     bool prompt_batch(const std::vector<int>& seq, const std::vector<const int*>& ids,
                       const std::vector<int>& lengths,
                       const std::vector<std::vector<std::pair<int64_t, bool>>>& inner,
                       const std::function<bool(int)>& stopped,
                       const std::function<void(int, int)>& report, std::string& err,
                       const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
-                      const std::function<bool()>& decode = {}) {
+                      const std::function<bool()>& decode = {},
+                      const std::function<void(int)>& publish = {}) {
         const size_t nr = seq.size();
         if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() ||
             ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
@@ -14185,9 +14235,12 @@ struct Model::Impl {
         for (const Layer& l : L)
             if (l.nm != 1 || l.pv_n != l.n_slots) return false;
 
-        // Keep the bound answer separate from the prompt histories. Engram
-        // readers may still be looking at those histories during a pause.
-        if (decode && std::find(seq.begin(), seq.end(), sq_bound) != seq.end()) return false;
+        // A bound prompt can be unparked only once every stage and
+        // Engram reader has finished it. In this case the first publication
+        // starts the decode loop. Otherwise a separate answer is active.
+        const bool start_on_first = decode && seq.front() == sq_bound && publish && nr > 1;
+        if (publish && !decode) return false;
+        if (decode && !start_on_first && std::find(seq.begin(), seq.end(), sq_bound) != seq.end()) return false;
         // Only stage zero decides where to yield. Do not lose a restore
         // point held in the stage's scratch buffers. Once the first mark
         // is reached the current row must finish before another can start.
@@ -14287,8 +14340,14 @@ struct Model::Impl {
             halt_k = INT_MAX;
             halt_seen = -1;
         }
-        // The normal pool remains available to the decode scheduler. The
-        // two pools never enqueue compute work at the same time.
+        // Count only completed snapshots. A stage may already be reading
+        // the next row while another still owns this row's restore points.
+        std::unique_ptr<std::atomic<int>[]> finished;
+        if (publish) {
+            finished.reset(new std::atomic<int>[nr]);
+            for (size_t i = 0; i < nr; ++i) finished[i].store(0);
+        }
+        if (decode && !prepare_decode_streams(err)) return false;
         if (decode && prompt_workers.empty()) {
             for (size_t di = 0; di < devs.size(); ++di) {
                 prompt_workers.push_back(std::make_unique<Worker>());
@@ -14344,77 +14403,14 @@ struct Model::Impl {
                         failed.store(true);
                         break;
                     }
+                    if (publish) finished[i].fetch_add(1, std::memory_order_acq_rel);
                 }
                 if (decode) {
                     active_prompt_gate = nullptr;
                     gate.depart();
                 }
             });
-        std::vector<size_t> seen(nr);
-        bool answering = (bool) decode;
-        constexpr double slice_ms = 30;
-        double due = t0 + slice_ms, decode_ms = 0;
-        for (;;) {
-            bool all = true;
-            for (auto& w : stages) all = all && w->idle();
-            if (all) break;
-            if (answering && !failed.load() && now_ms() >= due) {
-                answering = gate.pause();
-                if (answering) {
-                    // Host-side waits also poll the gate, so no compute stream
-                    // waits for a transfer that has not yet been submitted.
-                    for (auto& d : devs) {
-                        if (failed.load()) break;
-                        auto e = cudaSetDevice(d.id);
-                        if (e == cudaSuccess) e = cudaStreamSynchronize(d.st);
-                        if (e != cudaSuccess) {
-                            err = cudaGetErrorString(e);
-                            failed.store(true);
-                        }
-                    }
-                    if (!failed.load()) {
-                        const double begin = now_ms();
-                        seq_unpark();
-                        decode_slot_base = 2;
-                        try {
-                            answering = decode();
-                        } catch (...) {
-                            err = "interleaved generation failed";
-                            failed.store(true);
-                        }
-                        decode_slot_base = 0;
-                        seq_bind(bound);
-                        seq_park();
-                        n_logits = 1;
-                        logits_all = false;
-                        decode_ms += now_ms() - begin;
-                    }
-                    gate.resume();
-                    due = now_ms() + slice_ms;
-                }
-            }
-            for (size_t i = 0; report && i < nr; ++i) {
-                const Run& r = runs[i];
-                while (seen[i] + 1 < r.T.size()) {
-                    const size_t k = seen[i], event = r.event_base + k;
-                    if (!chunk_rec[event].load(std::memory_order_acquire) ||
-                        cudaEventQuery(chunk_done[event]) != cudaSuccess) break;
-                    ++seen[i];
-                    if (!stopped || !stopped((int) i)) report((int) i, (int) r.p0[k] + r.T[k]);
-                }
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-        }
-        seq_unpark();
-        if (!prompt_finish(err) || failed.load()) {
-            for (const auto& e : errors) if (err.empty() && !e.empty()) err = e;
-            gpu_reset_err_ = err = "prompt pipeline failed: " + err;
-            return false;
-        }
-        st.layer_ms += now_ms() - t0 - decode_ms;
-        eg_stats();
-        if (consumed) *consumed = lengths;
-        for (size_t i = 0; i < nr; ++i) {
+        const auto commit_row = [&](size_t i) {
             Run& r = runs[i];
             const int issued = dispatch[i].load();
             if (issued < 0) {
@@ -14439,7 +14435,7 @@ struct Model::Impl {
                 st.tokens += took;
                 cache_tick(took);
             }
-            if (issued < 0) continue;
+            if (issued < 0) return;
             for (size_t j = 0; j < inner[i].size(); ++j)
                 if (Check* dst = mark_room(inner[i][j].first, inner[i][j].second)) {
                     r.saved[j].shared = dst->shared;
@@ -14447,7 +14443,76 @@ struct Model::Impl {
                     *dst = std::move(r.saved[j]);
                 }
             ck[1] = std::move(r.saved.back());
+        };
+        std::vector<size_t> seen(nr);
+        size_t published = 0;
+        const auto row_ready = [&] {
+            return publish && published + 1 < nr &&
+                   finished[published].load(std::memory_order_acquire) == (int) devs.size();
+        };
+        bool answering = decode && !start_on_first;
+        constexpr double slice_ms = 30;
+        double due = t0 + slice_ms, decode_ms = 0;
+        for (;;) {
+            bool all = true;
+            for (auto& w : stages) all = all && w->idle();
+            if (all) break;
+            if (!failed.load() && (row_ready() || (answering && now_ms() >= due))) {
+                if (gate.pause()) {
+                    if (!failed.load()) {
+                        const double begin = now_ms();
+                        // Work already queued on the four prefill streams
+                        // can finish in parallel with the first decode steps.
+                        swap_decode_streams();
+                        seq_unpark();
+                        decode_slot_base = 2;
+                        try {
+                            while (row_ready()) {
+                                const size_t i = published++;
+                                commit_row(i);
+                                seq_bind(bound);
+                                publish((int) i);
+                            }
+                            answering = decode();
+                        } catch (...) {
+                            err = "interleaved generation failed";
+                            failed.store(true);
+                        }
+                        decode_slot_base = 0;
+                        seq_bind(bound);
+                        seq_park();
+                        n_logits = 1;
+                        logits_all = false;
+                        if (!drain_decode_streams(err)) failed.store(true);
+                        swap_decode_streams();
+                        decode_ms += now_ms() - begin;
+                    }
+                    gate.resume();
+                    due = now_ms() + slice_ms;
+                } else answering = false;
+            }
+            for (size_t i = published; report && i < nr; ++i) {
+                const Run& r = runs[i];
+                while (seen[i] + 1 < r.T.size()) {
+                    const size_t k = seen[i], event = r.event_base + k;
+                    if (!chunk_rec[event].load(std::memory_order_acquire) ||
+                        cudaEventQuery(chunk_done[event]) != cudaSuccess) break;
+                    ++seen[i];
+                    if (!stopped || !stopped((int) i)) report((int) i, (int) r.p0[k] + r.T[k]);
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
+        seq_unpark();
+        if (!prompt_finish(err) || failed.load()) {
+            for (const auto& e : errors) if (err.empty() && !e.empty()) err = e;
+            gpu_reset_err_ = err = "prompt pipeline failed: " + err;
+            return false;
+        }
+        st.layer_ms += now_ms() - t0 - decode_ms;
+        eg_stats();
+        if (consumed) *consumed = lengths;
+        for (size_t i = published; i < nr; ++i) commit_row(i);
         seq_bind(bound);
         if (std::getenv("DS4_FLOW_STATS")) {
             for (size_t di = 0; di < chunks.size(); ++di) {
@@ -17921,10 +17986,11 @@ bool Model::feed_prompt_batch(const std::vector<int>& seq, const std::vector<con
                               const std::function<bool(int)>& stopped,
                               const std::function<void(int, int)>& progress, std::string& err,
                               const std::function<bool()>& yield, std::vector<int>* consumed,
-                              const std::function<bool()>& decode) {
+                              const std::function<bool()>& decode,
+                              const std::function<void(int)>& publish) {
     if (p_->gpu_dirty(err)) return false;
 #if defined(STRATA_EXPERIMENTAL_GFX906)
-    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed, decode);
+    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed, decode, publish);
 #else
     return false;
 #endif
