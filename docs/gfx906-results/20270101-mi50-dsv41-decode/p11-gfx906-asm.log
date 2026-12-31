@@ -1,0 +1,6 @@
+router 1 {'wavefront_size': 64, 'group_segment_fixed_size': 3268, 'private_segment_fixed_size': 0, 'sgpr_count': 50, 'vgpr_count': 23, 'sgpr_spill_count': 0, 'vgpr_spill_count': 0}
+router 2 {'wavefront_size': 64, 'group_segment_fixed_size': 6408, 'private_segment_fixed_size': 0, 'sgpr_count': 48, 'vgpr_count': 34, 'sgpr_spill_count': 0, 'vgpr_spill_count': 0}
+router 0 {'wavefront_size': 64, 'group_segment_fixed_size': 8388, 'private_segment_fixed_size': 0, 'sgpr_count': 50, 'vgpr_count': 22, 'sgpr_spill_count': 0, 'vgpr_spill_count': 0}
+router kernels 3 min/max {'wavefront_size': (64, 64), 'group_segment_fixed_size': (3268, 8388), 'private_segment_fixed_size': (0, 0), 'sgpr_count': (48, 50), 'vgpr_count': (22, 34), 'sgpr_spill_count': (0, 0), 'vgpr_spill_count': (0, 0)}
+wave kernels 112 min/max {'wavefront_size': (64, 64), 'group_segment_fixed_size': (0, 5120), 'private_segment_fixed_size': (0, 0), 'sgpr_count': (26, 46), 'vgpr_count': (27, 134), 'sgpr_spill_count': (0, 0), 'vgpr_spill_count': (0, 0)}
+quad kernels 18 min/max {'wavefront_size': (64, 64), 'group_segment_fixed_size': (0, 0), 'private_segment_fixed_size': (0, 0), 'sgpr_count': (26, 33), 'vgpr_count': (31, 52), 'sgpr_spill_count': (0, 0), 'vgpr_spill_count': (0, 0)}

@@ -1,0 +1,60 @@
+clang++ -O3
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback
+clang++ -O3 -mavx2 -mfma -ffp-contract=fast
+fallback verified
+fallback verified
+fallback verified
+contraction witness -0x1p-46
+exact 384 mixed windows, signed zero, contraction and fallback
+clang++ -O3 -mavx2 -mfma -ffp-contract=off
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback
+clang++ -O3 -mavx2 -mfma -ffp-contract=on
+fallback verified
+fallback verified
+fallback verified
+contraction witness -0x1p-46
+exact 384 mixed windows, signed zero, contraction and fallback
+clang++ -O1 -fsanitize=undefined -fno-sanitize-recover=all
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback
+g++ -O3
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback
+g++ -O3 -mavx2 -mfma -ffp-contract=fast
+fallback verified
+fallback verified
+fallback verified
+contraction witness -0x1p-46
+exact 384 mixed windows, signed zero, contraction and fallback
+g++ -O3 -mavx2 -mfma -ffp-contract=off
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback
+g++ -O3 -mavx2 -mfma -ffp-contract=on
+fallback verified
+fallback verified
+fallback verified
+contraction witness -0x1p-46
+exact 384 mixed windows, signed zero, contraction and fallback
+g++ -O1 -fsanitize=undefined -fno-sanitize-recover=all
+fallback verified
+fallback verified
+fallback verified
+contraction witness 0x0p+0
+exact 384 mixed windows, signed zero, contraction and fallback

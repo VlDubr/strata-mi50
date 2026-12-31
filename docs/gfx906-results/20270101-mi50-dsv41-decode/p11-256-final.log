@@ -1,0 +1,96 @@
+switch=0 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.024 s = 10.4 GB/s (x1.09) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.024 s = 10.4 GB/s (x1.09) bit-identical
+switch=0 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 51.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.005 s = 52.2 GB/s (x1.01) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.005 s = 52.6 GB/s (x1.02) bit-identical
+switch=1 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.023 s = 10.7 GB/s (x1.13) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.023 s = 10.7 GB/s (x1.13) bit-identical
+switch=1 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 51.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.004 s = 56.2 GB/s (x1.09) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 57.1 GB/s (x1.11) bit-identical
+switch=1 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.023 s = 10.8 GB/s (x1.12) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.023 s = 10.7 GB/s (x1.12) bit-identical
+switch=1 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 51.3 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.004 s = 57.2 GB/s (x1.11) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 57.2 GB/s (x1.11) bit-identical
+switch=0 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.024 s = 10.4 GB/s (x1.08) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.024 s = 10.4 GB/s (x1.09) bit-identical
+switch=0 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 52.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.004 s = 56.1 GB/s (x1.07) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 55.5 GB/s (x1.06) bit-identical
+switch=1 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.5 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.023 s = 10.6 GB/s (x1.12) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.023 s = 10.7 GB/s (x1.12) bit-identical
+switch=1 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 51.8 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.004 s = 56.2 GB/s (x1.09) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 56.3 GB/s (x1.09) bit-identical
+switch=0 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.4 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.024 s = 10.3 GB/s (x1.10) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.023 s = 10.5 GB/s (x1.11) bit-identical
+switch=0 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 49.4 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.005 s = 51.8 GB/s (x1.05) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.005 s = 51.3 GB/s (x1.04) bit-identical
+switch=0 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.026 s = 9.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.024 s = 10.4 GB/s (x1.09) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.024 s = 10.3 GB/s (x1.08) bit-identical
+switch=0 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 52.0 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.005 s = 54.1 GB/s (x1.04) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 55.5 GB/s (x1.07) bit-identical
+switch=1 threads=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode ggml  0.025 s = 9.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode auto  0.023 s = 10.8 GB/s (x1.12) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 22 experts, 0.25 GB | mode own   0.023 s = 10.6 GB/s (x1.09) bit-identical
+switch=1 threads=8
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode ggml  0.005 s = 51.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode auto  0.004 s = 59.2 GB/s (x1.14) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 22 experts, 0.25 GB | mode own   0.004 s = 57.4 GB/s (x1.11) bit-identical

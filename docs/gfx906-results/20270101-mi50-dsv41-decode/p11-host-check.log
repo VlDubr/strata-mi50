@@ -1,0 +1,159 @@
+switch=unset nt=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode ggml  0.003 s = 27.9 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 31.0 GB/s (x1.11) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 33.8 GB/s (x1.21) bit-identical
+switch=unset nt=2
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode ggml  0.004 s = 24.6 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 33.5 GB/s (x1.36) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 30.6 GB/s (x1.24) bit-identical
+switch=unset nt=3
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode ggml  0.005 s = 16.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 26.0 GB/s (x1.56) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 26.7 GB/s (x1.60) bit-identical
+switch=1 nt=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode ggml  0.003 s = 35.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode auto  0.002 s = 38.1 GB/s (x1.07) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode own   0.002 s = 37.5 GB/s (x1.05) bit-identical
+switch=1 nt=2
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode ggml  0.004 s = 24.0 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 31.3 GB/s (x1.30) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 32.4 GB/s (x1.35) bit-identical
+switch=1 nt=3
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode ggml  0.005 s = 19.0 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 27.4 GB/s (x1.44) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 28.3 GB/s (x1.49) bit-identical
+switch=0 nt=1
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode ggml  0.002 s = 37.3 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode auto  0.002 s = 39.6 GB/s (x1.06) bit-identical
+expert gate/up 16 down 11 nt 1 threads 8: 8 experts, 0.09 GB | mode own   0.002 s = 42.0 GB/s (x1.13) bit-identical
+switch=0 nt=2
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode ggml  0.003 s = 26.0 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode auto  0.003 s = 32.9 GB/s (x1.27) bit-identical
+expert gate/up 16 down 11 nt 2 threads 8: 8 experts, 0.09 GB | mode own   0.003 s = 32.4 GB/s (x1.25) bit-identical
+switch=0 nt=3
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode ggml  0.005 s = 17.8 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode auto  0.004 s = 21.9 GB/s (x1.23) bit-identical
+expert gate/up 16 down 11 nt 3 threads 8: 8 experts, 0.09 GB | mode own   0.004 s = 25.4 GB/s (x1.43) bit-identical
+ds4: CPU Q8_K AVX2 verified
+expert gate/up 17 down 11 nt 1 threads 8: 8 experts, 0.10 GB | mode ggml  0.002 s = 38.1 GB/s (x1.00) bit-identical
+expert gate/up 17 down 11 nt 1 threads 8: 8 experts, 0.10 GB | mode auto  0.003 s = 37.3 GB/s (x0.98) bit-identical
+expert gate/up 17 down 11 nt 1 threads 8: 8 experts, 0.10 GB | mode own   0.003 s = 36.6 GB/s (x0.96) bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+expert gate/up 16 down 11 nt 1 threads 1: 2 experts, 0.02 GB | mode ggml  0.003 s = 8.7 GB/s (x1.00) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 2 experts, 0.02 GB | mode auto  0.002 s = 10.0 GB/s (x1.15) bit-identical
+expert gate/up 16 down 11 nt 1 threads 1: 2 experts, 0.02 GB | mode own   0.002 s = 10.0 GB/s (x1.15) bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=1 groups=16 reps=1 split=1467.247 us pipeline=1504.342 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=1 groups=8 reps=1 split=4100.736 us pipeline=4045.523 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=1 groups=3 reps=1 split=10172.279 us pipeline=10015.249 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=1 groups=1 reps=1 split=24191.257 us pipeline=23871.714 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=2 groups=16 reps=1 split=756.731 us pipeline=757.901 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=2 groups=8 reps=1 split=2012.946 us pipeline=2056.278 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=2 groups=3 reps=1 split=5049.579 us pipeline=5054.255 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=2 groups=1 reps=1 split=12177.771 us pipeline=12130.048 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=8 groups=16 reps=1 split=199.180 us pipeline=208.265 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=8 groups=8 reps=1 split=526.016 us pipeline=507.872 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=8 groups=3 reps=1 split=1286.438 us pipeline=1339.594 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=8 groups=1 reps=1 split=3116.598 us pipeline=3072.435 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=16 reps=1 split=952.987 us pipeline=1109.295 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=16 groups=8 reps=1 split=1128.837 us pipeline=1984.669 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=16 groups=3 reps=1 split=4133.109 us pipeline=7572.417 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=16 groups=1 reps=1 split=3046.628 us pipeline=24822.955 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=1 groups=16 reps=1 split=1539.922 us pipeline=1493.617 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=1 groups=8 reps=1 split=3993.852 us pipeline=3944.913 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=1 groups=3 reps=1 split=10003.431 us pipeline=10169.227 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=1 groups=1 reps=1 split=24735.209 us pipeline=23368.594 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=2 groups=16 reps=1 split=761.558 us pipeline=769.414 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=2 groups=8 reps=1 split=2008.969 us pipeline=2060.019 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=2 groups=3 reps=1 split=5142.521 us pipeline=5147.905 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=2 groups=1 reps=1 split=12163.285 us pipeline=12550.584 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=8 groups=16 reps=1 split=242.963 us pipeline=232.683 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=8 groups=8 reps=1 split=518.697 us pipeline=505.326 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=8 groups=3 reps=1 split=1275.330 us pipeline=1259.323 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=8 groups=1 reps=1 split=3076.473 us pipeline=3284.124 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=1 nt=2 threads=16 groups=16 reps=1 split=198.822 us pipeline=290.661 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=2 nt=3 threads=16 groups=8 reps=1 split=1528.932 us pipeline=4176.027 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: strata_quant rows verified
+lane=5 nt=3 threads=16 groups=3 reps=1 split=6377.535 us pipeline=11577.194 us bit-identical
+ds4: CPU Q8_K AVX2 verified
+ds4: CPU lane type 16: Zen2 IQ2_XXS rows verified
+lane=16 nt=2 threads=16 groups=1 reps=1 split=3089.588 us pipeline=11994.049 us bit-identical
