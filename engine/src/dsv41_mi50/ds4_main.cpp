@@ -39,6 +39,7 @@
 #include "ds4_slotmeta.hpp"
 #include "ds4_save16.hpp"
 #include "ds4_slot_ram17.hpp"
+#include "ds4_slot_warm17.hpp"
 #ifdef STRATA_ENABLE_MFLASHKV
 #include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
 #endif
@@ -534,18 +535,20 @@ bool parse_gen(const std::string& line, Req& r, bool geni) {
 
 #ifdef STRATA_ENABLE_MFLASHKV
 // The startup scan's proof of a DS4META3 record's payload, given before the run reserves the pages it names or frees
-// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks (a scan of many kept slots
-// must never allocate a whole-slot RAM buffer), feeds the bytes to an incremental FNV-1a-64 - the same function
+// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks, reusing one scratch buffer
+// across all slots. Only explicitly selected cache entries get a separate bounded copy in RAM. The checksum uses
+// incremental FNV-1a-64 - the same function
 // MFlashKvStore::fnv1a64 computes: offset basis 14695981039346656037ull, prime 1099511628211ull - and trims the
 // last page to the record's byte count.  false: the store cannot read the extent or its bytes are not what the
 // record says (`why` tells which).
 enum class SsdVerify { Ok, Corrupt, IoError };
 
 static SsdVerify ssd_slot_checksum(strata::core::MFlashKvStore& store, const strata::core::MFlashExtent& ext,
-                                   uint64_t blob_bytes, uint64_t expect, std::string& why) {
+                                   uint64_t blob_bytes, uint64_t expect, std::string& why,
+                                   std::vector<uint8_t>& raw, std::vector<uint8_t>* warm) {
     constexpr uint64_t kPage = strata::core::kMFlashPageBytes;
     constexpr uint64_t kChunkPages = ((uint64_t) 4 << 20) / kPage;   // (4 MiB of pages per read: bounded, whatever the slot's size)
-    std::vector<uint8_t> raw((size_t) (kChunkPages + 1) * (size_t) kPage);
+    raw.resize((size_t) (kChunkPages + 1) * (size_t) kPage);
     void* buf = (void*) (((uintptr_t) raw.data() + (kPage - 1)) & ~(uintptr_t) (kPage - 1));   // (read_pages takes a page-aligned buffer)
     uint64_t h = 14695981039346656037ull;
     for (uint64_t done = 0; done < blob_bytes;) {
@@ -555,6 +558,7 @@ static SsdVerify ssd_slot_checksum(strata::core::MFlashKvStore& store, const str
         const uint64_t take = std::min(pages * kPage, blob_bytes - done);   // (the last page trims to the blob)
         const uint8_t* p = (const uint8_t*) buf;
         for (uint64_t k = 0; k < take; ++k) { h ^= p[k]; h *= 1099511628211ull; }
+        if (warm) warm->insert(warm->end(), p, p + take);
         done += take;
     }
     if (h != expect) { why = "its bytes do not match the checksum the record keeps"; return SsdVerify::Corrupt; }
@@ -1107,11 +1111,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 keep_slot = true;
             } else {
                 if (slot_read_cache.enabled()) {
-                    cache_key.path = slots[best].path;
-                    cache_key.is_ssd = true;
-                    cache_key.ssd = sd;
-                    cache_key.whole_len = whole_len;
-                    cache_key.tokens_hash = strata::ds4::slot_ram17::token_hash(slots[best].tokens);
+                    cache_key = strata::ds4::slot_ram17::ssd_key(slots[best].path, sd, slots[best].tokens);
                     can_cache = true;
                     if (auto hit = slot_read_cache.find(cache_key)) {
                         from_read_cache = true;
@@ -1331,11 +1331,17 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 std::vector<int64_t> cks;
                 fs::file_time_type t;
                 strata::ds4::slotmeta::Ssd ssd;
+                strata::ds4::slot_ram17::WarmPlan::Buffer warm;
             };
             std::vector<Found> found;
             size_t refused = 0;
             size_t ssd_waiting = 0;   // (SSD slots this run has no store for: left untouched for a run that gives --kv-ssd)
 #ifdef STRATA_ENABLE_MFLASHKV
+            strata::ds4::slot_ram17::WarmPlan warm_plan;
+            std::vector<uint8_t> scan_scratch;
+            if (ssd_store_open)
+                warm_plan.select(slot_dir, slot_read_cache, kv_store_uuid, (uint8_t) kv_store->transport(),
+                                 std::getenv("DS4_MI50_SLOT_WARM17"));
             // Preserve an SSD record's pages against any later allocation or earlier slot's LRU eviction.
             auto pin_preserved_extent = [&](uint64_t first_page, uint64_t page_count, const std::string& who) {
                 if (!ssd_store_open) return;
@@ -1412,7 +1418,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
 #endif
                 const std::string bin = p.substr(0, p.size() - 5) + ".bin";
                 std::error_code mtime_ec;
-                Found fd{bin, {}, 0, {}, fs::last_write_time(de.path(), mtime_ec), {}};
+                Found fd{bin, {}, 0, {}, fs::last_write_time(de.path(), mtime_ec), {}, {}};
                 bool ok = meta_read(p, fd.toks, fd.bytes, fd.cks, &fd.ssd, &meta_io_err);
                 if (meta_io_err) {
                     std::fprintf(stderr, "ds4 slots: %s could not be read - left untouched\n", fn.c_str());
@@ -1435,8 +1441,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         ok = false;
                     } else {
                         std::string why;
+                        if (!mtime_ec && slot_age_days(fd.t) <= slot_days) fd.warm = warm_plan.start(p, fd.ssd);
                         const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
-                                                               fd.ssd.blob_bytes, fd.ssd.checksum, why);
+                                                               fd.ssd.blob_bytes, fd.ssd.checksum, why,
+                                                               scan_scratch, fd.warm.get());
                         if (vr == SsdVerify::IoError) {
                             // I/O failure is distinct from verified corruption: keep metadata and pin extent.
                             pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
@@ -1534,6 +1542,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             uint64_t total = 0;
             for (auto& fd : found) {
                 total += fd.bytes;
+                // Only records that survived the entire scan (including any
+                // subsequently discovered overlaps) can enter the read cache.
+                if (fd.warm)
+                    slot_read_cache.put(strata::ds4::slot_ram17::ssd_key(fd.bin, fd.ssd, fd.toks), std::move(fd.warm));
                 slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks),
                                  std::move(fd.ssd)});   // (an unused Ssd for a plain file slot: transport 0)
             }
@@ -1544,6 +1556,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (ssd_alloc_blocked) msg += ", SSD allocations disabled after unreadable slot metadata";
             note(msg);
             slot_trim("");   // (the folder over STRATA_DS4_SLOT_GB: the least recently used conversation goes first)
+            if (slot_read_cache.size())
+                std::fprintf(stderr, "ds4 slots: retained %zu verified snapshot(s), %llu bytes in RAM at startup\n",
+                             slot_read_cache.size(), (unsigned long long) slot_read_cache.used_bytes());
         }
     }
     if (slot_max > 0) {

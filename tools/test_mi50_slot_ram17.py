@@ -22,8 +22,13 @@ def harness(enable_mflashkv=True):
     slot_struct = between('struct Slot {', 'const std::string slot_identity =')
     slot_drop = between('const auto slot_drop = [&](size_t i) -> bool {', 'const auto slot_count =')
     slot_take = between('const auto slot_take =', '// SHARED STARTS (#607):')
+    proof = between('enum class SsdVerify', '#endif')
+    scan = between('if (slot_max > 0) {\n        std::error_code ec;\n        std::filesystem::create_directories(slot_dir, ec);',
+                   'if (slot_max > 0) {\n#if !defined(_WIN32)')
     define = '#define STRATA_ENABLE_MFLASHKV 1\n' if enable_mflashkv else '#undef STRATA_ENABLE_MFLASHKV\n'
     return (define + TEST.replace('@SLOTS@', slot_struct)
+                          .replace('@PROOF@', proof)
+                          .replace('@SCAN@', scan)
                           .replace('@DROP@', slot_drop)
                           .replace('@TAKE@', slot_take))
 
@@ -31,6 +36,7 @@ def harness(enable_mflashkv=True):
 TEST = r'''
 #include "ds4_save16.hpp"
 #include "ds4_slot_ram17.hpp"
+#include "ds4_slot_warm17.hpp"
 #include "ds4_slotmeta.hpp"
 
 #include <algorithm>
@@ -51,6 +57,7 @@ TEST = r'''
 namespace fs = std::filesystem;
 
 namespace strata::core {
+inline constexpr uint64_t kMFlashPageBytes = 4096;
 struct MFlashExtent {
     uint64_t first_page = 0;
     uint64_t page_count = 0;
@@ -61,6 +68,23 @@ struct MFlashKvStore {
     uint64_t release_calls = 0;
     bool fail_read = false;
     std::map<uint64_t, std::vector<uint8_t>> blobs;
+    std::set<uint64_t> reserved;
+    int page_calls = 0;
+    uint64_t fault = UINT64_MAX;
+    int transport() const { return 1; }
+    uint64_t total_pages() const { return 100000; }
+    bool reserve_exact(MFlashExtent ext, std::string&) { return reserved.insert(ext.first_page).second; }
+    bool pin_extent(MFlashExtent ext, std::string&) { reserved.insert(ext.first_page); return true; }
+    bool read_pages(MFlashExtent ext, uint64_t offset, uint64_t count, void* dst, std::string& err) {
+        ++page_calls;
+        assert((uintptr_t) dst % 4096 == 0 && count <= 1024 && offset + count <= ext.page_count);
+        if (ext.first_page == fault) { err = "I/O fault"; return false; }
+        const auto& b = blobs.at(ext.first_page);
+        assert(offset * 4096 < b.size());
+        std::memset(dst, 0x9e, count * 4096);
+        std::memcpy(dst, b.data() + offset * 4096, std::min<size_t>(b.size() - offset * 4096, count * 4096));
+        return true;
+    }
 
     static uint64_t fnv1a64(const void* data, size_t len) {
         ++checksum_calls;
@@ -97,6 +121,9 @@ struct MFlashKvStore {
     }
 };
 }  // namespace strata::core
+#ifdef STRATA_ENABLE_MFLASHKV
+@PROOF@
+#endif
 
 // Small host-only fakes for production slot_drop / slot_take verification.
 struct FakeModel {
@@ -581,6 +608,65 @@ static void test_disabled_cache_paths(const fs::path& dir) {
 #endif
 }
 
+#ifdef STRATA_ENABLE_MFLASHKV
+static void test_startup(const fs::path& slot_dir, bool enabled, bool full = false) {
+    using namespace strata::ds4;
+    fs::create_directories(slot_dir);
+    int slot_max = 8, slot_days = 7;
+    bool ssd_store_open = true, ssd_alloc_blocked = false;
+    @SLOTS@
+    (void) slot_seq;
+    auto kv_store = std::make_unique<strata::core::MFlashKvStore>();
+    std::string kv_store_uuid = "01234567-89ab-cdef-0123-456789abcdef";
+    constexpr size_t big = (4u << 20) + 77;
+    slot_ram17::Cache slot_read_cache(big + (full ? 2048 : 128));
+    const auto now = fs::file_time_type::clock::now();
+    const auto gb = [](uint64_t n) { return std::to_string(n); };
+    const auto note = [](const std::string&) {};
+    const auto slot_trim = [](const std::string&) {};
+    const auto slot_age_days = [&](auto t) { return std::chrono::duration<double>(now - t).count() / 86400.; };
+    const auto meta_of = [](const std::string& p) { return p.substr(0, p.size() - 4) + ".meta"; };
+    const auto meta_read = [](const auto& p, auto& t, auto& n, auto& c, auto* sd, bool* er) {
+        return slotmeta::read(p, "model", 262144, t, n, c, sd, er);
+    };
+    auto add = [&](int id, int first, int age, size_t n, bool other = false) {
+        auto& payload = kv_store->blobs[first];
+        payload.assign(n, (uint8_t) first);
+        auto sd = make_ssd(first, payload);
+        if (other) sd.uuid[0] = 'a';
+        const auto file = slot_dir / ("slot-" + std::to_string(id) + ".meta");
+        assert(slotmeta::write(file.string(), "model", {id, 1, 2, 3}, n, {}, &sd));
+        fs::last_write_time(file, now - std::chrono::seconds(age));
+    };
+    add(1, 1, 200, 150);
+    add(2, 2, 100, 128);
+    add(3, 10, 0, big);
+    add(4, 2010, 60, 200);
+    add(5, 2020, 1, 2, true);
+    add(6, 2030, 300, 20);
+    add(7, 2030, 301, 20);
+    add(8, 2050, 400, 20);
+    add(9, 2060, 401, 20);
+    add(10, 2070, 8 * 86400, 20);
+    kv_store->blobs[2050][0] ^= 1;
+    kv_store->fault = 2060;
+    setenv("DS4_MI50_SLOT_WARM17", enabled ? "1" : "0", 1);
+    @SCAN@
+    assert(!ssd_alloc_blocked && slots.size() == 4 && kv_store->page_calls == 10);
+    assert(!kv_store->read_calls && !fs::exists(slot_dir / "slot-8.meta"));
+    assert(fs::exists(slot_dir / "slot-5.meta") && fs::exists(slot_dir / "slot-9.meta"));
+    assert(!fs::exists(slot_dir / "slot-10.meta"));
+    assert(slot_read_cache.size() == (enabled ? (full ? 4 : 2) : 0));
+    assert(slot_read_cache.used_bytes() == (enabled ? big + 128 + (full ? 350 : 0) : 0));
+    for (const Slot& s : slots) {
+        auto b = slot_read_cache.find(slot_ram17::ssd_key(s.path, s.ssd, s.tokens));
+        assert(bool(b) == (enabled && (full || s.tokens[0] == 2 || s.tokens[0] == 3)));
+        if (b) assert(*b == kv_store->blobs[s.ssd.first_page]);
+    }
+    unsetenv("DS4_MI50_SLOT_WARM17");
+}
+#endif
+
 int main() {
     test_unit_cache();
     fs::path tmp = fs::temp_directory_path() / ("strata-ram17-int-" + std::to_string(::getpid()));
@@ -588,6 +674,11 @@ int main() {
     fs::create_directories(tmp);
     test_production_paths(tmp);
     test_disabled_cache_paths(tmp);
+#ifdef STRATA_ENABLE_MFLASHKV
+    test_startup(tmp / "on", true);
+    test_startup(tmp / "all", true, true);
+    test_startup(tmp / "off", false);
+#endif
     fs::remove_all(tmp);
     return 0;
 }
