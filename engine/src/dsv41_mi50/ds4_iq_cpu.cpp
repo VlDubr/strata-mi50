@@ -897,6 +897,210 @@ bool iq_cpu_own_rows(int type) { return own(type); }
 void iq_cpu_iq1s_rows(bool on) { g_iq1_on.store(on, std::memory_order_relaxed); }
 #else
 // (no ggml-cpu lane for the low-bit types here; the trellis types have their own: ds4_tq_cpu.cpp)
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER)
+#define DS4_Z17_AVX2 __attribute__((target("avx2,fma,f16c")))
+#define DS4_HAVE_Q3K_ZEN17 1
+
+namespace {
+namespace q3k_zen17 {
+
+constexpr int kTypeQ3K = 11;   // GGML_TYPE_Q3_K
+constexpr int kTypeQ8K = 15;   // GGML_TYPE_Q8_K
+constexpr int kBlocks = 2304 / 256;
+constexpr size_t kBlockBytes = 110;
+constexpr size_t kRowBytes = kBlocks * kBlockBytes;
+constexpr size_t kQ8KBytes = 292;
+
+// AVX2 + FMA + F16C with OS-saved YMM state (baseline portable build runs this only when true).
+bool cpu_ok() {
+    unsigned r[4] = {0, 0, 0, 0};
+    __cpuid_count(0, 0, r[0], r[1], r[2], r[3]);
+    if (r[0] < 7) return false;
+    __cpuid_count(1, 0, r[0], r[1], r[2], r[3]);
+    constexpr unsigned kNeed1 = (1u << 12) | (1u << 27) | (1u << 28) | (1u << 29);  // FMA, OSXSAVE, AVX, F16C
+    if ((r[2] & kNeed1) != kNeed1) return false;
+    unsigned lo = 0, hi = 0;
+    __asm__ volatile("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    if (((((unsigned long long) hi << 32) | lo) & 0x6ull) != 0x6ull) return false;
+    __cpuid_count(7, 0, r[0], r[1], r[2], r[3]);
+    return ((r[1] >> 5) & 1u) != 0;  // AVX2
+}
+
+DS4_Z17_AVX2 inline __m256i unpack_scales(const uint8_t* b) {
+    const __m128i low = _mm_loadl_epi64((const __m128i*) (b + 96));
+    const __m128i nibbles = _mm_unpacklo_epi64(low, _mm_srli_epi16(low, 4));
+    int top;
+    std::memcpy(&top, b + 104, sizeof top);
+    const __m128i pairs = _mm_srlv_epi32(_mm_set1_epi32(top), _mm_setr_epi32(0, 2, 4, 6));
+    const __m128i sc = _mm_or_si128(_mm_and_si128(nibbles, _mm_set1_epi8(15)),
+                                    _mm_slli_epi16(_mm_and_si128(pairs, _mm_set1_epi8(3)), 4));
+    return _mm256_cvtepi8_epi16(_mm_sub_epi8(sc, _mm_set1_epi8(32)));
+}
+
+template <int NT>
+struct Group {
+    __m256i q[NT];
+    __m256i offset[NT];
+};
+
+// Each Q3_K weight is u - 4 with u = low2 | (high1 << 2) in [0..7]. Subtracting precomputed
+// 4 * q8 pair sums eliminates the second maddubs and hbits shift chain per token (safe for -128).
+template <int G, int NT>
+DS4_Z17_AVX2 inline void dot_group(__m256i lo, __m256i high, __m256i sc, const Group<NT>& a,
+                                   __m256i (&dot)[NT]) {
+    constexpr int shift = 2 * (G & 3);
+    constexpr int idx = 4 * (G & 3);
+    const __m256i sel = _mm256_set_m128i(_mm_set1_epi16((idx + 2) | ((idx + 3) << 8)),
+                                         _mm_set1_epi16(idx | ((idx + 1) << 8)));
+    const __m256i bits = _mm256_and_si256(_mm256_srli_epi16(lo, shift), _mm256_set1_epi8(3));
+    if constexpr (G >= 2) high = _mm256_srli_epi16(high, G - 2);
+    else high = _mm256_slli_epi16(high, 2 - G);
+    const __m256i u = _mm256_or_si256(bits, _mm256_and_si256(high, _mm256_set1_epi8(4)));
+    const __m256i scale = _mm256_shuffle_epi8(sc, sel);
+    for (int t = 0; t < NT; ++t) {
+        const __m256i pairs = _mm256_sub_epi16(_mm256_maddubs_epi16(u, a.q[t]), a.offset[t]);
+        dot[t] = _mm256_add_epi32(dot[t], _mm256_madd_epi16(pairs, scale));
+    }
+}
+
+template <int NT>
+DS4_Z17_AVX2 void rows_fixed(const uint8_t* weights, const void* const* act, float* const* out, int r0, int r1) {
+    Group<NT> packed[kBlocks][8];
+    float scale[kBlocks][NT];
+    const __m256i four = _mm256_set1_epi8(4);
+    for (int i = 0; i < kBlocks; ++i) {
+        for (int t = 0; t < NT; ++t) {
+            const auto* src = static_cast<const uint8_t*>(act[t]) + (size_t) i * kQ8KBytes;
+            std::memcpy(&scale[i][t], src, sizeof(float));
+            for (int j = 0; j < 8; ++j) {
+                packed[i][j].q[t] = _mm256_loadu_si256((const __m256i*) (src + 4 + 32 * j));
+                packed[i][j].offset[t] = _mm256_maddubs_epi16(four, packed[i][j].q[t]);
+            }
+        }
+    }
+    for (int r = r0; r < r1; ++r) {
+        __m256 sum[NT];
+        for (int t = 0; t < NT; ++t) sum[t] = _mm256_setzero_ps();
+        const uint8_t* row = weights + (size_t) r * kRowBytes;
+        for (int i = 0; i < kBlocks; ++i) {
+            const uint8_t* b = row + (size_t) i * kBlockBytes;
+            const __m256i high = _mm256_loadu_si256((const __m256i*) b);
+            const __m256i sc = unpack_scales(b);
+            const __m256i sc0 = _mm256_permute4x64_epi64(sc, 0x44);
+            const __m256i sc1 = _mm256_permute4x64_epi64(sc, 0xee);
+            __m256i dot[NT];
+            for (int t = 0; t < NT; ++t) dot[t] = _mm256_setzero_si256();
+            const __m256i lo0 = _mm256_loadu_si256((const __m256i*) (b + 32));
+            dot_group<0, NT>(lo0, high, sc0, packed[i][0], dot);
+            dot_group<1, NT>(lo0, high, sc0, packed[i][1], dot);
+            dot_group<2, NT>(lo0, high, sc0, packed[i][2], dot);
+            dot_group<3, NT>(lo0, high, sc0, packed[i][3], dot);
+            const __m256i lo1 = _mm256_loadu_si256((const __m256i*) (b + 64));
+            dot_group<4, NT>(lo1, high, sc1, packed[i][4], dot);
+            dot_group<5, NT>(lo1, high, sc1, packed[i][5], dot);
+            dot_group<6, NT>(lo1, high, sc1, packed[i][6], dot);
+            dot_group<7, NT>(lo1, high, sc1, packed[i][7], dot);
+            uint16_t dw;
+            std::memcpy(&dw, b + 108, sizeof dw);
+            const float fw = _cvtsh_ss(dw);
+            for (int t = 0; t < NT; ++t)
+                sum[t] = _mm256_fmadd_ps(_mm256_set1_ps(fw * scale[i][t]), _mm256_cvtepi32_ps(dot[t]), sum[t]);
+        }
+        // Keep ggml's eight partial lanes, block FMA order and horizontal reduction.
+        for (int t = 0; t < NT; ++t) {
+            __m128 s = _mm_add_ps(_mm256_extractf128_ps(sum[t], 1), _mm256_castps256_ps128(sum[t]));
+            s = _mm_add_ps(s, _mm_movehl_ps(s, s));
+            out[t][r] = _mm_cvtss_f32(_mm_add_ss(s, _mm_movehdup_ps(s)));
+        }
+    }
+}
+
+void rows(const uint8_t* weights, const void* const* act, int nt, float* const* out, int r0, int r1) {
+    for (int t0 = 0; t0 < nt; t0 += 4) {
+        const int c = nt - t0 < 4 ? nt - t0 : 4;
+        switch (c) {
+            case 1: rows_fixed<1>(weights, act + t0, out + t0, r0, r1); break;
+            case 2: rows_fixed<2>(weights, act + t0, out + t0, r0, r1); break;
+            case 3: rows_fixed<3>(weights, act + t0, out + t0, r0, r1); break;
+            default: rows_fixed<4>(weights, act + t0, out + t0, r0, r1); break;
+        }
+    }
+}
+
+bool self_check() {
+    IqCpu f;
+    f.td = kTypeQ3K;
+    f.d_act = kTypeQ8K;
+    f.n_ff = kBlocks * 256;
+    f.d_row = kRowBytes;
+    f.h_bytes = kBlocks * kQ8KBytes;
+    constexpr int kRows = 15, kGuard = 4, kR0 = 3, kR1 = 12;
+    uint64_t st = 0x517cc1b727220a95ull;
+    auto next = [&st] {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        return st;
+    };
+    std::vector<uint8_t> w((size_t) kRows * kRowBytes);
+    for (auto& b : w) b = (uint8_t) next();
+    for (size_t j = 0; j < (size_t) kRows * kBlocks; ++j) {
+        uint8_t* b = w.data() + j * kBlockBytes;
+        if (j < 2) std::memset(b, j & 1 ? 0xff : 0x00, 96);
+        if (j < 4) std::memset(b + 96, j & 2 ? 0xff : 0x00, 12);
+        const uint16_t dw = (uint16_t) ((next() & 0x83ffu) | ((7u + next() % 9u) << 10));
+        std::memcpy(b + 108, &dw, sizeof dw);
+    }
+    for (int nt : {1, 2, 3, 4, 5}) {
+        std::vector<std::vector<uint8_t>> acts((size_t) nt, std::vector<uint8_t>((size_t) kBlocks * kQ8KBytes));
+        std::vector<const void*> ap((size_t) nt);
+        std::vector<std::vector<float>> ref((size_t) nt, std::vector<float>(kRows + 2 * kGuard, -98765.f));
+        std::vector<std::vector<float>> got = ref;
+        std::vector<float*> rp((size_t) nt), gp((size_t) nt);
+        for (int t = 0; t < nt; ++t) {
+            for (int i = 0; i < kBlocks; ++i) {
+                uint8_t* blk = acts[(size_t) t].data() + (size_t) i * kQ8KBytes;
+                for (size_t j = 0; j < kQ8KBytes; ++j) blk[j] = (uint8_t) next();
+                const float d = (i == 0 && t == 0) ? 0.0f : ((int) (next() % 2001) - 1000) * 0.00013f;
+                std::memcpy(blk, &d, sizeof d);
+                if (i == 1) std::memset(blk + 4, t & 1 ? 127 : 128, 256);
+                blk[4 + (i * 41 + t * 13) % 256] = 128;  // -128 edge value
+            }
+            ap[(size_t) t] = acts[(size_t) t].data();
+            rp[(size_t) t] = ref[(size_t) t].data() + kGuard;
+            gp[(size_t) t] = got[(size_t) t].data() + kGuard;
+        }
+        gg_cpu_down(f, w.data(), ap.data(), nt, rp.data(), kR0, kR1);
+        rows(w.data(), ap.data(), nt, gp.data(), kR0, kR1);
+        for (int t = 0; t < nt; ++t)
+            if (std::memcmp(ref[(size_t) t].data(), got[(size_t) t].data(), ref[(size_t) t].size() * sizeof(float)) != 0)
+                return false;
+    }
+    return true;
+}
+
+// Opt-in DS4_Q3K_ZEN17: 0/unset off, 1 nt>=3 (compute-bound on EPYC 7302), 2 nt>=2, 3 nt>=1.
+int min_nt() {
+    static const int threshold = [] {
+        const char* v = std::getenv("DS4_Q3K_ZEN17");
+        const char* iq = std::getenv("DS4_GG_IQ256");
+        const int mode = v ? std::atoi(v) : 0;
+        if (mode <= 0 || mode > 3 || (iq && std::atoi(iq) == 0) || !cpu_ok()) return 0;
+        const bool ok = self_check();
+        if (!ok || std::getenv("DS4_ZEN17_VERBOSE") || std::getenv("DS4_GG_VERBOSE"))
+            std::fprintf(stderr, "ds4: CPU lane type 11: Zen17 Q3_K rows %s (mode=%d)\n",
+                         ok ? "verified" : "differs from baseline, disabled", mode);
+        if (!ok) return 0;
+        return mode == 1 ? 3 : mode == 2 ? 2 : 1;
+    }();
+    return threshold;
+}
+
+}  // namespace q3k_zen17
+}  // namespace
+#undef DS4_Z17_AVX2
+#endif
+
 bool iq_cpu_fmt(int tg, int td, int n_embd, int n_ff, IqCpu& f, std::string& err) {
     if (tq_cpu_type(tg) && tq_cpu_type(td)) return tq_cpu_fmt(tg, td, n_embd, n_ff, f, err);
     if (gg_cpu_type(tg) && gg_cpu_type(td)) return gg_cpu_fmt(tg, td, n_embd, n_ff, f, err);
@@ -913,8 +1117,22 @@ void iq_cpu_gate_up(const IqCpu& f, const uint8_t* gate, const uint8_t* up, cons
     else gg_cpu_gate_up(f, gate, up, act, nt, ff, r0, r1, limit);
 }
 void iq_cpu_down(const IqCpu& f, const uint8_t* down, const void* const* hq, int nt, float* const* out, int r0, int r1) {
-    if (tq_cpu_type(f.td)) tq_cpu_down(f, down, hq, nt, out, r0, r1);
-    else gg_cpu_down(f, down, hq, nt, out, r0, r1);
+    if (tq_cpu_type(f.td)) {
+        tq_cpu_down(f, down, hq, nt, out, r0, r1);
+        return;
+    }
+#if defined(DS4_HAVE_Q3K_ZEN17)
+    if (f.td == q3k_zen17::kTypeQ3K && f.d_act == q3k_zen17::kTypeQ8K &&
+        f.n_ff == q3k_zen17::kBlocks * 256 && f.d_row == q3k_zen17::kRowBytes &&
+        r1 - r0 >= 4 && nt >= 1) {
+        const int need = q3k_zen17::min_nt();
+        if (need > 0 && nt >= need) {
+            q3k_zen17::rows(down, hq, nt, out, r0, r1);
+            return;
+        }
+    }
+#endif
+    gg_cpu_down(f, down, hq, nt, out, r0, r1);
 }
 bool iq_cpu_own_rows(int) { return false; }
 void iq_cpu_iq1s_rows(bool) {}
