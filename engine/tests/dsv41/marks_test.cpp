@@ -114,6 +114,35 @@ std::vector<int> cat(std::vector<int> a, const std::vector<int>& b) {
 }  // namespace
 
 int main() {
+    {
+        using strata::ds4::append_mark;
+        for (const int64_t n : {65536, 131072, 196608, 262048}) {
+            const int64_t t = n - 512;
+            std::vector<std::pair<int64_t, bool>> v{{1024, true}, {t, false}};
+            const auto before = v;
+            assert(!append_mark(n, -1, 4, 8, v));
+            assert(!append_mark(n, t - 1, 4, 8, v));
+            assert(!append_mark(n, t, 2, 8, v));
+            assert(!append_mark(n, t, 4, 3, v));
+            assert(v == before);
+            assert(append_mark(n, t, 3, 4, v));
+            assert(v.size() == 3 && !v.back().second && v.back().first == n - 32);
+            assert(!append_mark(n, t, 4, 8, v));
+            std::vector<int64_t> at{n, n - 1, v[0].first, v[1].first, v[2].first};
+            assert(latest_point(at, n - 2, n) == 4);   // appended text
+            assert(latest_point(at, n - 33, n) == 3);  // older edit
+            assert(latest_point(at, t - 1, n) == 2);
+            assert(latest_point(at, n - 1, n) == 1);   // replay
+            v.back().second = true;
+            assert(!append_mark(n + 512, n - 32, 4, 8, v));
+            v.back().second = false;
+            assert(!append_mark(n, n - 32, 4, 8, v));
+        }
+        std::vector<std::pair<int64_t, bool>> v;
+        assert(!append_mark(131072, 130560, 4, 8, v));
+        v.emplace_back(64000, false);
+        assert(!append_mark(65535, 64000, 4, 8, v));
+    }
     // latest_point: the latest at or before the limit and the state's position; -1 entries and later ones never
     assert(latest_point({}, 100, 100) == -1);
     assert(latest_point({-1, -1, -1}, 100, 100) == -1);

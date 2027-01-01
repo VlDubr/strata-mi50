@@ -142,8 +142,9 @@ public:
     /// at most a chunk's rows more than stopping at each (a long prompt's skip: the one read runs the rows before its
     /// first point through every layer, where the reads after it would have skipped theirs) - else the caller stops the
     /// read at the points, as before.  feed()'s `after`: the prompt's tokens still to come in later feeds (a piece of it)
+    /// text_tail is the requested tail position for text-only prompts with a spare mark.
     bool feed_marks(const int* tokens, int n, int logits_rows, int slot,
-                    const std::vector<std::pair<int64_t, bool>>& inner, std::string& err);
+                    const std::vector<std::pair<int64_t, bool>>& inner, std::string& err, int64_t text_tail = -1);
     bool marks_inside(int n, const std::vector<int64_t>& rel) const;
     /// Pipeline independent text prompts across layer groups. Pass the original
     /// full inputs again to continue yielded rows. Only the first stage calls

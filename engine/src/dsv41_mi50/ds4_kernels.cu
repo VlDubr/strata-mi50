@@ -1009,6 +1009,7 @@ __global__ void block_max_kernel(const float* __restrict__ score, long long stri
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_index14.inc"
+#include "ds4_index15.inc"
 #endif
 
 // ---------------------------------------------------------------- sparse attention, a block a (head, query)
@@ -2897,6 +2898,25 @@ bool mi50_index14_enabled() {
     return enabled && mi50_wave64();
 }
 
+static bool mi50_index15_enabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_INDEX15");
+        return v && !std::strcmp(v, "1");
+    }();
+    return enabled && !mi50_index15::rejected.load(std::memory_order_relaxed) && mi50_wave64();
+}
+
+template<bool Multi>
+static void mi50_score15(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
+                         const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
+                         long long out_stride, cudaStream_t s) {
+    strata_ds4_launch((mi50_index15::score_tile<Multi>), dim3(cdiv(n, 256), T), 256, 0, s, q, w, k, caches,
+                      n, cand, cand_stride, blk, lim, out, out_stride, nullptr, nullptr);
+    if (mi50_index15::verify<Multi>(q, w, k, caches, T, n, cand, cand_stride, blk, lim, out, s))
+        strata_ds4_launch((mi50_index14::score_tile<128, 4, Multi>), dim3(cdiv(n, 128), T), 256, 0, s,
+                          q, w, k, caches, n, cand, cand_stride, blk, lim, out, out_stride);
+}
+
 template<bool Multi>
 static void mi50_score14(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
                          const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
@@ -2919,6 +2939,8 @@ void index_score(const float* q, const float* w, const void* k, int heads, int h
     }
     if (n <= 0) return;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (T > 0 && n >= 16384 && heads == 32 && kfmt == kKvFp4p && mi50_index15_enabled())
+        return mi50_score15<false>(q, w, (const uint8_t*) k, KvPtrs{}, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
     if (T > 0 && heads == 32 && kfmt == kKvFp4p && mi50_index14_enabled())
         return mi50_score14<false>(q, w, (const uint8_t*) k, KvPtrs{}, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
 #endif
@@ -2949,6 +2971,8 @@ void index_score_multi(const float* q, const float* w, const KvPtrs& k, int head
     }
     if (n <= 0 || T <= 0) return;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (n >= 16384 && heads == 32 && kfmt == kKvFp4p && mi50_index15_enabled())
+        return mi50_score15<true>(q, w, nullptr, k, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
     if (heads == 32 && kfmt == kKvFp4p && mi50_index14_enabled())
         return mi50_score14<true>(q, w, nullptr, k, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
 #endif
@@ -2977,7 +3001,10 @@ void topk(const float* vals, long long stride, int T, const Rows& r, const int* 
         int widest = 0;
         if (!r.gen)
             for (int t = 0; t < T; ++t) widest = std::max(widest, r.n[t]);
-        if (r.gen)
+        if (r.gen && (r.gen == 1 || r.gen == 3) && r.R > 0 && r.p0 + 1 >= 16384LL * r.R &&
+            (r.gen == 1 || (long long) r.ccap * r.blk >= 16384) && mi50_index15_enabled())
+            strata_ds4_launch(mi50_index14::pick_wide, T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+        else if (r.gen)
             strata_ds4_launch((mi50_index14::pick<2, 4>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
         else if (widest >= 8192)
             strata_ds4_launch((mi50_index14::pick<8, 8>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
@@ -3022,14 +3049,14 @@ static int mi50_long_span(const float* vals, long long stride, int T, const Rows
     return mi50_wave64() ? span : 0;
 }
 
-template<int Span, int First, int Last>
+template<int Span, int First, int Last, bool Wide = false>
 static void mi50_partition_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand,
                                 int cand_stride, int blk, int* out, int out_stride, float* tmp, cudaStream_t s) {
     const int parts = cdiv(T == 1 ? r.n[0] : std::max(r.n[0], r.n[1]), Span);
     const int pitch = parts * 512;
-    strata_ds4_launch((mi50_index14::partition<Span, false, First>), dim3(parts, T), 1024, 0, s, vals, stride,
+    strata_ds4_launch((mi50_index14::partition<Span, false, First, Wide>), dim3(parts, T), 1024, 0, s, vals, stride,
                       r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
-    strata_ds4_launch((mi50_index14::partition<Span, true, Last>), dim3(1, T), 1024, 0, s, vals, stride,
+    strata_ds4_launch((mi50_index14::partition<Span, true, Last, Wide>), dim3(1, T), 1024, 0, s, vals, stride,
                       r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
 }
 #endif
@@ -3037,7 +3064,15 @@ static void mi50_partition_topk(const float* vals, long long stride, int T, cons
 void decode_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand, int cand_stride, int blk,
                  int* out, int out_stride, float* tmp, size_t words, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    switch (mi50_long_span(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, words)) {
+    const int span = mi50_long_span(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, words);
+    if (span && mi50_index15_enabled()) {
+        switch (span) {
+        case 4096: return mi50_partition_topk<4096, 4, 4, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+        case 8192: return mi50_partition_topk<8192, 8, 4, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+        case 16384: return mi50_partition_topk<16384, 8, 8, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+        }
+    }
+    switch (span) {
     case 4096: return mi50_partition_topk<4096, 4, 4>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
     case 8192: return mi50_partition_topk<8192, 8, 4>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
     case 16384: return mi50_partition_topk<16384, 8, 8>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);

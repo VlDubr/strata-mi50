@@ -29,7 +29,8 @@ def harness():
         return src[start:src.index(after, start)]
 
     return '\n'.join([
-        HEADERS, between('struct Worker {', 'struct Group {'), 'struct Trial {',
+        HEADERS.replace('@FENCES@', between('bool flow15 =', 'cudaEvent_t bounds_ready')),
+        between('struct Worker {', 'struct Group {'), 'struct Trial {',
         between('    int64_t pos = 0;\n    std::vector<int32_t> toks, ctoks;', '    std::vector<int> sq_base;'),
         between('    void seq_park()', '    void seq_point('),
         between('    void seq_bind(int s)', '    std::string gpu_reset_err_'),
@@ -64,6 +65,7 @@ using namespace strata::ds4;
 #define CK(call) do { if ((call) != cudaSuccess) { err = "stream error"; return false; } } while (0)
 
 struct Chunk {
+    @FENCES@
     bool flow = true, borrow = false, lm = false;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;
     int ring_n = 0, spec_k = -1, n_spec = 0;

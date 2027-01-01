@@ -48,6 +48,7 @@ constexpr int kWin = 16, kThreads = 256;
 #define STRATA_EXPERIMENTAL_GFX906 1
 #endif
 bool mi50_index14_enabled() {return true;}
+bool mi50_index15_enabled() {return false;}
 bool mi50_wave64() {return true;}
 """
 

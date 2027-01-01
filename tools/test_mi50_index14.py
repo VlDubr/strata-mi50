@@ -27,7 +27,7 @@ def harness():
             + part(kernels, "void rows_at(", "// -----")
             + part(kernels, "#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)\n"
                     "bool mi50_index14_enabled()", "void topk(")
-            + part(kernels, "static int mi50_long_span(", "template<int Span, int First, int Last>")
+            + part(kernels, "static int mi50_long_span(", "template<int Span, int First, int Last,")
             + MOCK + part(model, "    int index_identity_limit(", "    static constexpr int kSlots")
             + "bool skip(const Layer& l, int clen_max, bool restrict_, bool multi) const {\n"
             + "bool all_fit = clen_max <= g.ix_topk, any_restrict = restrict_ && l.uses_cand;\n"
@@ -37,6 +37,7 @@ def harness():
 
 HEAD = r"""
 #include <cassert>
+#include <atomic>
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
@@ -55,6 +56,10 @@ std::string last;
 #define strata_ds4_launch(...) last = #__VA_ARGS__
 bool supported = true;
 bool mi50_wave64() {return supported;}
+namespace mi50_index15 {
+std::atomic<bool> rejected{false};
+template<bool Multi, typename... A> bool verify(A...) {return false;}
+}
 """
 
 
@@ -127,23 +132,30 @@ void test_long(bool on) {
 
 int main(int argc, char** argv) {
     Model model;
-    assert(argc==3);
+    assert(argc==4);
     const bool enabled = !std::strcmp(argv[1],"1");
     for (bool device : {false,true}) {
         supported = device;
         bool on = enabled && supported;
+        const bool on15 = supported && !std::strcmp(argv[3],"1");
         test_long(device && !std::strcmp(argv[2],"1"));
         assert(mi50_index14_enabled() == on);
+        assert(mi50_index15_enabled() == on15);
+        mi50_index15::rejected.store(true);
+        assert(!mi50_index15_enabled());
+        mi50_index15::rejected.store(false);
         for (int format : {kKvBf16, kKvFp4p})
         for (int heads : {16,32})
         for (int T : {1,2,16})
-        for (int n : {511,512,513,8192,16384,16385,262144})
+        for (int n : {511,512,513,8192,16383,16384,16385,262144})
         for (bool multi : {false,true}) {
             if (multi) index_score_multi(nullptr,nullptr,{},heads,128,T,n,nullptr,0,1,{},nullptr,n,nullptr,format);
             else index_score(nullptr,nullptr,nullptr,heads,128,T,n,nullptr,0,1,{},nullptr,n,nullptr,format);
-            bool use = on && format == kKvFp4p && heads == 32;
-            assert((last.find("score_tile") != std::string::npos) == use);
-            if (use) assert(last.find(T*n <= 16384 ? "<64, 2," : "<128, 4,") != std::string::npos);
+            bool use15 = on15 && n >= 16384 && format == kKvFp4p && heads == 32;
+            bool use14 = !use15 && on && format == kKvFp4p && heads == 32;
+            assert((last.find("mi50_index15::score_tile") != std::string::npos) == use15);
+            assert((last.find("mi50_index14::score_tile") != std::string::npos) == use14);
+            if (use14) assert(last.find(T*n <= 16384 ? "<64, 2," : "<128, 4,") != std::string::npos);
         }
         for (int capacity : {16, 2048}) {
             model.g.cand_topk = capacity;
@@ -191,9 +203,11 @@ class Index14Test(unittest.TestCase):
             subprocess.run([CXX, *flags, "-x", "c++", "-", "-o", str(exe)], input=harness(), text=True, check=True)
             for mode in ("", "0", "1", "10"):
                 for long_mode in ("", "0", "1", "10"):
-                    with self.subTest(mode=mode, long_mode=long_mode):
-                        env = dict(os.environ, DS4_MI50_INDEX14=mode, DS4_MI50_LONG_TOPK=long_mode)
-                        subprocess.run([exe, mode, long_mode], check=True, env=env)
+                    for mode15 in ("", "0", "1", "10"):
+                        with self.subTest(mode=mode, long_mode=long_mode, mode15=mode15):
+                            env = dict(os.environ, DS4_MI50_INDEX14=mode, DS4_MI50_LONG_TOPK=long_mode,
+                                       DS4_MI50_INDEX15=mode15)
+                            subprocess.run([exe, mode, long_mode, mode15], check=True, env=env)
 
 
 if __name__ == "__main__":

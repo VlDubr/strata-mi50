@@ -13,6 +13,7 @@
 //   h = post * moe + comb^T h;  pre = f_pre
 // and after the last layer logits = head(rmsnorm(sum_s pre[s] h[s])).
 #include "ds4_marks.hpp"
+#include "ds4_index_slab.hpp"
 #include "ds4_ring_link.hpp"
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
 #include "ds4_model.hpp"
@@ -37,6 +38,9 @@
 #include "ds4_path_policy.hpp"
 #include "ds4_pool.hpp"
 #include "ds4_iq_pipeline.hpp"
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
+#include "ds4_drain15.hpp"
+#endif
 #include "ds4_store.hpp"
 #include "ds4_vision.cuh"
 #if defined(STRATA_GPU_METAL)
@@ -821,6 +825,7 @@ struct Chunk {
         int il = 0, k = 0, e = 0, v = 0, stage = -1;   // layer, chunk, expert, virtual slot, staging slot (-1: RAM)
         int mi = 0;                                    // the device's member index in the layer's group
         bool direct = false;                           // (Metal) read straight into its ring slot: no staging, no DMA
+        bool resident_batch = false;                   // at a batch's tail: every member is a direct hit from a prior chunk
         const uint8_t* src[3] = {nullptr, nullptr, nullptr};   // where its gate / up / down (its parts) lie once read
         const uint8_t* reuse_from = nullptr;  // optional device-local source, never a speculative item
         uint8_t* reuse_to = nullptr;          // unused resident slot to fill before publishing this ring item
@@ -841,6 +846,20 @@ struct Chunk {
     std::vector<int64_t> stage_item;         // staging slot -> the item last read into it (-1: none)
     std::vector<cudaEvent_t> stage_ev, ring_fill, ring_free;   // a staging slot's DMA out; a ring slot's DMA in, its use
     std::vector<uint8_t> free_head;  // empty: fence each slot. Otherwise fence the first slot of each compute batch.
+    bool flow15 = false, trace_fences = false;
+    unsigned fence_samples = 0;
+    struct FenceStats {
+        uint64_t waits = 0, wrapped = 0, fills = 0, issued = 0, releases = 0, consumed = 0;
+        uint64_t fill_waits = 0, active_batches = 0;
+        void report(int id) const {
+            std::fprintf(stderr, "ds4 ring fences, CUDA%d: free_wait %llu/%llu, fill_record %llu/%llu, "
+                                 "free_record %llu/%llu (issued/per-slot), fill_wait %llu/%llu active batches\n",
+                         id, (unsigned long long) waits, (unsigned long long) wrapped,
+                         (unsigned long long) fills, (unsigned long long) issued,
+                         (unsigned long long) releases, (unsigned long long) consumed,
+                         (unsigned long long) fill_waits, (unsigned long long) active_batches);
+        }
+    } fences;
     cudaEvent_t bounds_ready = nullptr;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool reuse_enabled = false;
@@ -4562,28 +4581,36 @@ struct Model::Impl {
     // k order differs, so it is rounding-level: the quality gate and the acceptance gate cover it); STRATA_DENSE_PFGEMM=0 keeps
     // hipBLAS for an A/B.
     bool gemm(Dev& d, Chunk& c, const x3::Mat& m, const uint16_t* x16, int ldx, int rows, float* y, int ldy, float beta,
-              std::string& err) {
+              std::string& err, int group = 0) {
         if (rows <= 0) return true;
 #if defined(STRATA_USE_HIP)   // (wmma_gemm.cu is part of the AMD builds only: a CUDA build has no such kernel and keeps cuBLAS)
         static const bool pf = strata::ds4::dense_pfgemm_default(env_tri("STRATA_DENSE_PFGEMM"), defaults_026());
 #endif
+        const int step = group > 0 ? group : rows;
         const int cols = std::max(128, (int) std::min<size_t>((size_t) m.n, c.w16_elems / (size_t) m.k) / 128 * 128);
         for (int c0 = 0; c0 < m.n; c0 += cols) {
             const int nc = std::min(cols, m.n - c0);
             if (m.fmt != 0) gg::rows(nc == m.n ? m : gg::view(m, c0, nc), c.w16, false, d.st);   // (a GGUF's)
             else x3::reconstruct_rows(nc == m.n ? m : x3::view(m, c0, nc), c.w16, false, d.st);
+            // The index can score several original slabs together. Decode
+            // this weight tile once, preserving each GEMM's shape and order.
+            for (int r = 0; r < rows; r += step) {
+                const int nr = std::min(rows - r, step);
+                const uint16_t* input = x16 + (size_t) r * ldx;
+                float* output = y + (size_t) r * ldy + c0;
 #if defined(STRATA_USE_HIP)
-            if (pf && rows >= 64 && ((uintptr_t) x16 & 15u) == 0 &&
-                strata_pf_gemm_f16_ld(x16, ldx, c.w16, m.k, y + c0, rows, nc, m.k, ldy, beta, d.st))
-                continue;
+                if (pf && nr >= 64 && ((uintptr_t) input & 15u) == 0 &&
+                    strata_pf_gemm_f16_ld(input, ldx, c.w16, m.k, output, nr, nc, m.k, ldy, beta, d.st))
+                    continue;
 #endif
-            const float one = 1.0f;
-            const cublasStatus_t st = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, nc, rows, m.k, &one, c.w16, CUDA_R_16F,
-                                                   m.k, x16, CUDA_R_16F, ldx, &beta, y + c0, CUDA_R_32F, ldy,
-                                                   CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
-            if (st != CUBLAS_STATUS_SUCCESS) {
-                err = "cublasGemmEx: status " + std::to_string((int) st);
-                return false;
+                const float one = 1.0f;
+                const cublasStatus_t st = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, nc, nr, m.k, &one, c.w16, CUDA_R_16F,
+                                                       m.k, input, CUDA_R_16F, ldx, &beta, output, CUDA_R_32F, ldy,
+                                                       CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                if (st != CUBLAS_STATUS_SUCCESS) {
+                    err = "cublasGemmEx: status " + std::to_string((int) st);
+                    return false;
+                }
             }
         }
         return true;
@@ -5005,6 +5032,17 @@ struct Model::Impl {
             CK(cudaMemcpy(shadow, l.vram_base + (l.n_main - slots) * l.blob, slots * l.blob, cudaMemcpyDeviceToHost));
             shadow += slots * l.blob;
         }
+#if defined(STRATA_USE_HIP)
+        if (env_tri("DS4_MI50_FLOW15") == 1) {
+            for (size_t di = 0; di < chunks.size(); ++di) {
+                if (!chunks[di] || !chunks[di]->prompt_direct) continue;
+                cudaDeviceProp prop{};
+                chunks[di]->flow15 = cudaGetDeviceProperties(&prop, devs[di].id) == cudaSuccess &&
+                    std::strncmp(prop.gcnArchName, "gfx906", 6) == 0 &&
+                    (!prop.gcnArchName[6] || prop.gcnArchName[6] == ':');
+            }
+        }
+#endif
         std::fprintf(stderr, "ds4: prompt reuse %d slots per layer, %zu bytes pinned and copied once at load\n",
                      slots, bytes);
 #endif
@@ -5375,8 +5413,8 @@ struct Model::Impl {
                 return false;
             }
             const size_t r = c.n_dma % R;
-            if (c.n_dma >= R && (c.free_head.empty() || c.free_head[r]))
-                CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
+            const bool wait_free = c.n_dma >= R && (c.free_head.empty() || c.free_head[r]);
+            if (wait_free) CK(cudaStreamWaitEvent(c.cs, c.ring_free[r], 0));
             const Layer& l = L[(size_t) it.il];
             uint8_t* dst = c.ring + r * c.ring_stride;
             if (c.prompt_direct && it.reuse_to) dst = it.reuse_to;
@@ -5417,8 +5455,37 @@ struct Model::Impl {
                 if (!c.prompt_direct)
                     CK(cudaMemcpyAsync(it.reuse_to, dst, l.blob, cudaMemcpyDeviceToDevice, c.cs));
             }
-            CK(cudaEventRecord(c.ring_fill[r], c.cs));
+            // Only the last slot of a fixed batch is waited on. The FIFO
+            // contains the current layer followed at most by the speculative
+            // prefix of the next. Keep its tail even if more picks may follow.
+            const size_t next = c.n_dma + 1;
+            const size_t start = std::max(c.n_dma - r, c.n_dma < c.spec_begin ? c.n_comp : c.spec_begin);
+            const size_t width = std::max<size_t>(1, R / 2);
+            const bool grouped = c.flow15 && !c.free_head.empty();
+            const bool tail = !grouped || next == end || next == c.spec_begin || r + 1 == R ||
+                              (next - start) % width == 0;
+            if (grouped && tail && it.reuse_from && c.prompt_direct && c.reuse_enabled) {
+                // A reuse_from is an earlier chunk's admission. Its reuse_to
+                // was consumed after a fill wait on this same compute stream
+                // (both streams drain between runs). A new admission or a
+                // speculative pick in this batch still needs the ordinary wait.
+                const size_t first = c.n_dma - (c.n_dma - start) % width;
+                it.resident_batch = true;
+                for (size_t i = first; i < c.n_dma; ++i)
+                    if (!fit(c, i).reuse_from) {
+                        it.resident_batch = false;
+                        break;
+                    }
+            }
+            const bool fill = tail && !it.resident_batch;
+            if (fill) CK(cudaEventRecord(c.ring_fill[r], c.cs));
             if (it.stage >= 0) CK(cudaEventRecord(c.stage_ev[(size_t) it.stage], c.cs));
+            if (c.trace_fences) {
+                c.fences.waits += wait_free;
+                c.fences.wrapped += c.n_dma >= R;
+                c.fences.fills += fill;
+                ++c.fences.issued;
+            }
             c.stream_bytes += (double) unit(l);
             ++c.n_dma;
         }
@@ -5439,6 +5506,7 @@ struct Model::Impl {
         int k2 = 0, il2 = 0;
         if (flow_next(c, k, L0.il, k2, il2)) flow_spec(c, k2, il2, fl_rows(c, k2, il2));
         const size_t R = (size_t) c.ring_n, bmax = std::max<size_t>(1, R / 2);
+        size_t last_release = 0;
         int v_done = 0;
         while (c.n_comp < le) {
             // a batch's bounds are fixed by the stream alone (bmax items, never across the ring's end), never by what
@@ -5463,9 +5531,14 @@ struct Model::Impl {
             ++c.n_batch;
             // (the items' virtual slots ascend and the slots between them have no rows: their bounds side by side)
             for (int m = 0; m < n; ++m) bc[m] = b[(size_t) fit(c, i0 + (size_t) m).v];
-            bc[n] = b[(size_t) fit(c, i1 - 1).v + 1];
+            const auto& last_item = fit(c, i1 - 1);
+            bc[n] = b[(size_t) last_item.v + 1];
             if (bc[n] > bc[0]) {
-                CK(cudaStreamWaitEvent(s, c.ring_fill[(i1 - 1) % R], 0));
+                if (!last_item.resident_batch) CK(cudaStreamWaitEvent(s, c.ring_fill[(i1 - 1) % R], 0));
+                if (c.trace_fences) {
+                    c.fences.fill_waits += !last_item.resident_batch;
+                    ++c.fences.active_batches;
+                }
                 const uint8_t* base = c.ring + (i0 % R) * c.ring_stride;
                 const uint8_t **host = nullptr, **device = nullptr;
                 size_t bytes = (size_t) (n + 1) * sizeof(int);
@@ -5500,8 +5573,13 @@ struct Model::Impl {
                 // wait there covers every use through the end of the batch.
                 const size_t first = i0 % R;
                 CK(cudaEventRecord(c.ring_free[first], s));
+                last_release = first;
                 c.free_head[first] = 1;
                 std::fill_n(c.free_head.begin() + first + 1, n - 1, 0);
+            }
+            if (c.trace_fences) {
+                c.fences.releases += c.free_head.empty() ? n : 1;
+                c.fences.consumed += n;
             }
             kick(s);
             c.n_comp = i1;
@@ -5515,7 +5593,10 @@ struct Model::Impl {
         // Only inactive resident slots remain. Restore them on the copy
         // stream while the compute stream starts the next layer.
         if (c.reuse_enabled && !c.reuse_after && L0.prompt_slots && k + 1 == (int) c.fl_T.size()) {
-            if (c.prompt_direct && le > lb) CK(cudaStreamWaitEvent(c.cs, c.ring_free[(le - 1) % R], 0));
+            if (c.prompt_direct && le > lb) {
+                const size_t release = c.free_head.empty() ? (le - 1) % R : last_release;
+                CK(cudaStreamWaitEvent(c.cs, c.ring_free[release], 0));
+            }
             for (int j = 0; j < L0.prompt_slots; ++j)
                 if (L0.reuse.owner(j) >= 0 && !prompt_restore(c, L0, j, c.cs, err)) return false;
         }
@@ -9379,6 +9460,9 @@ struct Model::Impl {
             // block size of the type)
             gg::iq_cpu_gate_up(fm, mx_part_ptr(l, en.e, 0, X), mx_part_ptr(l, en.e, 1, X), ap, en.n, hp,
                                r0 - X * FFh, r1 - X * FFh, lim);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
+            drain15::Scope::poll();
+#endif
         };
         auto quant = [&](const Ent& en) {
             for (int i = 0; i < en.n; ++i)
@@ -9395,6 +9479,9 @@ struct Model::Impl {
                 yp[i] = c_yd.data() + (size_t) (en.slot0 + i) * E + (size_t) X * Eh;   // (part X's rows of it)
             }
             gg::iq_cpu_down(fm, mx_part_ptr(l, en.e, 2, X), hp, en.n, yp, r0 - X * Eh, r1 - X * Eh);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
+            drain15::Scope::poll();
+#endif
         };
         // A single node has the complete activation after the last gate tile.
         // Keep separate phases for profiling, NUMA partitions and other packs.
@@ -10563,6 +10650,22 @@ struct Model::Impl {
     void serve_lane() {
         unsigned tail = 1;
         uint8_t done[kRing] = {};
+        auto publish = [&](unsigned slot, unsigned s, int T, Resp& rp) {
+            // Publish every generation, even for windows that use the
+            // original sequence, so wrap cannot expose a stale mask.
+            static_assert(kRing % 8 == 0 && offsetof(Resp, pad) == sizeof(unsigned));
+            const int word = packed_replies ? gg::hc_reply_word(s, T, rp.cpu) : 0;
+            std::atomic_thread_fence(std::memory_order_release);
+            *(volatile unsigned*) &rp.seq = s;
+            if (packed_replies) *(volatile int*) &rp.pad[0] = word;
+            done[slot] = 1;
+        };
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
+        const char* drain = std::getenv("DS4_MI50_DRAIN15");
+        const bool drain_resident = packed_replies && drain && !std::strcmp(drain, "1") && NH == 1 &&
+                                    !o.expert_cache && !disk_skip_auto && !prof_on;
+        uint64_t drained = 0;
+#endif
         auto last = std::chrono::steady_clock::now();
         std::vector<Ent> ents;
         // The service thread owns the scratch list. Reuse its capacity across
@@ -10747,6 +10850,27 @@ struct Model::Impl {
                     if (!ents.empty() && lane_skip) { for (int t = 0; t < T; ++t) rp.cpu[t] = 0; }
                     else if (!ents.empty()) {
                         const double tc = now_ms();
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
+                        // Other pipeline stages may already have their complete
+                        // result on the GPU. Answer only those with no lookahead,
+                        // streaming lane, cache accounting or store operations.
+                        auto progress = [&] {
+                            drain15::poll_resident(tail, scan, s, done, layer_of, reqs, L, prof.data(), g.n_exp,
+                                [&](int layer, unsigned sq) {
+                                    return lane_class(layer) < 0 && (ahead_for.empty() || ahead_for[(size_t) layer] != sq);
+                                },
+                                [&](unsigned pos, unsigned sq, int rows) {
+                                    Resp& answer = resps[pos];
+                                    for (int t = 0; t < rows; ++t) answer.cpu[t] = 0;
+                                    publish(pos, sq, rows, answer);
+                                    ++drained;
+                                    if (drained == 1 || drained == 128 || drained == 1024)
+                                        std::fprintf(stderr, "ds4 drain15 resident replies=%llu\n",
+                                                     (unsigned long long) drained);
+                                });
+                        };
+                        drain15::Scope active(drain_resident && ooo_allowed && scan > 1 && T <= 2, progress);
+#endif
                         cpu_experts(l, &r.x[0][0], ents, (size_t) kMaxDim, po);
                         lt.c_ms = now_ms() - tc;
                         lt.n_cpu = (int) ents.size();
@@ -10771,14 +10895,7 @@ struct Model::Impl {
                     }
                     if (lc >= 0) lane_answer(ln_cls[(size_t) lc], lt);
                 }
-                // Publish every generation, even for windows that use the
-                // original sequence, so wrap cannot expose a stale mask.
-                static_assert(kRing % 8 == 0 && offsetof(Resp, pad) == sizeof(unsigned));
-                const int word = packed_replies ? gg::hc_reply_word(s, T, rp.cpu) : 0;
-                std::atomic_thread_fence(std::memory_order_release);
-                *(volatile unsigned*) &rp.seq = s;
-                if (packed_replies) *(volatile int*) &rp.pad[0] = word;
-                done[slot] = 1;
+                publish(slot, s, T, rp);
                 served = true;
                 last = std::chrono::steady_clock::now();
             }
@@ -12733,7 +12850,6 @@ struct Model::Impl {
             ext_to_ring(c.ext, window, p0, g.win, T, HD, s, nullptr);
         }
         const uint8_t* ckv = nullptr;
-        const long long ss = (long long) o.max_context + 64;
         if (l.ratio > 0) {
             Src& sr = srcs[(size_t) l.src];
             auto* compressed = (qstate ? qstate->ckv[(size_t) l.src] : sr.ckv)[(size_t) l.dev];
@@ -12792,8 +12908,19 @@ struct Model::Impl {
                         !gemm_f16w(c, l.i_wproj, g.ix_heads, D, c.x16, D, T,
                                    1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), c.iw, 64, err))
                         return false;
-                    for (int a0 = 0; a0 < T; a0 += c.AI) {
-                        const int na = std::min(c.AI, T - a0);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                    static const bool wide = [] {
+                        const char* v = std::getenv("DS4_MI50_INDEX_SLAB");
+                        return v != nullptr && std::atoi(v) == 1;
+                    }();
+#else
+                    constexpr bool wide = false;
+#endif
+                    const IndexSlab slab = index_slab(c, wide, T, o.max_context, p0, R, g.ix_heads, g.ix_hd,
+                                                      l.uses_cand, l.cand_src, g.cand_topk, g.cand_blk, bm_stride());
+                    const long long ss = slab.pitch;
+                    for (int a0 = 0; a0 < T; a0 += slab.rows) {
+                        const int na = std::min(slab.rows, T - a0);
                         const int64_t pa = p0 + a0;
                         Rows lim;
                         lim.gen = 1;
@@ -12807,12 +12934,12 @@ struct Model::Impl {
                         int* cd = c.cand + (size_t) a0 * cand_stride();
                         const float* iw = c.iw + (size_t) a0 * 64;
                         if (identity_limit > 0 && nlast <= identity_limit) {
-                            if (l.cand_src) identity_candidates(lim, na, c.bm, cd, s);
-                            topk(c.scores, ss, na, lim, nullptr, 0, 1, tk, (int) topk_stride(), s);
+                            if (l.cand_src) identity_candidates(lim, na, slab.blocks, cd, s);
+                            topk(slab.score, ss, na, lim, nullptr, 0, 1, tk, (int) topk_stride(), s);
                             continue;
                         }
-                        if (!gemm(d, c, l.i_wq_b, c.qr16 + (size_t) a0 * g.q_lora, g.q_lora, na, c.iq,
-                                  g.ix_heads * g.ix_hd, 0.0f, err))
+                        if (!gemm(d, c, l.i_wq_b, c.qr16 + (size_t) a0 * g.q_lora, g.q_lora, na, slab.query,
+                                  g.ix_heads * g.ix_hd, 0.0f, err, c.AI))
                             return false;
                         Finish fi;
                         fi.rd = g.rd;
@@ -12820,26 +12947,26 @@ struct Model::Impl {
                         fi.vpp = g.ix_heads;
                         fi.freqs = freqs;
                         fi.quant = 3;
-                        finish(c.iq, na * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
+                        finish(slab.query, na * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
                         if (nlast <= 0) continue;
                         if (l.uses_cand && (nlast + g.cand_blk - 1) / g.cand_blk > g.cand_topk) {
                             Rows cl = lim;
                             cl.gen = 2;
-                            index_score(c.iq, iw, keys, g.ix_heads, g.ix_hd, na, g.cand_topk * g.cand_blk,
-                                        cd, (int) cand_stride(), g.cand_blk, cl, c.scores, ss, s);
+                            index_score(slab.query, iw, keys, g.ix_heads, g.ix_hd, na, g.cand_topk * g.cand_blk,
+                                        cd, (int) cand_stride(), g.cand_blk, cl, slab.score, ss, s);
                             Rows tr = lim;
                             tr.gen = 3;
-                            topk(c.scores, ss, na, tr, cd, (int) cand_stride(), g.cand_blk, tk, (int) topk_stride(), s);
+                            topk(slab.score, ss, na, tr, cd, (int) cand_stride(), g.cand_blk, tk, (int) topk_stride(), s);
                         } else {
-                            index_score(c.iq, iw, keys, g.ix_heads, g.ix_hd, na, nlast, nullptr, 0, 1,
-                                        lim, c.scores, ss, s);
+                            index_score(slab.query, iw, keys, g.ix_heads, g.ix_hd, na, nlast, nullptr, 0, 1,
+                                        lim, slab.score, ss, s);
                             if (l.cand_src) {
                                 Rows cr = lim;
                                 cr.kcap = g.cand_topk;
-                                cand_blocks(c.scores, ss, na, cr, g.cand_blk, c.bm, (long long) bm_stride(), cd,
+                                cand_blocks(slab.score, ss, na, cr, g.cand_blk, slab.blocks, (long long) bm_stride(), cd,
                                             (int) cand_stride(), s);
                             }
-                            topk(c.scores, ss, na, lim, nullptr, 0, 1, tk, (int) topk_stride(), s);
+                            topk(slab.score, ss, na, lim, nullptr, 0, 1, tk, (int) topk_stride(), s);
                         }
                     }
                 }
@@ -13379,9 +13506,16 @@ struct Model::Impl {
             // Decode needs its resident experts intact at every layer boundary.
             c.reuse_enabled = !active_prompt_gate && !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
 #if defined(STRATA_EXPERIMENTAL_GFX906)
-            // Both streams drained above, even on a resumed run. Direct
-            // CPU writes and resident restores need per-slot releases.
-            if (run.prompt_seq >= 0 && !c.direct && !c.reuse_enabled && !c.lm && env_tri("DS4_PROMPT_FENCES") == 1)
+            // Both streams drained above, even on a resumed run. Direct CPU
+            // writes bypass the FIFO. Resident restores require last_release.
+            // Sample only the first six long reads per stage. The optional
+            // counters add no events, stream synchronizations or token data.
+            const bool sample = first && !qstate && c.flow15 && c.fence_samples < 6 && nk >= 4 &&
+                                run.p0.front() >= 98304 && env_tri("DS4_MI50_FLOW15_CHECK") == 1;
+            c.trace_fences = std::getenv("DS4_FLOW_STATS") != nullptr || sample;
+            if (first) c.fences = {};
+            if (!c.direct && !c.lm && (c.reuse_enabled ? c.flow15 : run.prompt_seq >= 0) &&
+                env_tri("DS4_PROMPT_FENCES") == 1)
                 c.free_head.assign((size_t) c.ring_n, 0);
             else
                 c.free_head.clear();
@@ -13604,6 +13738,14 @@ struct Model::Impl {
                 }
             }
         }
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+        if (c.flow && c.trace_fences && !std::getenv("DS4_FLOW_STATS")) {
+            std::fprintf(stderr, "ds4 flow15 sample=%u device=%d start=%lld chunks=%d H2D=%llu hits=%llu fills=%llu\n",
+                         ++c.fence_samples, d.id, (long long) run.p0.front(), nk,
+                         (unsigned long long) c.wire, (unsigned long long) c.hits, (unsigned long long) c.fills);
+            c.fences.report(d.id);
+        }
+#endif
         return true;
     }
 
@@ -14673,6 +14815,7 @@ struct Model::Impl {
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
                              (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
+                if (c.trace_fences) c.fences.report(devs[di].id);
             }
         }
         cache_settle();
@@ -14920,6 +15063,7 @@ struct Model::Impl {
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, n, (unsigned long long) c.wire, (unsigned long long) c.copies,
                              (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
+                if (c.trace_fences) c.fences.report(devs[di].id);
                 char lcs[160] = "";
                 if (c.lm)
                     std::snprintf(lcs, sizeof lcs, ", %llu again from the layer cache (layer-major, %d chunks, %.1f GB "
@@ -15602,6 +15746,7 @@ struct Model::Impl {
                 }
             }
             Rows lim;
+            lim.R = R;
             int clen_max = 0;
             for (int t = 0; t < T; ++t) {
                 lim.n[t] = (int) ((p0 + t + 1) / R);
@@ -15657,6 +15802,7 @@ struct Model::Impl {
                         topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
                     } else if (l.uses_cand && restrict_) {
                         Rows cl;   // the candidate positions of each query: its blocks x blk
+                        cl.R = R;
                         int nmax = 0;
                         for (int t = 0; t < T; ++t) {
                             cl.n[t] = lim.n[t];
@@ -15820,6 +15966,7 @@ struct Model::Impl {
                 }
             }
             Rows lim;
+            lim.R = R;
             int clen_max = 0;
             bool all_fit = true, any_restrict = false;
             uint32_t cand_mask = 0;
@@ -15898,6 +16045,7 @@ struct Model::Impl {
                                         d.bm, kWin * bm_stride(), s);
                         } else {   // (mixed: the restricted rows over their candidates, the rest over all their keys)
                             Rows is_lim, tk_lim;
+                            is_lim.R = R;
                             is_lim.use_cand_mask = 1;
                             is_lim.cand_mask = cand_mask;
                             tk_lim.use_cand_mask = 1;
@@ -18234,7 +18382,7 @@ bool Model::select_prompt_row(int row, std::string& err) {
 }
 
 bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
-                       const std::vector<std::pair<int64_t, bool>>& inner, std::string& err) {
+                       const std::vector<std::pair<int64_t, bool>>& inner, std::string& err, int64_t text_tail) {
     if (p_->gpu_dirty(err)) return false;
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     if (inner.empty()) return feed_mark(tokens, n, logits_rows, slot, err);
@@ -18250,7 +18398,23 @@ bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
     p.fed_n = n;
     const double t0 = now_ms();
     if (n >= 2 && p.chunk > 0 && n >= p.chunk_min && inner.size() + 1 <= (size_t) kSnapN && p.pick_path(n)) {
-        const bool ok = p.forward_chunks(tokens, n, logits_rows, err, slot, 0, &inner);
+        const auto* points = &inner;
+#if defined(STRATA_EXPERIMENTAL_GFX906)
+        // Only when the chunk pass is already keeping a tail in flight.
+        // Never introduce a stop, or an extra feed on the window path.
+        static const bool append = [] {
+            const char* v = std::getenv("DS4_MI50_APPEND15");
+            return v != nullptr && std::atoi(v) == 1;
+        }();
+        std::vector<std::pair<int64_t, bool>> extended;
+        if (append && text_tail > 0) {
+            extended = inner;
+            if (append_mark(p0 + n, text_tail, marks_cap(), kSnapN, extended)) points = &extended;
+        }
+#else
+        (void) text_tail;
+#endif
+        const bool ok = p.forward_chunks(tokens, n, logits_rows, err, slot, 0, points);
         if (ok) p.path_done(now_ms() - t0);
         return ok;
     }

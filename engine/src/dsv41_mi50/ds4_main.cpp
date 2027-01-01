@@ -1804,7 +1804,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             size_t took = n;   // (fewer: a yield - the model ended the run early, the rest a later piece's)
             m.set_yield(inner.empty() ? yield_fn : nullptr);
             if (!inner.empty()) {
-                ok = m.feed_marks(r.ids.data() + done, (int) n, 1, 1, inner, err);
+                const int64_t tail = pics.empty() && cuts.size() < (size_t) m.marks_cap() ? tail_at : -1;
+                ok = m.feed_marks(r.ids.data() + done, (int) n, 1, 1, inner, err, tail);
                 if (ok) next_cut = cuts.size();   // (the points the read went past: kept by it)
                 if (ok && keep_start && inner.front().second && (int64_t) inner.front().first == cuts[0].pos) {
                     bool pic = false;

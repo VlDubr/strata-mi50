@@ -34,6 +34,19 @@ struct MarkAt {
     bool shared = false;
 };
 
+// An append often changes only chat framing and the last few BPE tokens.
+// Keep the requested tail too, for edits farther back. Never replace a
+// requested point, nor insert one in front of the first snapshot (YOCO).
+inline bool append_mark(int64_t total, int64_t tail, int cap, int snapshots,
+                        std::vector<std::pair<int64_t, bool>>& points) {
+    if (total < 65536 || tail <= 0 || total - tail < 64 || points.empty() ||
+        points.back().first != tail || points.back().second || cap < 3 ||
+        (int) points.size() >= cap || (int) points.size() + 2 > snapshots)
+        return false;
+    points.emplace_back(total - 32, false);
+    return true;
+}
+
 // The restore points the read of a prompt's tokens [from, total) keeps, in order, from the positions a request asks
 // for (`asked`, and `shared`: -1 none): those the read starts at or goes past - from `from` (the state there, kept
 // before the read) to short of the prompt's last token (checkpoint 1 keeps the state before it).  One inside a
