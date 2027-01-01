@@ -29,9 +29,14 @@ if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "Missing $IMAGE. Build deploy/mi50/Dockerfile.dsv41-perf first or set IMAGE to an installed tag." >&2
   exit 1
 fi
-docker rm -f "$NAME" >/dev/null 2>&1 || true   # only this container
+# QUIT drains pending conversation snapshots and saves the expert profile.
+# Give the existing container its shutdown window even on a manual restart.
+if docker container inspect "$NAME" >/dev/null 2>&1; then
+  docker stop -t 60 "$NAME" >/dev/null
+  docker rm "$NAME" >/dev/null
+fi
 i=0; while docker inspect "$NAME" >/dev/null 2>&1 && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done   # removal can lag
-docker run -d --name "$NAME" --restart unless-stopped \
+docker run -d --name "$NAME" --restart unless-stopped --stop-timeout 60 \
   --device=/dev/kfd --device=/dev/dri --group-add video ${RENDER_GID:+--group-add=$RENDER_GID} \
   --ipc=host --ulimit memlock=-1 --security-opt seccomp=unconfined \
   --cap-add SYS_ADMIN --cap-add IPC_LOCK \
