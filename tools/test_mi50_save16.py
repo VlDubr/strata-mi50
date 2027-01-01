@@ -27,6 +27,7 @@ def harness():
 TEST = r'''
 #include "ds4_save16.hpp"
 #include "ds4_slotmeta.hpp"
+#include "ds4_slot_warm17.hpp"
 #include <cassert>
 #include <memory>
 #include <stdexcept>
@@ -43,6 +44,12 @@ void exercise(bool save16, long long owner) {
     Model m;
     @SLOTS@
     (void) slot_seq;
+    namespace fs = std::filesystem;
+    strata::ds4::slot_ram17::Cache slot_read_cache(128);
+    auto meta_of = [](const std::string& p) { return p.substr(0, p.size() - 4) + ".meta"; };
+    auto meta_read = [](const auto& p, auto& t, auto& n, auto& c, auto* sd) {
+        return strata::ds4::slotmeta::read(p, "test-model", 32, t, n, c, sd);
+    };
     const int slot_max = 2;
     const size_t slot_min = 2;
     std::filesystem::path slot_dir;
@@ -100,6 +107,23 @@ void exercise(bool save16, long long owner) {
     try { slot_take({9, 8, 7}, 1, whole); assert(false); } catch (const std::runtime_error&) {}
     assert(spill.start(9, 1, error));
     try { slot_put(""); assert(false); } catch (const std::runtime_error&) {}
+    // A replay of an identical verified SSD snapshot must not re-enter
+    // the dirty queue. Removing its record must restore the ordinary path.
+    slots.clear();
+    strata::ds4::slotmeta::Ssd sd{};
+    sd.first_page = 1;
+    sd.page_count = sd.blob_bytes = sd.transport = 1;
+    strata::ds4::slotmeta::set_uuid(sd, "01234567-89ab-cdef-0123-456789abcdef");
+    const std::string file = "slot-checked.bin";
+    assert(strata::ds4::slotmeta::write(meta_of(file), "test-model", m.ids, 1, {2}, &sd));
+    slots.push_back({m.ids, file, 1, ++slot_clock, nullptr, {2}, sd});
+    assert(slot_read_cache.put(strata::ds4::slot_ram17::ssd_key(file, sd, m.ids),
+                               std::make_shared<std::vector<uint8_t>>(1, 1)));
+    slot_put("", owner);
+    assert(slots.size() == 1 && !slots[0].data && dedup_count == 1 && dedup_bytes == 1);
+    fs::remove(meta_of(file));
+    slot_put("", owner);
+    assert(slots.size() == 2 && slots[1].data && dedup_count == 1);
 }
 
 int main() {
@@ -164,7 +188,8 @@ class Save16Test(unittest.TestCase):
             binary = Path(tmp) / 'spill'
             subprocess.run([CXX, *flags, '-x', 'c++', '-', '-o', str(binary)],
                            input=harness(), text=True, check=True)
-            subprocess.run([str(binary)], cwd=tmp, timeout=15, check=True)
+            subprocess.run([str(binary)], cwd=tmp, timeout=15, check=True,
+                           env={**os.environ, "DS4_MI50_SLOT_DEDUP17": "1"})
 
 
 if __name__ == '__main__':
