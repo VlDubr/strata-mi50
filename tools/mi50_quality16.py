@@ -2,7 +2,7 @@
 """Score 15 short answers or one three-code retrieval on a local Strata server.
 
     python3 tools/mi50_quality16.py
-    python3 tools/mi50_quality16.py --size 131072 --word Seabird
+    python3 tools/mi50_quality16.py --size 131072 --word Seabird --interleave
     python3 tools/mi50_quality16.py --size 262040 --word Lighthouse
 
 Use the same inputs and separate empty slot stores for each profile. The long
@@ -10,9 +10,11 @@ test rejects cached tokens. A wrong answer lowers the score, while an invalid
 measurement exits with an error. Stdout contains one JSON report, no free text.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+import time
 
 if __package__:
     from .mi50_prompt_batch import Bench, digest, require
@@ -101,16 +103,53 @@ def measure(bench, name, prompt, expected, size=None):
     return result
 
 
-def run(bench, size=None, word=None):
+SIDE_CASES = (
+    ("side1", "Apricot warehouse. What is 125 minus 36? Reply with the integer only.", "89"),
+    ("side2", "Marble station. What is 105 plus 29? Reply with the integer only.", "134"),
+)
+
+
+def inject(bench, future, size):
+    """Send each small request only while the matching long input is being read."""
+    rows = []
+    deadline = time.monotonic() + bench.args.timeout
+    for target, case in zip((size // 4, size * 3 // 4), SIDE_CASES):
+        while True:
+            if future.done():
+                future.result()
+                raise RuntimeError("Missed the requested prefill interval")
+            require(time.monotonic() < deadline, "No prefill progress before timeout")
+            live = bench.get("metrics").get("live") or {}
+            done = live.get("prompt_read") or 0
+            if (live.get("prompt_total") == size and live.get("reused") == 0 and
+                    target <= done < target + size // 8 and not future.done()):
+                break
+            time.sleep(.5)
+        row = measure(bench, *case)
+        require(row["cache_n"] == 0, "Invalid side prompt cache hit")
+        row.update(target=target, at_read=done, finished_before_long=not future.done())
+        rows.append(row)
+    return rows
+
+
+def run(bench, size=None, word=None, *, interleave=False):
     require(bench.model in [m["id"] for m in bench.get("models")["data"]], "Model mismatch")
     require(not bench.active(), "Server busy")
+    extra = {}
+    require(not interleave or size, "Interleaving needs a long input")
     if size:
         prompt, expected = long_case(bench.count, size, word)
-        rows = [measure(bench, "retrieval", prompt, expected, size)]
+        if interleave:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(measure, bench, "retrieval", prompt, expected, size)
+                extra["side_requests"] = inject(bench, future, size)
+                rows = [future.result()]
+        else:
+            rows = [measure(bench, "retrieval", prompt, expected, size)]
     else:
         rows = [measure(bench, *case) for case in SHORT]
     return dict(suite="quality16", model_sha256=digest(bench.model),
-                correct=sum(row["correct"] for row in rows), total=len(rows), rows=rows)
+                correct=sum(row["correct"] for row in rows), total=len(rows), rows=rows, **extra)
 
 
 def main():
@@ -120,12 +159,16 @@ def main():
     parser.add_argument("--timeout", type=float, default=3600)
     parser.add_argument("--size", type=int, choices=SIZES, help="run only the specified long test")
     parser.add_argument("--word", help="distinct first word for each fresh long input")
+    parser.add_argument("--interleave", action="store_true",
+                        help="also time two short questions at 25 and 75 percent of a fresh long prompt")
     parser.set_defaults(reference=None)
     args = parser.parse_args()
+    if args.interleave and not args.size:
+        parser.error("--interleave requires --size and --word")
     if args.timeout <= 0 or bool(args.size) != bool(args.word):
         parser.error("Use a positive timeout and provide --size and --word together")
     try:
-        report = run(QualityBench(args), args.size, args.word)
+        report = run(QualityBench(args), args.size, args.word, interleave=args.interleave)
     except RuntimeError as error:
         # Only fixed validation messages and HTTP status codes from the bench.
         raise SystemExit(str(error)) from None

@@ -5,7 +5,7 @@ import json
 import re
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 if __package__:
     from . import mi50_quality16 as q
@@ -95,6 +95,27 @@ class QualityTest(unittest.TestCase):
         for self.cache, self.drift in ((1, 0), (0, -1)):
             with self.assertRaisesRegex(RuntimeError, "context or cache"):
                 q.run(self.bench, 131072, "Seabird")
+
+    def test_side_requests(self):
+        for _, prompt, expected in q.SIDE_CASES:
+            self.answers[prompt] = expected
+        future = Mock()
+        future.done.return_value = False
+        progress = [None, dict(prompt_read=34000, prompt_total=131072, reused=42),
+                    dict(prompt_read=35000, prompt_total=196608, reused=0),
+                    dict(prompt_read=36000, prompt_total=131072, reused=0),
+                    dict(prompt_read=101000, prompt_total=131072, reused=0)]
+        with patch.object(self.bench, "get", side_effect=[{"live": row} for row in progress]), \
+                patch.object(q.time, "sleep"):
+            rows = q.inject(self.bench, future, 131072)
+        self.assertEqual([r["at_read"] for r in rows], [36000, 101000])
+        self.assertTrue(all(r["correct"] and r["finished_before_long"] for r in rows))
+        self.assertNotIn("private", json.dumps(rows))
+        future.done.return_value = True
+        with self.assertRaisesRegex(RuntimeError, "Missed"):
+            q.inject(self.bench, future, 131072)
+        with self.assertRaisesRegex(RuntimeError, "Interleaving"):
+            q.run(self.bench, interleave=True)
 
     def test_incorrect_order_and_redaction(self):
         _, (b, c, a) = q.long_case(count, 131072, "Seabird")
