@@ -38,6 +38,7 @@
 #include "ds4_packinfo.hpp"
 #include "ds4_slotmeta.hpp"
 #include "ds4_save16.hpp"
+#include "ds4_slot_ram17.hpp"
 #ifdef STRATA_ENABLE_MFLASHKV
 #include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
 #endif
@@ -716,6 +717,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     std::vector<Slot> slots;
     uint64_t slot_clock = 0, slot_seq = 0;
     const std::string slot_identity = m.slot_identity();
+    strata::ds4::slot_ram17::Cache slot_read_cache(
+        strata::ds4::slot_ram17::read_budget(std::getenv("DS4_MI50_SLOT_READ_MIB")));
+    if (slot_read_cache.enabled()) {
+        std::fprintf(stderr, "ds4 slots: clean read cache enabled (%llu MiB, max %zu entries)\n",
+                     (unsigned long long) (slot_read_cache.budget_bytes() >> 20),
+                     slot_read_cache.max_entries());
+    }
     const auto note = [&](const std::string& msg) {
         std::fprintf(stderr, "ds4 slots: %s\n", msg.c_str());
         std::printf("NOTE sessions: %s\n", msg.c_str());
@@ -756,6 +764,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // disk: the store would hand those pages out under the conversation they still hold).  Callers that evict - the
     // LRU passes - take the false as "back off", not as "dropped".
     const auto slot_drop = [&](size_t i) -> bool {
+        if (!slots[i].path.empty()) {
+            if (slots[i].ssd.used())
+                slot_read_cache.invalidate_ssd(slots[i].path, slots[i].ssd.first_page, slots[i].ssd.page_count);
+            else
+                slot_read_cache.invalidate_path(slots[i].path);
+        }
 #ifdef STRATA_ENABLE_MFLASHKV
         const bool ssd_slot = slots[i].ssd.used();
         const strata::core::MFlashExtent ext{slots[i].ssd.first_page, slots[i].ssd.page_count};
@@ -1071,48 +1085,107 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const size_t whole_len = slots[best].tokens.size();
         const auto t0 = std::chrono::steady_clock::now();
         const bool ram = slots[best].data != nullptr;
+        const bool ssd_slot = !ram && slots[best].ssd.used();
         std::string e;
         bool back = false;
         bool keep_slot = false;
         bool dev_err = false;
+        bool from_read_cache = false;
+        bool can_cache = false;
+        strata::ds4::slot_ram17::Key cache_key;
+        std::shared_ptr<std::vector<uint8_t>> validated_buf;
         if (ram) {
             back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e, &dev_err);
             if (!back && dev_err) keep_slot = true;
         }
 #ifdef STRATA_ENABLE_MFLASHKV
-        else if (slots[best].ssd.used()) {   // the bytes are on the store: read them whole and check them before a byte is trusted
+        else if (ssd_slot) {   // the bytes are on the store: read them whole and check them before a byte is trusted
             const strata::ds4::slotmeta::Ssd& sd = slots[best].ssd;
-            std::vector<uint8_t> blob;
-            strata::core::MFlashExtent ext{sd.first_page, sd.page_count};
-            if (!kv_store || !kv_store->read_blob(ext, sd.blob_bytes, blob, e)) {
-                if (e.empty()) e = "reading the SSD slot failed";
+            if (!kv_store) {
+                slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
+                e = "reading the SSD slot failed";
                 keep_slot = true;
-            } else if (blob.size() != (size_t) sd.blob_bytes ||
-                       strata::core::MFlashKvStore::fnv1a64(blob.data(), blob.size()) != sd.checksum) {
-                e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
             } else {
-                back = m.slot_load(blob.data(), blob.size(), (int64_t) whole_len, e, &dev_err);
-                if (!back && dev_err) keep_slot = true;
+                if (slot_read_cache.enabled()) {
+                    cache_key.path = slots[best].path;
+                    cache_key.is_ssd = true;
+                    cache_key.ssd = sd;
+                    cache_key.whole_len = whole_len;
+                    cache_key.tokens_hash = strata::ds4::slot_ram17::token_hash(slots[best].tokens);
+                    can_cache = true;
+                    if (auto hit = slot_read_cache.find(cache_key)) {
+                        from_read_cache = true;
+                        back = m.slot_load(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err);
+                        if (!back && dev_err) keep_slot = true;
+                    }
+                }
+                if (!from_read_cache) {
+                    auto blob = std::make_shared<std::vector<uint8_t>>();
+                    strata::core::MFlashExtent ext{sd.first_page, sd.page_count};
+                    if (!kv_store->read_blob(ext, sd.blob_bytes, *blob, e)) {
+                        if (e.empty()) e = "reading the SSD slot failed";
+                        slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
+                        keep_slot = true;
+                    } else if (blob->size() != (size_t) sd.blob_bytes ||
+                               strata::core::MFlashKvStore::fnv1a64(blob->data(), blob->size()) != sd.checksum) {
+                        slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
+                        e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
+                    } else {
+                        back = m.slot_load(blob->data(), blob->size(), (int64_t) whole_len, e, &dev_err);
+                        if (back) validated_buf = std::move(blob);
+                        else if (dev_err) keep_slot = true;
+                    }
+                }
             }
         }
 #endif
         else {
-            std::ifstream f(slots[best].path, std::ios::binary);
-            std::vector<uint8_t> file;
-            if (f) {
-                f.seekg(0, std::ios::end);
-                const std::streamoff n = f.tellg();
-                f.seekg(0, std::ios::beg);
-                if (n > 0) {
-                    file.resize((size_t) n);
-                    if (f.read((char*) file.data(), n)) {
-                        back = m.slot_load(file.data(), file.size(), (int64_t) whole_len, e, &dev_err);
-                        if (!back && dev_err) keep_slot = true;
-                    } else e = "reading " + slots[best].path + " failed";
-                } else e = slots[best].path + " is empty";
-            } else e = "cannot read " + slots[best].path;
+            strata::ds4::slot_ram17::FileSig sig_before;
+            if (slot_read_cache.enabled()) {
+                sig_before = strata::ds4::slot_ram17::stat_file(slots[best].path);
+                cache_key.path = slots[best].path;
+                cache_key.is_ssd = false;
+                cache_key.file_sig = sig_before;
+                cache_key.whole_len = whole_len;
+                cache_key.tokens_hash = strata::ds4::slot_ram17::token_hash(slots[best].tokens);
+                if (auto hit = slot_read_cache.find(cache_key)) {
+                    from_read_cache = true;
+                    back = m.slot_load(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err);
+                    if (!back && dev_err) keep_slot = true;
+                }
+            }
+            if (!from_read_cache) {
+                std::ifstream f(slots[best].path, std::ios::binary);
+                auto file = std::make_shared<std::vector<uint8_t>>();
+                if (f) {
+                    f.seekg(0, std::ios::end);
+                    const std::streamoff n = f.tellg();
+                    f.seekg(0, std::ios::beg);
+                    if (n > 0) {
+                        file->resize((size_t) n);
+                        if (f.read((char*) file->data(), n)) {
+                            back = m.slot_load(file->data(), file->size(), (int64_t) whole_len, e, &dev_err);
+                            if (!back) {
+                                if (dev_err) keep_slot = true;
+                            } else if (slot_read_cache.enabled() && sig_before.valid) {
+                                const auto sig_after = strata::ds4::slot_ram17::stat_file(slots[best].path);
+                                if (sig_after == sig_before && sig_after.size == file->size()) {
+                                    can_cache = true;
+                                    validated_buf = std::move(file);
+                                }
+                            }
+                        } else e = "reading " + slots[best].path + " failed";
+                    } else e = slots[best].path + " is empty";
+                } else e = "cannot read " + slots[best].path;
+            }
         }
         if (!back) {
+            if (!ram) {
+                if (ssd_slot)
+                    slot_read_cache.invalidate_ssd(slots[best].path, slots[best].ssd.first_page, slots[best].ssd.page_count);
+                else
+                    slot_read_cache.invalidate_path(slots[best].path);
+            }
             check_gpu_clean();
             if (keep_slot) {
                 note("taking a conversation back failed (" + (e.empty() ? std::string("slot load failed") : e) +
@@ -1125,10 +1198,19 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             return 0;
         }
         if (len < whole_len && !(m.restore((int64_t) len) && (size_t) m.pos() == len)) {
+            if (!ram) {
+                if (ssd_slot)
+                    slot_read_cache.invalidate_ssd(slots[best].path, slots[best].ssd.first_page, slots[best].ssd.page_count);
+                else
+                    slot_read_cache.invalidate_path(slots[best].path);
+            }
             check_gpu_clean();
             note("going back to token " + std::to_string(len) + " of a kept conversation failed - reading its prompt again");
             reset_or_die();
             return 0;
+        }
+        if (!ram && !from_read_cache && can_cache && validated_buf) {
+            slot_read_cache.put(cache_key, std::move(validated_buf));
         }
         whole = len == whole_len;
         slots[best].used = ++slot_clock;
@@ -1139,9 +1221,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         char msg[256];
         std::string part;
         if (!whole) part = " at token " + std::to_string(len) + " of " + std::to_string(whole_len);
+        const char* where = ram ? "RAM"
+                            : (ssd_slot ? (from_read_cache ? "the SSD store (clean RAM cache)" : "the SSD store")
+                                        : (from_read_cache ? "the folder (clean RAM cache)" : "the folder"));
         std::snprintf(msg, sizeof msg, "took back a %zu-token conversation%s from %s (%.1f s); %zu new tokens to read",
-                      len, part.c_str(),
-                      ram ? "RAM" : (slots[best].ssd.used() ? "the SSD store" : "the folder"),
+                      len, part.c_str(), where,
                       std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
                       prompt.size() - len);
         note(msg);
@@ -3175,6 +3259,17 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         kv_store->close();
     }
 #endif
+    if (slot_read_cache.enabled()) {
+        const auto cs = slot_read_cache.stats();
+        std::fprintf(stderr,
+                     "ds4 slots: clean read cache: %llu hit(s), %llu miss(es), %llu insert(s), %llu eviction(s), "
+                     "%llu invalidation(s), %llu bypassed; %zu entry(s), %s / %s\n",
+                     (unsigned long long) cs.hits, (unsigned long long) cs.misses,
+                     (unsigned long long) cs.inserts, (unsigned long long) cs.evictions,
+                     (unsigned long long) cs.invalidations, (unsigned long long) cs.bypassed,
+                     slot_read_cache.size(), gb(slot_read_cache.used_bytes()).c_str(),
+                     gb(slot_read_cache.budget_bytes()).c_str());
+    }
     settle_stop();   // (the idle thread must be off the cache before the profile is saved and the engine ends)
     m.save_profile();
     return 0;
