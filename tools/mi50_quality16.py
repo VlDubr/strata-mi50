@@ -41,7 +41,7 @@ SHORT = (
     ("text2", "Сколько раз слово «лес» встречается в строке «лес лиса лес лесник лес»? Ответь цифрой.", "3"),
     ("text3", "Reverse the letters in 'planet'. Reply only with the resulting string.", "tenalp"),
 )
-SIZES = (131072, 262040)
+SIZES = (65536, 131072, 262040)
 LOG = ("The crew inspected the north gate and recorded the temperature.\n"
        "At noon the ferry carried mail and supplies to the island.\n"
        "The evening shift checked the lamps and closed the warehouse.\n")
