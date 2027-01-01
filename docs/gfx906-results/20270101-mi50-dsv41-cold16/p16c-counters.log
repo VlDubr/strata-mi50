@@ -1,0 +1,27 @@
+ds4 drain15 resident replies=1
+ds4 drain15 resident replies=128
+ds4 drain15 resident replies=1024
+ds4 index15 check phase=prefill pos=98337 R=2 T=256 keys=49168 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98465 R=1 T=224 keys=98465 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98337 R=1 T=256 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=1 device=0 chunks=43 bounds=430/3810 slots=11/430 light=126697/1982400
+ds4 meta16 sample=1 device=1 chunks=43 bounds=430/5457 slots=11/430 light=215892/2098768
+ds4 meta16 sample=1 device=2 chunks=43 bounds=430/6000 slots=11/430 light=224172/2106880
+ds4 meta16 sample=1 device=3 chunks=43 bounds=430/4606 slots=11/430 light=197003/2029952
+ds4 index15 check phase=decode pos=131072 R=2 T=1 keys=65536 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=131073 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=2 device=0 chunks=64 bounds=640/5964 slots=11/640 light=197646/2979840
+ds4 meta16 sample=2 device=1 chunks=64 bounds=640/8576 slots=11/640 light=329851/3154288
+ds4 meta16 sample=2 device=2 chunks=64 bounds=640/8908 slots=11/640 light=331536/3123808
+ds4 meta16 sample=2 device=3 chunks=64 bounds=640/6902 slots=11/640 light=296063/3025808
+ds4 meta16 sample=3 device=0 chunks=86 bounds=860/7890 slots=11/860 light=265634/3983888
+ds4 meta16 sample=3 device=1 chunks=86 bounds=860/11729 slots=11/860 light=458643/4252528
+ds4 meta16 sample=3 device=2 chunks=86 bounds=860/12464 slots=11/860 light=459592/4238928
+ds4 meta16 sample=3 device=3 chunks=86 bounds=860/9565 slots=11/860 light=400460/4083232
+ds4 meta16 sample=4 device=0 chunks=86 bounds=860/3572 slots=11/860 light=83951/3314688
+ds4 meta16 sample=4 device=1 chunks=86 bounds=860/7524 slots=11/860 light=320795/3924208
+ds4 meta16 sample=4 device=2 chunks=86 bounds=860/8342 slots=11/860 light=318102/3930816
+ds4 meta16 sample=4 device=3 chunks=86 bounds=860/6331 slots=11/860 light=247561/3768512
+ds4: MI50 cold prompts >= 32768 tokens use chunks up to 3072 (ordinary 768)
+ds4: 4898 routed experts on the CPU lane (55.9 GB): 4898 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads

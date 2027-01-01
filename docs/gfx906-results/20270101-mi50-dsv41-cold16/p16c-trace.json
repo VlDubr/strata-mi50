@@ -1,0 +1,596 @@
+[
+  {
+    "size": 131072,
+    "cap_w": 105,
+    "restored_w": 225,
+    "engine_reused": 0,
+    "engine_read": 131072,
+    "engine_prompt_ms": 295810,
+    "engine_generation_ms": 2844,
+    "input_hash": "0eaeb9f6e7da690864fa35fc8494e596bb6d1b11c6e7564ee0a722d7863c955a",
+    "answer": "8616944b37705f183f42a01bbf4e139f16ede468c696662b3f76474b3279c24c",
+    "http_sha256": "7c529e75b22204679598d119bc0366ef2f6ded6c7d9d281eb37f5fc42095f2c4",
+    "thermal_sha256": "be0c8a5074a3ade214c248b830f00e422896ea4f8aa55b6fae4b84a8177d4af2",
+    "progress": [
+      {
+        "seconds": 40,
+        "read": 9147,
+        "hot": 70,
+        "edge": 58,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 60,
+        "read": 18294,
+        "hot": 73,
+        "edge": 61,
+        "nvme_mc": 55850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 80,
+        "read": 27441,
+        "hot": 75,
+        "edge": 64,
+        "nvme_mc": 55850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 100,
+        "read": 36588,
+        "hot": 77,
+        "edge": 66,
+        "nvme_mc": 55850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 120,
+        "read": 48784,
+        "hot": 79,
+        "edge": 68,
+        "nvme_mc": 55850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 140,
+        "read": 57931,
+        "hot": 81,
+        "edge": 69,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 160,
+        "read": 67078,
+        "hot": 81,
+        "edge": 70,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 180,
+        "read": 76225,
+        "hot": 82,
+        "edge": 71,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 201,
+        "read": 85372,
+        "hot": 84,
+        "edge": 72,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 221,
+        "read": 94519,
+        "hot": 84,
+        "edge": 73,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 241,
+        "read": 103666,
+        "hot": 86,
+        "edge": 73,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 261,
+        "read": 112813,
+        "hot": 86,
+        "edge": 74,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 281,
+        "read": 121960,
+        "hot": 81,
+        "edge": 70,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      }
+    ]
+  },
+  {
+    "size": 196608,
+    "cap_w": 105,
+    "restored_w": 225,
+    "engine_reused": 0,
+    "engine_read": 196608,
+    "engine_prompt_ms": 439212,
+    "engine_generation_ms": 2882,
+    "input_hash": "56537c6f71afe19cbfdbd08d6557b222c82204527587f8b0accb26ff4417c14b",
+    "answer": "952c50ad64d97bd947f3026a1d4ac2dfe792c36ccd43502cacd16fe4a45134d5",
+    "http_sha256": "da7a77157a7315c5a7af890d19279e2b81014d53d0763b87fa7f2d5d22f39fc6",
+    "thermal_sha256": "79c8442d7d5e9d10f1059b2746ec1a4b77c748751dab16b22c962a949a395749",
+    "progress": [
+      {
+        "seconds": 40,
+        "read": 9216,
+        "hot": 70,
+        "edge": 59,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 60,
+        "read": 18432,
+        "hot": 74,
+        "edge": 62,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 80,
+        "read": 27648,
+        "hot": 76,
+        "edge": 65,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 100,
+        "read": 36864,
+        "hot": 78,
+        "edge": 67,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 120,
+        "read": 46080,
+        "hot": 80,
+        "edge": 69,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 140,
+        "read": 58368,
+        "hot": 82,
+        "edge": 70,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 160,
+        "read": 67584,
+        "hot": 82,
+        "edge": 71,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 180,
+        "read": 76800,
+        "hot": 84,
+        "edge": 72,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 201,
+        "read": 86016,
+        "hot": 85,
+        "edge": 73,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 221,
+        "read": 95232,
+        "hot": 85,
+        "edge": 74,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 241,
+        "read": 104448,
+        "hot": 86,
+        "edge": 74,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 261,
+        "read": 113664,
+        "hot": 86,
+        "edge": 75,
+        "nvme_mc": 60850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 281,
+        "read": 122880,
+        "hot": 88,
+        "edge": 75,
+        "nvme_mc": 60850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 301,
+        "read": 132096,
+        "hot": 88,
+        "edge": 76,
+        "nvme_mc": 60850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 321,
+        "read": 141312,
+        "hot": 88,
+        "edge": 76,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 341,
+        "read": 150528,
+        "hot": 88,
+        "edge": 76,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 361,
+        "read": 159744,
+        "hot": 87,
+        "edge": 77,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 381,
+        "read": 168960,
+        "hot": 88,
+        "edge": 77,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 401,
+        "read": 178176,
+        "hot": 88,
+        "edge": 77,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 421,
+        "read": 187392,
+        "hot": 81,
+        "edge": 72,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      }
+    ]
+  },
+  {
+    "size": 262040,
+    "cap_w": 105,
+    "restored_w": 225,
+    "engine_reused": 0,
+    "engine_read": 262040,
+    "engine_prompt_ms": 585065,
+    "engine_generation_ms": 2840,
+    "input_hash": "ad24fa5d7b07b429fc5f866380c4dbe6060d1dd39b176c69305fcc3bee12b374",
+    "answer": "910e747fcf8304c5e08576466bc3b8ecbec0c872d759dc6ddc39dff03b7b6c17",
+    "http_sha256": "449f7aeafd6ddad7482008ef045736a1c70e0aaa17a8d5110e014406cc53a760",
+    "thermal_sha256": "5aab699cf77b1c4f0c78a96e05a6cbd467ebadcdb317f23ed0a4c71d7d17096f",
+    "progress": [
+      {
+        "seconds": 40,
+        "read": 9141,
+        "hot": 65,
+        "edge": 55,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 60,
+        "read": 18282,
+        "hot": 70,
+        "edge": 59,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 80,
+        "read": 27423,
+        "hot": 73,
+        "edge": 62,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 100,
+        "read": 36564,
+        "hot": 76,
+        "edge": 64,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 120,
+        "read": 48752,
+        "hot": 78,
+        "edge": 66,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 140,
+        "read": 57893,
+        "hot": 79,
+        "edge": 67,
+        "nvme_mc": 56850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 161,
+        "read": 67034,
+        "hot": 81,
+        "edge": 69,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 181,
+        "read": 76175,
+        "hot": 81,
+        "edge": 70,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 201,
+        "read": 85316,
+        "hot": 83,
+        "edge": 71,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 221,
+        "read": 94457,
+        "hot": 83,
+        "edge": 72,
+        "nvme_mc": 57850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 241,
+        "read": 103598,
+        "hot": 84,
+        "edge": 73,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 261,
+        "read": 112739,
+        "hot": 86,
+        "edge": 74,
+        "nvme_mc": 58850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 281,
+        "read": 121880,
+        "hot": 86,
+        "edge": 74,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 301,
+        "read": 131021,
+        "hot": 87,
+        "edge": 75,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 321,
+        "read": 140162,
+        "hot": 87,
+        "edge": 75,
+        "nvme_mc": 59850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 341,
+        "read": 149303,
+        "hot": 88,
+        "edge": 75,
+        "nvme_mc": 60850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 361,
+        "read": 158444,
+        "hot": 87,
+        "edge": 76,
+        "nvme_mc": 60850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 381,
+        "read": 167585,
+        "hot": 87,
+        "edge": 76,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 401,
+        "read": 176726,
+        "hot": 88,
+        "edge": 76,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 421,
+        "read": 185867,
+        "hot": 89,
+        "edge": 77,
+        "nvme_mc": 61850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 441,
+        "read": 195008,
+        "hot": 87,
+        "edge": 76,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 461,
+        "read": 204149,
+        "hot": 88,
+        "edge": 77,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 481,
+        "read": 213290,
+        "hot": 89,
+        "edge": 77,
+        "nvme_mc": 62850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 501,
+        "read": 222431,
+        "hot": 89,
+        "edge": 77,
+        "nvme_mc": 63850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 521,
+        "read": 231572,
+        "hot": 89,
+        "edge": 77,
+        "nvme_mc": 63850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 541,
+        "read": 240713,
+        "hot": 90,
+        "edge": 77,
+        "nvme_mc": 63850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 561,
+        "read": 249854,
+        "hot": 84,
+        "edge": 73,
+        "nvme_mc": 63850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      },
+      {
+        "seconds": 581,
+        "read": 258995,
+        "hot": 75,
+        "edge": 72,
+        "nvme_mc": 63850,
+        "pauses": 0,
+        "pause_seconds": 0.0
+      }
+    ]
+  }
+]

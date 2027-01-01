@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproduce the 128-output-token HTTP comparison from the first MI50 run to perf15b."""
+"""Reproduce the 128-output-token HTTP comparison from the first MI50 run to perf16d."""
 from pathlib import Path
 from statistics import median
 import sys
@@ -87,6 +87,16 @@ def main():
     restart = decode(INITIAL / "control.jsonl", INITIAL / "control_warm.jsonl", 1, 3)
     current = decode(PERF15 / "p15c-decode.jsonl", PERF15 / "p15c-warm.jsonl", 8, 5)
     rerun = decode(here / "p16history-decode.jsonl", here / "p16history-warm.jsonl", 1, 3)
+    latest = decode(here / "p16dhistory-decode.jsonl", here / "p16dhistory-warm.jsonl", 1, 3)
+    table("As found to perf16d, original procedure and three groups per level", base, latest)
+    table("perf15b to perf16d, original procedure and three groups per level", rerun, latest)
+    require(all(x["usage"] == y["usage"] and x["sha256"] == y["sha256"]
+                for key in rerun for x, y in zip(rerun[key]["rows"], latest[key]["rows"])),
+            "changed short answer or cache state after perf15b")
+    replay = series(here / "p16dhistory-long.jsonl", (1,), 2, 64)
+    warm = [replay[1, i]["rows"][0]["timings"] for i in range(2)]
+    require(all((r["cache_n"], r["prompt_n"]) == (3400, 1) for r in warm), "perf16d replays")
+    print("perf16d, both 3401-token requests already warm, prompt ms", [r["prompt_ms"] for r in warm])
     table("As found to perf15b, original procedure and three groups per level", base, rerun)
     print("Medians across three initial or restarted groups and five perf15b groups per level.")
     table("As found to perf15b", base, current)
