@@ -3306,6 +3306,11 @@ struct Model::Impl {
         // Check the effective MTP and kernel support after the loader's fallbacks.
         // Chunked embeddings and Engram rows use their own double buffers.
         long_chunk16 = requested_long_chunk16(dc);
+        // Compact mode must run the *entire* normal 768 load through expert
+        // placement first, including its mapped hand-off and source buffers.
+        const char* compact = std::getenv("DS4_MI50_COMPACT16");
+        const bool defer_long16 = long_chunk16 == 3072 && compact && !std::strcmp(compact, "1");
+        if (defer_long16) long_chunk16 = 0;
         // the split: each layer's dense weights + its experts, the head on the last GPU
         for (Layer& l : L) {
             const std::string& P = l.name;
@@ -4159,6 +4164,8 @@ struct Model::Impl {
                 if (all_flow && std::getenv("DS4_CHUNK_MIN") == nullptr) chunk_min = kFlowChunkMin;
                 if (all_flow && !init_prompt_shadow(err)) return false;
             }
+            if (defer_long16 && !compact_chunks16())
+                std::fprintf(stderr, "ds4: MI50 compact16 unavailable, keeping chunks of %d\n", chunk);
             if (long_chunk16) {
                 if (L.front().prompt_slots == 0) {
                     std::fprintf(stderr, "ds4: no prompt reuse, keeping chunks of %d\n", chunk);
@@ -4400,40 +4407,77 @@ struct Model::Impl {
         return mb;
     }
     bool slab_auto_grew_ = false, slab_force_base_ = false;   // the automatic attention slab: grew this try / must not grow (it did not fit)
+    struct Compact16 {
+        uint8_t* extra = nullptr;
+        size_t bytes = 0;
+        bool spill = false, fits = false;
+    };
     // the chunk path's device buffers, laid out from base (nullptr: only their bytes counted): `part` 1 those of a fixed
     // size (the attention's and the indexer's slabs, the weights' FP16 reconstructions, Engram's slabs), 2 those of C rows
     // (a lending device's borrowed room: a short prompt borrows little), 3 both
-    size_t lay_chunk(Chunk& c, int C, uint8_t* base, int part = 3) const {
-        size_t off = 0;
-        auto put = [&](auto*& p, size_t n) {
+    size_t lay_chunk(Chunk& c, int C, uint8_t* base, int part = 3, Compact16* pack = nullptr) const {
+        // Only compact_chunks16 supplies a pack. Its views share storage in
+        // stream order on d.st. The ring on c.cs, hand-offs (h/pre/topk/cand),
+        // norm state, events and weight reconstructions stay independent.
+        struct Area { uint8_t* ptr = nullptr; size_t off = 0; };
+        Area main{base}, extra{pack ? pack->extra : nullptr}, index{extra.ptr};
+        Area proj, shared, routed, output, input, embedding, engram;
+        auto put = [&](auto*& p, size_t n, Area* view = nullptr) {
             using T = std::remove_reference_t<decltype(*p)>;
-            if (base != nullptr) p = (T*) (base + off);
-            off += align256(n * sizeof(T));
+            Area& a = pack && view ? *view : main;
+            if (base) p = (T*) (a.ptr + a.off);
+            a.off += align256(n * sizeof(T));
         };
         const size_t Z = (size_t) C, D = (size_t) g.dim, H = (size_t) g.hc, HD = (size_t) g.hd, A = (size_t) c.A,
                      AI = (size_t) c.AI, ss = (size_t) o.max_context + 64, HQ = (size_t) c.HQ, OG = (size_t) c.OG,
                      FF = (size_t) c.FF, ES = 256, cols = (size_t) (pk.eg_ngram - 1) * pk.eg_heads,
                      ehd = (size_t) pk.eg_hd;
         if (part & 1) {
-            put(c.q, A * HQ), put(c.o, A * HQ), put(c.o16, A * HQ), put(c.oa, A * OG * g.o_lora);
-            put(c.oa16, A * OG * g.o_lora), put(c.iq, AI * g.ix_heads * g.ix_hd), put(c.scores, AI * ss);
-            put(c.bm, AI * bm_stride()), put(c.bounds, 2048), put(c.w16, c.w16_elems);
+            put(c.q, A * HQ), put(c.o, A * HQ);
+            if (pack && base) {
+                output.ptr = input.ptr = embedding.ptr = engram.ptr = (uint8_t*) c.q;
+                proj.ptr = shared.ptr = (uint8_t*) c.o;
+            }
+            // After sparse_attn has read Q, the O -> O16 -> OA -> OA16
+            // projections need O but no longer need Q. During the earlier
+            // wide index_slab both Q and O are live, with scores in acc.
+            put(c.o16, A * HQ, &output), put(c.oa, A * OG * g.o_lora, &output);
+            put(c.oa16, A * OG * g.o_lora, &output), put(c.iq, AI * g.ix_heads * g.ix_hd, &index);
+            put(c.scores, AI * ss, &index), put(c.bm, AI * bm_stride(), &index);
+            put(c.bounds, 2048), put(c.w16, c.w16_elems);
             if (c.has_eg) put(c.eg_x, ES * cols * ehd), put(c.eg_x16, ES * cols * ehd), put(c.eg_kv, ES * (H + 1) * D);
         }
         if (part & 2) {
-            put(c.h, Z * H * D), put(c.x, Z * D), put(c.acc, Z * D), put(c.x16, Z * D), put(c.qr, Z * g.q_lora);
-            put(c.qr16, Z * g.q_lora), put(c.kvr, Z * HD), put(c.ckr, Z * HD), put(c.cgr, Z * HD);
-            put(c.latent, (Z + 2) * HD), put(c.lat16, (Z + 2) * HD), put(c.ikr, (Z + 2) * g.ix_hd);
-            put(c.ext, ((size_t) g.win + Z) * HD), put(c.iw, Z * 64), put(c.topk, Z * topk_stride());
+            // Embedding and Engram finish before x/x16. The last attention
+            // read of x16 is i_wproj, before the first index slab. proj
+            // ends at finish(ikr). ckr/latent may survive the entire index,
+            // so they have distinct space beside its scores until acc starts.
+            Area* keep = pack && pack->spill ? &extra : nullptr;
+            put(c.h, Z * H * D), put(c.x, Z * D, &input), put(c.acc, Z * D, &extra), put(c.x16, Z * D, &input);
+            put(c.qr, Z * g.q_lora, &proj), put(c.qr16, Z * g.q_lora, keep);
+            put(c.kvr, Z * HD, &proj), put(c.ckr, Z * HD, &index), put(c.cgr, Z * HD, &proj);
+            put(c.latent, (Z + 2) * HD, &index), put(c.lat16, (Z + 2) * HD, &proj), put(c.ikr, (Z + 2) * g.ix_hd, &proj);
+            put(c.ext, ((size_t) g.win + Z) * HD, keep), put(c.iw, Z * 64, &index), put(c.topk, Z * topk_stride());
             put(c.cand, Z * cand_stride()), put(c.mix, Z * 32), put(c.a_pre, Z * 8), put(c.a_post, Z * 8);
             put(c.a_comb, Z * 64), put(c.f_pre, Z * 8), put(c.f_post, Z * 8), put(c.f_comb, Z * 64), put(c.pre, Z * 8);
-            put(c.glog, Z * 1024), put(c.ridx, Z * kPicks), put(c.rw, Z * kPicks), put(c.row_tok, Z * kPicks);
-            put(c.pos, Z * kPicks), put(c.sg, Z * FF), put(c.su, Z * FF), put(c.sh16, Z * FF), put(c.h16, (Z + kH16Pad) * FF);
-            put(c.y, Z * D);
-            if (c.has_first) put(c.emb, Z * D);
-            if (c.has_eg) put(c.eg_rows, Z * cols * (ehd + ehd / 32));
+            // FFN rebuilds x/x16 and keeps both through the last routed
+            // set. Shared s2 consumes sh16 before the first gate/up. glog
+            // is kept apart even for the optional routing diagnostics.
+            put(c.glog, Z * 1024, &shared);
+            routed = shared;
+            put(c.ridx, Z * kPicks), put(c.rw, Z * kPicks), put(c.row_tok, Z * kPicks), put(c.pos, Z * kPicks);
+            put(c.sg, Z * FF, &shared), put(c.su, Z * FF, &shared), put(c.sh16, Z * FF, &shared);
+            put(c.h16, (Z + kH16Pad) * FF, &routed), put(c.y, Z * D, &routed);
+            if (c.has_first) put(c.emb, Z * D, &embedding);
+            if (c.has_eg) put(c.eg_rows, Z * cols * (ehd + ehd / 32), &engram);
         }
-        return off;
+        if (pack) {
+            pack->bytes = extra.off;
+            pack->fits = part == 3 && index.off <= Z * D * sizeof(float) &&
+                std::max({input.off, output.off, embedding.off, engram.off, proj.off, shared.off, routed.off}) <=
+                    A * HQ * sizeof(float);
+        }
+        return main.off;
     }
 
     // the default chunk where every GPU will lend the prompt path its room (a GGUF's in-place experts on the flow, each
@@ -4488,6 +4532,122 @@ struct Model::Impl {
         c.AI = std::max(32, std::min(128, (int) (((size_t) 64 << 20) / (((size_t) o.max_context + 64) * 4)) / 32 * 32));
         c.w16_elems = (size_t) 8 << 20;
     }
+    // Load only, before workers or warm-up. Leave the 768 allocation and
+    // every live pointer intact unless all four devices can grow together.
+    bool compact_chunks16() {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        constexpr int rows = 3072;
+        constexpr size_t mib = 1u << 20;
+        if (chunk != 768 || long_chunk16 || devs.size() != 4 || chunks.size() != 4 || groups.size() != 4 ||
+            L.empty() || !L.front().prompt_slots || g.hc != 4 || g.hd != 512 || g.q_lora != 1280 ||
+            g.o_lora != 1024 || g.ix_heads != 32 || g.ix_hd != 128 || g.win <= 0 || g.win > 4096 ||
+            topk_stride() > 2048 || cand_stride() > 2048 || o.max_context > 262144) return false;
+        // The default 1024-row fat workspace takes 73 MiB, the Q8
+        // scratch 72 MiB. Keep the vision tower's own larger floor on
+        // its device. Do not silently trade expert placement for memory.
+        const char* piece = std::getenv("DS4_FAT_PIECE");
+        if (piece && std::atoi(piece) > 1024) return false;
+        std::array<Compact16, 4> plan{};
+        std::array<size_t, 4> keep{}, available{};
+        auto room = [&](size_t i, size_t need) {
+            size_t total = 0;
+            if (cudaSetDevice(devs[i].id) != cudaSuccess || cudaMemGetInfo(&available[i], &total) != cudaSuccess) {
+                cudaGetLastError();
+                return false;
+            }
+            if (available[i] >= keep[i] + need) return true;
+            std::fprintf(stderr, "ds4: CUDA%d compact16: %zu bytes free, need %zu plus %zu for later allocations\n",
+                         devs[i].id, available[i], need, keep[i]);
+            return false;
+        };
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (!chunks[i] || groups[i].mem.size() != 1) return false;
+            Chunk& c = *chunks[i];
+            if (!c.flow || c.borrow || !c.own || c.C != chunk || c.A != 768 || c.HQ != 32768 ||
+                c.OG != 8 || c.FF != 2304) return false;
+            const size_t have = lay_chunk(c, chunk, nullptr);
+            Compact16& p = plan[i];
+            // Spill qr16/ext only if the original allocation cannot hold
+            // them. In particular the embedding device usually needs just acc.
+            if (lay_chunk(c, rows, nullptr, 3, &p) > have) {
+                p.spill = true;
+                if (lay_chunk(c, rows, nullptr, 3, &p) > have) return false;
+            }
+            if (!p.fits) return false;
+            keep[i] = 384 * mib;
+            if (vt.lazy() && vt.device() == devs[i].id)
+                keep[i] = std::max(keep[i], vt.device_bytes() + VisionTower::kLazyMargin * mib);
+            if (!room(i, p.bytes)) return false;
+        }
+
+        const size_t nh = host_allocs.size();
+        std::string err;
+        std::vector<std::function<void()>> publish;
+        // The original pinned buffers are still registered and unused.
+        // Stage their replacements separately so a late pin failure leaves
+        // the source slots and both hand-off slots at the ordinary sizes.
+        auto grow = [&](auto*& dst, size_t n, bool mapped) {
+            auto* next = dst;
+            auto it = std::find(host_allocs.begin(), host_allocs.begin() + nh, dst);
+            if (!dst || it == host_allocs.begin() + nh) return false;
+            const size_t index = (size_t) (it - host_allocs.begin());
+            if (!(mapped ? hmap(next, n, err) : halloc(next, n, err))) return false;
+            publish.emplace_back([this, index, slot = &dst, next] {
+                cudaFreeHost(*slot);
+                host_allocs[index] = next;
+                *slot = next;
+            });
+            return true;
+        };
+        auto cancel = [&] {
+            for (size_t i = 0; i < plan.size(); ++i) {
+                if (!plan[i].extra) continue;
+                Dev& d = devs[i];
+                cudaSetDevice(d.id);
+                cudaFree(d.allocs.back());
+                d.allocs.pop_back();
+                d.scratch -= plan[i].bytes;
+            }
+            while (host_allocs.size() > nh) {
+                cudaFreeHost(host_allocs.back());
+                host_allocs.pop_back();
+            }
+            cudaGetLastError();
+            long_chunk16 = 0;
+            if (!err.empty()) std::fprintf(stderr, "ds4: compact16: %s\n", err.c_str());
+            return false;
+        };
+        long_chunk16 = rows;   // size the new hand-offs and source slots
+        const size_t eg = (size_t) (pk.eg_ngram - 1) * pk.eg_heads * (pk.eg_hd + pk.eg_hd / 32);
+        for (Src& sr : srcs)
+            if (sr.remote)
+                for (auto& slot : sr.x_stage)
+                    if (!grow(slot, x_cap() * (ckv_rb() + ik_rb()), true)) return cancel();
+        for (size_t i = 0; i < plan.size(); ++i) {
+            Chunk& c = *chunks[i];
+            for (int sl = 0; sl < 2; ++sl)
+                if (!grow(c.hand[sl], chunk_hand_bytes(), true) ||
+                    (c.has_first && !grow(c.emb_host[sl], (size_t) rows * g.dim, false)) ||
+                    (c.has_eg && !grow(c.eg_host[sl], rows * pk.eg_layers * eg, false))) return cancel();
+            if (!dalloc(devs[i], plan[i].extra, plan[i].bytes, err)) return cancel();
+        }
+        for (size_t i = 0; i < plan.size(); ++i)
+            if (!room(i, 0)) return cancel();
+        for (auto& commit : publish) commit();
+        host_allocs.resize(nh);
+        for (size_t i = 0; i < plan.size(); ++i) {
+            Chunk& c = *chunks[i];
+            c.C = rows;
+            const size_t used = lay_chunk(c, rows, c.own, 3, &plan[i]);
+            std::fprintf(stderr, "ds4: CUDA%d compact16: %zu bytes in the original chunk, %zu extra after expert placement, "
+                                 "%zu free (floor %zu)\n", devs[i].id, used, plan[i].bytes, available[i], keep[i]);
+        }
+        return true;
+#else
+        return false;
+#endif
+    }
+
     int requested_long_chunk16(const char* dc) const {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
         const char* value = std::getenv("DS4_MI50_LONG_CHUNK16");
