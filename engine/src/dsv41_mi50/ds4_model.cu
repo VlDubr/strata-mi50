@@ -241,6 +241,30 @@ std::vector<std::vector<os::Core>> node_threads() {
 // anonymous memory on one NUMA node (node < 0: wherever the first touch puts it), transparent huge pages
 void* node_map(size_t bytes, int node, int n_nodes) { return os::anon_alloc(bytes, node, n_nodes); }
 void pin_self(int cpu) { os::pin_self(cpu); }
+
+// The service thread owns the first physical core. On a fixed single-node
+// physical-core lane its sibling is not a pool worker. Allow the scheduler
+// to use it when the primary logical CPU is busy with host work.
+static bool pin_service17(int cpu, int sibling, const char* mode) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (!mode || (std::strcmp(mode, "1") && std::strcmp(mode, "2")) ||
+        cpu < 0 || cpu >= CPU_SETSIZE || sibling < 0 || sibling >= CPU_SETSIZE || cpu == sibling)
+        return false;
+    cpu_set_t allowed, target;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof allowed, &allowed) ||
+        !CPU_ISSET(cpu, &allowed) || !CPU_ISSET(sibling, &allowed)) return false;
+    CPU_ZERO(&target);
+    if (mode[0] == '1') CPU_SET(cpu, &target);
+    CPU_SET(sibling, &target);
+    return sched_setaffinity(0, sizeof target, &target) == 0;
+#else
+    (void) cpu;
+    (void) sibling;
+    (void) mode;
+    return false;
+#endif
+}
 // the RAM this process can still get: MemAvailable, and below it the tightest cgroup v2 limit on the way to the root
 // (its limit less what is charged, the page cache counted as free: the kernel takes it back); ~0: not known
 uint64_t ram_avail() {
@@ -4243,8 +4267,16 @@ struct Model::Impl {
             ahead_rank.assign(L.size() * 1024, 0);
             ahead_for.assign(L.size(), 0);
             const int core = !cores.empty() && !cores[0].empty() ? cores[0][0] : -1;
-            service = std::thread([this, core] {
-                if (core >= 0) pin_self(core);
+            int sibling = -1;
+            if (o.cpu_threads > 0 && lane_name == "cores" && core_threads.size() == 1 &&
+                !core_threads.front().empty() && core_threads[0][0].cpus.size() == 2 &&
+                core_threads[0][0].cpus[0] == core) {
+                const int candidate = core_threads[0][0].cpus[1];
+                if (std::find(cores[0].begin(), cores[0].end(), candidate) == cores[0].end())
+                    sibling = candidate;
+            }
+            service = std::thread([this, core, sibling] {
+                if (core >= 0 && !pin_service17(core, sibling, std::getenv("DS4_MI50_LANE17"))) pin_self(core);
                 serve_lane();
             });
             if (ahead_mode.load(std::memory_order_relaxed) > 0) pf_th = std::thread([this] { prefetch_loop(); });
