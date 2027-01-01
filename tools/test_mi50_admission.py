@@ -40,6 +40,7 @@ def harness():
 MODEL = r'''
 #include "ds4_evt.hpp"
 #include "ds4_marks.hpp"
+#include "ds4_save16.hpp"
 #include "ds4_pick_rule.hpp"
 #include "ds4_model.hpp"
 #include <atomic>
@@ -230,6 +231,7 @@ int main(int argc, char** argv) {
     Model m{in, argv[1]};
     std::vector<Pic> held;
     constexpr int slot_max = 4;
+    strata::ds4::save16::Spill spill;
     constexpr size_t slot_min = 1024;
     // Only admission advances this clock. Engine::pump still times out when idle.
     double clock_ms = 0;

@@ -977,16 +977,29 @@ constexpr int kLightMaxExp = 512;   // a set's experts at most (the scratch: kLi
 
 // grid (k / 32 / 8, n_exp kLightRows): the light experts' rows of k values (gate / up: F32 x[idx[lr]]; down: F16 h[lr],
 // ldx apart) -> int8 q[e kLightRows + i][k], scales d[..][k / 32]
+template<bool Compact>
 __global__ void __launch_bounds__(kThreads) light_q8_kernel(const float* __restrict__ xf, const uint16_t* __restrict__ xh,
                                                            const int* __restrict__ idx, int ldx, int k,
-                                                           const int* __restrict__ bounds, int row0,
+                                                           const int* __restrict__ bounds, int row0, int q0,
                                                            int8_t* __restrict__ q, float* __restrict__ d) {
-    const int e = blockIdx.y / kLightRows, i = blockIdx.y % kLightRows;
-    const int rows = bounds[e + 1] - bounds[e];
     const int b = blockIdx.x * kWarps + (threadIdx.x >> 5), lane = threadIdx.x & 31;
-    if (i >= rows || rows > kLightRows || b * 32 >= k) return;
-    const int lr = bounds[e] - row0 + i;
-    const size_t at = (size_t) b * 32 + lane, qr = (size_t) blockIdx.y;
+    if (b * 32 >= k) return;
+    int lr;
+    size_t qr;
+    if constexpr (Compact) {
+        // The metadata packs (absolute scratch row, sorted input row).
+        // Rebase both exactly as the regular grid does for this set.
+        const unsigned entry = bounds[blockIdx.y];
+        lr = (int) (entry & 65535) - row0;
+        qr = (entry >> 16) - q0;
+    } else {
+        const int e = blockIdx.y / kLightRows, i = blockIdx.y % kLightRows;
+        const int rows = bounds[e + 1] - bounds[e];
+        if (i >= rows || rows > kLightRows) return;
+        lr = bounds[e] - row0 + i;
+        qr = blockIdx.y;
+    }
+    const size_t at = (size_t) b * 32 + lane;
     const float v = xf != nullptr ? xf[(size_t) idx[lr] * ldx + at] : __half2float(__ushort_as_half(xh[(size_t) lr * ldx + at]));
     float am = fabsf(v);
 #pragma unroll
@@ -1416,13 +1429,18 @@ void launch_light(const SetArgs& a, const LightBuf& b, cudaStream_t s) {
         else strata_ds4_launch(light_kernel_rows<T, kLightRows, GU>, grid, kThreads, 0, s, a, b.q, b.d);
     }
 }
-bool light_set(const SetArgs& a, bool gu, cudaStream_t s) {
+bool light_set(const SetArgs& a, bool gu, cudaStream_t s, prompt::Light16View light) {
+    if (light.rows && !light.count) return true;
     const int K = gu ? a.n_embd : a.n_ff;
     LightBuf* b = light_buf(s, K);
     if (b == nullptr) return false;
-    const dim3 gq((unsigned) ((K / 32 + kWarps - 1) / kWarps), (unsigned) (a.n_exp * kLightRows));
-    strata_ds4_launch(light_q8_kernel, gq, kThreads, 0, s, gu ? a.xf : nullptr, gu ? nullptr : a.xh, a.idx, a.ldx, K, a.bounds,
-                                            a.row0, b->q, b->d);
+    const dim3 gq((unsigned) ((K / 32 + kWarps - 1) / kWarps), (unsigned) (light.rows ? light.count : a.n_exp * kLightRows));
+    if (light.rows)
+        strata_ds4_launch(light_q8_kernel<true>, gq, kThreads, 0, s, gu ? a.xf : nullptr, gu ? nullptr : a.xh,
+                          a.idx, a.ldx, K, light.rows, a.row0, light.q0, b->q, b->d);
+    else
+        strata_ds4_launch(light_q8_kernel<false>, gq, kThreads, 0, s, gu ? a.xf : nullptr, gu ? nullptr : a.xh,
+                          a.idx, a.ldx, K, a.bounds, a.row0, 0, b->q, b->d);
     if (gu) {
         if (a.tg == kMXFP4) {
             launch_light<kMXFP4, true>(a, *b, s);
@@ -1795,15 +1813,15 @@ bool down(const Args& a, int groups, int ne_max, cudaStream_t s) {
     return true;
 }
 
-bool light_gate_up(const SetArgs& a, cudaStream_t s) {
+bool light_gate_up(const SetArgs& a, cudaStream_t s, prompt::Light16View light) {
     if (is_tq(a.tg)) return false;   // (the trellis sets take the tiles for every expert)
     if (a.n_exp > kLightMaxExp || !light_on() || a.n_embd % 256 != 0 || a.n_ff % 256 != 0) return false;
-    return light_set(a, true, s);
+    return light_set(a, true, s, light);
 }
-bool light_down(const SetArgs& a, cudaStream_t s) {
+bool light_down(const SetArgs& a, cudaStream_t s, prompt::Light16View light) {
     if (is_tq(a.td)) return false;
     if (a.n_exp > kLightMaxExp || !light_on() || a.n_embd % 256 != 0 || a.n_ff % 256 != 0) return false;
-    return light_set(a, false, s);
+    return light_set(a, false, s, light);
 }
 
 bool hipk_force(int mode) {
@@ -1823,7 +1841,7 @@ long long hipk_launches() {
 #endif
 }
 
-bool set_gate_up(const SetArgs& a, cudaStream_t s) {
+bool set_gate_up(const SetArgs& a, cudaStream_t s, prompt::Light16View light) {
 #if defined(STRATA_METAL)
     if (a.hbounds != nullptr && ::strata::dsv41::metal_host::iq_set_gu(a.wbase, a.stride, a.tr, a.hbounds, a.n_exp, a.total_rows, a.n_embd, a.n_ff, a.limit, a.xf, a.ldx, a.idx, a.h, a.ldo, a.tg, a.td))
         return true;
@@ -1831,7 +1849,7 @@ bool set_gate_up(const SetArgs& a, cudaStream_t s) {
     if (is_tq(a.tg)) return tq::set_gate_up(a, s);
     if (a.n_embd % 256 != 0 || a.n_ff % BN != 0) return false;
     SetArgs t = a;
-    if (light_gate_up(a, s)) {   // the experts of a few rows; the tiles the others
+    if (light_gate_up(a, s, light)) {   // the experts of a few rows; the tiles the others
         if (a.max_rows <= kLightRows) return true;
         t.skip_le = kLightRows;
     }
@@ -1842,7 +1860,7 @@ bool set_gate_up(const SetArgs& a, cudaStream_t s) {
     return true;
 }
 
-bool set_down(const SetArgs& a, cudaStream_t s) {
+bool set_down(const SetArgs& a, cudaStream_t s, prompt::Light16View light) {
 #if defined(STRATA_METAL)
     if (a.hbounds != nullptr && ::strata::dsv41::metal_host::iq_set_dn(a.wbase, a.stride, a.tr, a.hbounds, a.n_exp, a.total_rows, a.n_embd, a.n_ff, a.limit, a.xh, a.ldx, a.y, a.ldo, a.tg, a.td))
         return true;
@@ -1850,7 +1868,7 @@ bool set_down(const SetArgs& a, cudaStream_t s) {
     if (is_tq(a.td)) return tq::set_down(a, s);
     if (a.n_ff % 256 != 0 || a.n_embd % BN != 0) return false;
     SetArgs t = a;
-    if (light_down(a, s)) {
+    if (light_down(a, s, light)) {
         if (a.max_rows <= kLightRows) return true;
         t.skip_le = kLightRows;
     }

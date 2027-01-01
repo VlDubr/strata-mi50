@@ -22,6 +22,7 @@
 #include "ds4_placement.hpp"
 #include "ds4_lane_sum.hpp"
 #include "ds4_prompt_reuse.hpp"
+#include "ds4_prompt_meta16.hpp"
 #include "ds4_prompt_gate.hpp"
 #include "ds4_engram_io.hpp"
 
@@ -872,6 +873,12 @@ struct Chunk {
     int bc_n = 0, bc_w = 0;                  // a batch's compacted bounds: bc_n regions of bc_w, by batch count
     int *bc_pin = nullptr, *bc_dev = nullptr;
     uint64_t n_batch = 0;
+    bool meta16 = false;
+    bool light16 = false;
+    prompt::Light16Map light_map;
+    unsigned meta_samples = 0;
+    uint64_t light_rows = 0, light_padded = 0;
+    uint64_t meta_copies = 0, meta_batches = 0, meta_slots = 0, meta_layers = 0;
     double wait_ms = 0;                      // the compute waiting for a read
     // (DS4_PROF: where copy_ahead's time goes - the host staging copy, the DMA issues, the waits for a slot)
     double dbg_stage_ms = 0, dbg_dma_ms = 0, dbg_evt_ms = 0;
@@ -948,6 +955,7 @@ struct Layer {
     // experts, which a chunk streams in that order) - pinned on member 0, a device copy on each member
     int* vs_pin = nullptr;
     int* vs_dev = nullptr;
+    std::vector<int> vs_last;
     std::vector<int> host_list;
     std::string name;         // "layers.N." or, for the DSpark drafter's blocks, "mtp.N."
     int n_exp = 0, k_exp = 0; // routed experts, and how many a token takes (the drafter's: 128, 3)
@@ -5508,6 +5516,19 @@ struct Model::Impl {
         const size_t R = (size_t) c.ring_n, bmax = std::max<size_t>(1, R / 2);
         size_t last_release = 0;
         int v_done = 0;
+        // The bounds event for this layer completed after all the preceding
+        // layer's metadata reads on d.st. Both bc buffers can be reused now.
+        // The ring itself still rotates and observes every fill/free fence.
+        prompt::LayerMeta meta;
+        const bool packed = c.meta16 && meta.pack(c.bc_pin, (size_t) c.bc_w * c.bc_n, b, lb, n_lay,
+                                c.ring, R, c.ring_stride, [&](size_t i) -> const Chunk::Item& { return fit(c, i); });
+        c.light_map.rows = nullptr;
+        if (packed && c.bc_pin[n_lay] > c.bc_pin[0]) {
+            if (c.light16)
+                c.light_map.append(meta, c.bc_pin, c.bc_dev, (size_t) c.bc_w * c.bc_n, b, L0.pv_n, n_lay);
+            CK(cudaMemcpyAsync(c.bc_dev, c.bc_pin, meta.words * sizeof(int), cudaMemcpyHostToDevice, s));
+            ++c.meta_copies;
+        }
         while (c.n_comp < le) {
             // a batch's bounds are fixed by the stream alone (bmax items, never across the ring's end), never by what
             // has landed: the experts' outputs are summed batch after batch (the VRAM ones' shares between them), so
@@ -5526,13 +5547,16 @@ struct Model::Impl {
                 continue;
             }
             const int n = (int) (i1 - i0);
-            int* bc = c.bc_pin + (size_t) (c.n_batch % (uint64_t) c.bc_n) * c.bc_w;
-            int* bcd = c.bc_dev + (size_t) (c.n_batch % (uint64_t) c.bc_n) * c.bc_w;
+            const size_t offset = packed ? i0 - lb : (size_t) (c.n_batch % (uint64_t) c.bc_n) * c.bc_w;
+            int* bc = c.bc_pin + offset;
+            int* bcd = c.bc_dev + offset;
             ++c.n_batch;
             // (the items' virtual slots ascend and the slots between them have no rows: their bounds side by side)
-            for (int m = 0; m < n; ++m) bc[m] = b[(size_t) fit(c, i0 + (size_t) m).v];
             const auto& last_item = fit(c, i1 - 1);
-            bc[n] = b[(size_t) last_item.v + 1];
+            if (!packed) {
+                for (int m = 0; m < n; ++m) bc[m] = b[(size_t) fit(c, i0 + (size_t) m).v];
+                bc[n] = b[(size_t) last_item.v + 1];
+            }
             if (bc[n] > bc[0]) {
                 if (!last_item.resident_batch) CK(cudaStreamWaitEvent(s, c.ring_fill[(i1 - 1) % R], 0));
                 if (c.trace_fences) {
@@ -5542,7 +5566,18 @@ struct Model::Impl {
                 const uint8_t* base = c.ring + (i0 % R) * c.ring_stride;
                 const uint8_t **host = nullptr, **device = nullptr;
                 size_t bytes = (size_t) (n + 1) * sizeof(int);
-                if (c.prompt_direct && c.reuse_enabled && L0.prompt_slots) {
+                if (packed) {
+                    ++c.meta_batches;
+                    if (meta.pointer_offset) {
+                        auto ptrs = reinterpret_cast<const uint8_t**>(c.bc_pin + meta.pointer_offset);
+                        for (int m = 0; m < n; ++m) {
+                            if (ptrs[offset + m] == base + (size_t) m * c.ring_stride) continue;
+                            host = ptrs + offset;
+                            device = reinterpret_cast<const uint8_t**>(c.bc_dev + meta.pointer_offset) + offset;
+                            break;
+                        }
+                    }
+                } else if (c.prompt_direct && c.reuse_enabled && L0.prompt_slots) {
                     // Keep the original bounds, batch boundaries and accumulation order.
                     // Only mixed batches need the address array in the same DMA as bc.
                     const int off = (n + 2) & ~1;
@@ -5561,7 +5596,7 @@ struct Model::Impl {
                         host[m] = p;
                     }
                 }
-                CK(cudaMemcpyAsync(bcd, bc, bytes, cudaMemcpyHostToDevice, s));
+                if (!packed) CK(cudaMemcpyAsync(bcd, bc, bytes, cudaMemcpyHostToDevice, s));
                 if (!run_set(d, c, L0, base, 0, c.ring_stride, bcd, bc, 0, n, T, err, host, device))
                     return false;
             }
@@ -5682,13 +5717,23 @@ struct Model::Impl {
                 }
                 if (sa.lay.fmt == gg::kFmtMXFP4) {
                     const auto* blobs = device ? device + i0 : nullptr;
-                    gg::set_gate_up(sa, c.x, D, c.row_tok + a, c.h16, FF, d.st, blobs);
+                    prompt::Light16View light;
+                    if (c.flow && c.light_map.rows) {
+                        const int first = d_bounds == c.bounds ? 0 : c.light_map.resident + (int) (b - c.bc_pin);
+                        light = c.light_map.slice(first + i0, first + j);
+                        if (light.rows && sa.max_rows > 0) {
+                            // Counts refer to one projection, before the device-specific dispatch.
+                            c.light_rows += light.count;
+                            c.light_padded += 16 * sa.n_exp;
+                        }
+                    }
+                    gg::set_gate_up(sa, c.x, D, c.row_tok + a, c.h16, FF, d.st, blobs, light);
                     for (const int i : fat)
                         if (!fat_gate_up(c, sa, host ? host[i] : sa.wbase + (size_t) (i - i0) * stride, b[i], b[i + 1] - b[i], a, D, FF,
                                          d.st, err))
                             return false;
                     if (ekp) cudaEventRecord(ek.e1, d.st);
-                    gg::set_down(sa, c.h16, FF, c.y, D, d.st, blobs);
+                    gg::set_down(sa, c.h16, FF, c.y, D, d.st, blobs, light);
                     for (const int i : fat)
                         if (!fat_down(c, sa, host ? host[i] : sa.wbase + (size_t) (i - i0) * stride, b[i] - a, b[i + 1] - b[i], D, FF,
                                       d.st, err))
@@ -13060,13 +13105,16 @@ struct Model::Impl {
         if (dump_l != nullptr && mi == 0) dump_layer(d, c.h, 1000 + l.il, p0, T);   // (after the attention, as the window path)
         prof_mark(d, 1);
         // the MoE
+        // The attention has already consumed c.pre on this stream. The next
+        // layer needs the FFN split in that same buffer.
+        float* const next_pre = c.meta16 && d.direct_pre ? c.pre : c.f_pre;
 #if defined(STRATA_METAL)
         // the FFN half of the same fusion: mix and split in one dispatch
         hc_mix_split(c.h, l.hcf_fn, g.hc * g.dim, (2 + g.hc) * g.hc, T, g.eps, c.mix, l.hcf_scale, l.hcf_base, H,
                      g.sinkhorn, g.hc_eps, c.f_pre, c.f_post, c.f_comb, s);
 #else
         if (!hc_mix_chunk(d, c, c.h, l.hcf_fn, T, c.mix, err)) return false;
-        hc_split(c.mix, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps, T, c.f_pre, c.f_post, c.f_comb, s);
+        hc_split(c.mix, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps, T, next_pre, c.f_post, c.f_comb, s);
 #endif
         hc_pre_norm(c.h, c.a_pre, l.ffn_norm, D, H, T, g.eps, c.x, s);
         x3::rows_f16(c.x, D, nullptr, T, D, c.x16, s);
@@ -13085,7 +13133,14 @@ struct Model::Impl {
                   b_bos, has_bos ? &bb : nullptr);
         }
         const int n_vs = L0.pv_n + (int) L0.host_list.size();
-        CK(cudaMemcpyAsync(l.vs_dev, l.vs_pin, (size_t) l.n_exp * 4, cudaMemcpyHostToDevice, s));   // (this member's)
+        if (!c.meta16 || wp.k == 0 || !prompt::same_slots(l.vs_last, l.vs_pin, l.n_exp)) {
+            CK(cudaMemcpyAsync(l.vs_dev, l.vs_pin, (size_t) l.n_exp * 4, cudaMemcpyHostToDevice, s));
+            if (c.meta16) {
+                l.vs_last.assign(l.vs_pin, l.vs_pin + l.n_exp);
+                ++c.meta_slots;
+            }
+        }
+        if (c.meta16) ++c.meta_layers;
         moe_sort(c.ridx, T, l.k_exp, l.vs_dev, n_vs, c.bounds, c.row_tok, c.pos, s);
         CK(cudaMemcpyAsync(c.bounds_pin, c.bounds, (size_t) (n_vs + 1) * 4, cudaMemcpyDeviceToHost, s));
         // Only the bounds are needed by flow_rest. Keep the shared GEMMs in
@@ -13208,7 +13263,7 @@ struct Model::Impl {
             if (!flow_layer(d, c, L0, mi, wp.k, T, b, err)) return false;
             if (nm > 1) allreduce(c.acc, T * D, ab, mi, ++c.arb_seq, d.xcnt, s);
             hc_post_inplace(c.acc, c.h, c.f_post, c.f_comb, D, H, T, s);
-            CK(cudaMemcpyAsync(c.pre, c.f_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
+            if (next_pre != c.pre) CK(cudaMemcpyAsync(c.pre, next_pre, (size_t) T * 8 * 4, cudaMemcpyDeviceToDevice, s));
             prof_mark(d, 3);
             return true;
         }
@@ -13539,6 +13594,14 @@ struct Model::Impl {
                                                                         : 0;   // (Strata: off until measured - Maya's 1024 on one GPU)
             int run_n = 0;
             for (int t : run.T) run_n += t;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            c.meta16 = c.flow15 && c.reuse_enabled && run_n >= 32768 && env_tri("DS4_MI50_META16") == 1;
+            c.light16 = c.meta16 && env_tri("DS4_MI50_LIGHT16") == 1;
+            if (c.meta16) {
+                c.meta_copies = c.meta_batches = c.meta_slots = c.meta_layers = 0;
+                c.light_rows = c.light_padded = 0;
+            }
+#endif
             c.buffered = run_n <= buf_max;
             if (!c.fl_layers.empty()) {
                 flow_spec(c, 0, c.fl_layers[0], run.T[0]);
@@ -13739,6 +13802,13 @@ struct Model::Impl {
             }
         }
 #if defined(STRATA_EXPERIMENTAL_GFX906)
+        if (c.meta16 && c.meta_samples < 4 && env_tri("DS4_MI50_META16_CHECK") == 1) {
+            std::fprintf(stderr, "ds4 meta16 sample=%u device=%d chunks=%d bounds=%llu/%llu slots=%llu/%llu light=%llu/%llu\n",
+                         ++c.meta_samples, d.id, nk, (unsigned long long) c.meta_copies,
+                         (unsigned long long) c.meta_batches, (unsigned long long) c.meta_slots,
+                         (unsigned long long) c.meta_layers, (unsigned long long) c.light_rows,
+                         (unsigned long long) c.light_padded);
+        }
         if (c.flow && c.trace_fences && !std::getenv("DS4_FLOW_STATS")) {
             std::fprintf(stderr, "ds4 flow15 sample=%u device=%d start=%lld chunks=%d H2D=%llu hits=%llu fills=%llu\n",
                          ++c.fence_samples, d.id, (long long) run.p0.front(), nk,

@@ -12,6 +12,7 @@
 // entry gets the token path's bits (the same kernel, the same order).
 #pragma once
 
+#include "ds4_prompt_meta16.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cuda_runtime.h>
@@ -104,8 +105,8 @@ struct SetArgs {
     int total_rows = 0;             // the set's rows in all
 #endif
 };
-bool set_gate_up(const SetArgs& a, cudaStream_t s);
-bool set_down(const SetArgs& a, cudaStream_t s);
+bool set_gate_up(const SetArgs& a, cudaStream_t s, prompt::Light16View light = {});
+bool set_down(const SetArgs& a, cudaStream_t s, prompt::Light16View light = {});
 /// Test hooks for the matrix-core (HIP gfx11 / gfx12) prompt tiles: hipk_force(-1 default rules, 0 scalar tiles, 1 matrix-core tiles) and the
 /// count of matrix-core launches so far (both do nothing / return -1 where there are no such tiles; hipk_force returns whether this device has them)
 bool hipk_force(int mode);
@@ -123,8 +124,8 @@ void swiglu_f16(const float* gu, int ld, int n, int ff, float limit, uint16_t* h
 /// The light form alone (the set's experts of at most 16 rows; the others untouched), for any of these types and MXFP4
 /// (tg / td 39: ds4_gguf.cu's experts): false (nothing launched) when it is switched off - the caller's tiles take every
 /// expert then; true: they take those of more rows (skip_le 16).
-bool light_gate_up(const SetArgs& a, cudaStream_t s);
-bool light_down(const SetArgs& a, cudaStream_t s);
+bool light_gate_up(const SetArgs& a, cudaStream_t s, prompt::Light16View light = {});
+bool light_down(const SetArgs& a, cudaStream_t s, prompt::Light16View light = {});
 
 /// GEMV jobs on such matrices (an expert's views on the host-routed path): y[c][r] = alpha (row r . x_c) + bias[r] for
 /// ncol activations, x as int8 rows (xq + c k, scales xd + c k / 32).

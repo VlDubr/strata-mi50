@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Exercise the MI50 replay spill using production slot admission and a blocked file writer."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+CXX = os.environ.get('CXX', 'c++')
+SRC = Path(__file__).resolve().parents[1] / 'engine/src/dsv41_mi50'
+
+
+def harness():
+    source = (SRC / 'ds4_main.cpp').read_text(encoding='utf-8')
+
+    def between(first, after):
+        start = source.index(first)
+        return source[start:source.index(after, start)]
+
+    return (TEST.replace('@SLOTS@', between('struct Slot {', 'const std::string slot_identity ='))
+            .replace('@PUT@', between('strata::ds4::save16::Spill spill;', 'const auto slot_take ='))
+            .replace('@TAKE@', between('const auto slot_take =', 'const size_t best = order[picked]')))
+
+
+TEST = r'''
+#include "ds4_save16.hpp"
+#include "ds4_slotmeta.hpp"
+#include <cassert>
+#include <memory>
+#include <stdexcept>
+#include <thread>
+
+struct Model {
+    std::vector<int32_t> ids{9, 8, 7, 6};
+    const auto& tokens() const { return ids; }
+    std::vector<int64_t> check_positions() const { return {2}; }
+    uint64_t slot_save(std::vector<uint8_t>& out, std::string&) { out.push_back(1); return 1; }
+};
+
+void exercise(bool save16, long long owner) {
+    Model m;
+    @SLOTS@
+    (void) slot_seq;
+    const int slot_max = 2;
+    const size_t slot_min = 2;
+    std::filesystem::path slot_dir;
+    std::string message;
+    auto note = [&](const std::string& msg) { message = msg; };
+    auto gb = [](uint64_t) { return std::string("test"); };
+    auto slot_count = [&](int& ram, int& disk) {
+        for (auto& s : slots) ++(s.data ? ram : disk);
+    };
+    auto slot_drop = [&](size_t i) { slots.erase(slots.begin() + i); };
+    for (int id : {1, 2})
+        slots.push_back({{id}, "", 1, ++slot_clock, std::make_shared<std::vector<uint8_t>>(1), {}, {}});
+    std::swap(slots[0], slots[1]);
+    std::promise<void> started, release;
+    auto gate = release.get_future();
+    const auto engine = std::this_thread::get_id();
+    const bool background = save16 && owner >= 0;
+    int writes = 0;
+    auto slot_write_file = [&](size_t i) {
+        assert((engine != std::this_thread::get_id()) == background);
+        assert(i == 1 && slots[i].tokens[0] == 1 && slots.size() == 3);
+        if (background) {
+            started.set_value();
+            gate.wait();
+        }
+        ++writes;
+        slots[i].data.reset();
+        return true;
+    };
+    @PUT@
+    @TAKE@
+        return len;
+    };
+    slot_put("", owner);
+    bool whole = true;
+    if (background) {
+        started.get_future().wait();
+        assert(message.find("SSD spill pending") != std::string::npos);
+        // No slot list access or join while this request can restore in place.
+        assert(slot_take({9, 8, 7}, 2, whole) == 0 && !whole);
+        assert(!spill.start(8, 1, slot_write_file));
+        spill.finish(owner + 1);
+        release.set_value();
+    }
+    assert(slot_take({9, 8, 7}, 1, whole) == 2);
+    assert(writes == 1 && !slots[1].data);
+    // An identical snapshot supersedes the last RAM copy without another spill.
+    slot_put("", owner);
+    spill.finish(owner);
+    assert(slots.size() == 3 && writes == 1);
+    // Both operations must surface a previous worker error before
+    // scanning or modifying the list, even if the task is already done.
+    auto error = [](size_t) -> bool { throw std::runtime_error("spill"); };
+    assert(spill.start(9, 1, error));
+    try { slot_take({9, 8, 7}, 1, whole); assert(false); } catch (const std::runtime_error&) {}
+    assert(spill.start(9, 1, error));
+    try { slot_put(""); assert(false); } catch (const std::runtime_error&) {}
+}
+
+int main() {
+    using namespace strata::ds4::save16;
+    assert(replay(true, true, 3401, 3401, 3400));
+    assert(!replay(false, true, 3401, 3401, 3400));
+    assert(!replay(true, false, 3401, 3401, 3400));
+    assert(!replay(true, true, 3401, 3400, 3400));
+    assert(!replay(true, true, 3401, 3401, 2889));
+    assert(!replay(true, true, 3401, 3401, -1));
+    assert(!replay(true, true, 0, 0, -1));
+    exercise(false, 1);
+    exercise(true, -1);
+    exercise(true, 42);
+
+    int calls = 0;
+    Spill spill;
+    struct LaunchFailure {
+        LaunchFailure() = default;
+        LaunchFailure(const LaunchFailure&) { throw std::bad_alloc(); }
+        bool operator()(size_t) const { assert(false); return false; }
+    };
+    assert(!spill.start(1, 0, LaunchFailure{}));
+    assert(spill.start(1, 4, [&](size_t i) { assert(i == 4); ++calls; return false; }));
+    spill.finish(1);
+    assert(calls == 1);
+    assert(spill.start(2, 0, [&](size_t) -> bool { ++calls; throw std::runtime_error("worker"); }));
+    try { spill.drain(); assert(false); } catch (const std::runtime_error&) {}
+    spill.drain();
+    assert(calls == 2);
+    {
+        Spill unwind;
+        assert(unwind.start(1, 0, [&](size_t) { ++calls; return true; }));
+    }
+    assert(calls == 3);
+}
+'''
+
+
+@unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
+class Save16Test(unittest.TestCase):
+    def test_replay_and_eviction(self):
+        flags = ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-pthread', '-I', str(SRC)]
+        if os.environ.get('UBSAN') == '1':
+            flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
+        with tempfile.TemporaryDirectory(prefix='strata-spill-') as tmp:
+            binary = Path(tmp) / 'spill'
+            subprocess.run([CXX, *flags, '-x', 'c++', '-', '-o', str(binary)],
+                           input=harness(), text=True, check=True)
+            subprocess.run([str(binary)], cwd=tmp, timeout=15, check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

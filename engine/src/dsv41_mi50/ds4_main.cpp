@@ -37,6 +37,7 @@
 #include "strata/platform/io_priority.hpp"
 #include "ds4_packinfo.hpp"
 #include "ds4_slotmeta.hpp"
+#include "ds4_save16.hpp"
 #ifdef STRATA_ENABLE_MFLASHKV
 #include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
 #endif
@@ -985,11 +986,22 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         slot_trim(path);   // (the folder over its cap: the least recently used conversation goes, not this one)
         return true;
     };
+    // Only the file-backed SSD writer works entirely on the host. A raw
+    // transport can use GPU resources, and ordinary folder writes emit NOTE.
+#if defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_ENABLE_MFLASHKV)
+    const char* save_flag = std::getenv("DS4_MI50_SAVE16");
+    const bool save16 = save_flag && !std::strcmp(save_flag, "1") && m.seq_count() > 1 &&
+                        kv_store && kv_store->transport() == strata::core::MFlashTransport::FileDirect;
+#else
+    const bool save16 = false;
+#endif
+    strata::ds4::save16::Spill spill;
     // the conversation in the model into a slot (the state is lost otherwise: another one takes the model)
-    const auto slot_put = [&](const char* why) {
+    const auto slot_put = [&](const char* why, long long async_owner = -1) {
         if (slot_max <= 0) return;
         const std::vector<int32_t>& t = m.tokens();
         if (t.size() < slot_min) return;   // (a fresh engine's 0-token state is no conversation: nothing to set aside)
+        spill.drain();   // before allocating a new snapshot or touching the slot list
         const auto t0 = std::chrono::steady_clock::now();
         auto buf = std::make_shared<std::vector<uint8_t>>();
         std::string e;
@@ -1014,6 +1026,16 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             for (size_t i = 0; i < slots.size(); ++i)
                 if (slots[i].data && (lru == SIZE_MAX || slots[i].used < slots[lru].used)) lru = i;
             if (lru == SIZE_MAX) break;
+            // Same peak as a synchronous spill: at most one slot over the
+            // cap. The worker owns the list now, including all its indices.
+            if (save16 && ram - 1 == slot_max && spill.start(async_owner, lru, slot_write_file)) {
+                char msg[192];
+                std::snprintf(msg, sizeof msg, "saved a %zu-token conversation (%s in RAM in %.3f s), SSD spill pending",
+                              t.size(), gb(bytes).c_str(),
+                              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+                note(msg);
+                return;
+            }
             slot_write_file(lru);   // (a failed write consumes the slot, so every pass - written or dropped - is
         }                           //  one RAM slot fewer: the loop is bounded and never spins)
         int ram = 0, disk = 0;
@@ -1032,7 +1054,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // position before it, the anchor where its run of continued prompts began).
     const auto slot_take = [&](const std::vector<int>& prompt, size_t floor, bool& whole) -> size_t {
         whole = false;
-        if (slot_max <= 0 || prompt.size() < 2) return 0;
+        // slotmeta::pick must beat floor and cannot cover the final token.
+        // A replay at that bound needs no list access while its LRU spills.
+        if (slot_max <= 0 || prompt.size() < 2 || floor >= prompt.size() - 1) return 0;
+        spill.drain();
         std::vector<size_t> order;
         order.reserve(slots.size());
         for (size_t i = 0; i < slots.size(); ++i)
@@ -1580,9 +1605,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             // CONVERSATION SLOTS: this prompt does not continue the conversation in the model - that one is set aside
             // first (another one takes the model, and its state is lost otherwise), then the kept conversation this
             // prompt does continue is taken back - if it goes further back than the checkpoints the state itself holds
-            if (held.empty()) slot_put("");
             const int64_t limit = (int64_t) std::min(c, r.ids.size() - 1);
             const int64_t rs = m.restorable(limit);
+            if (held.empty()) {
+                const bool replay = strata::ds4::save16::replay(save16, !geni && pics.empty(), r.ids.size(), c, rs);
+                slot_put("", replay ? r.rid : -1);
+            }
             bool whole = false;
             // (a kept shared start, when it covers more than the state itself can go back to; a kept conversation only
             //  when it covers more than either)
@@ -1603,6 +1631,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         }
         if (took || from == 0) held.clear();   // (a slot is text only: the state that comes back holds no pictures)
         if ((int64_t) r.ids.size() + std::max(0LL, r.max_new) > m.max_context()) {
+            spill.finish(r.rid);
             std::printf("ERR%s the prompt (%zu tokens) and max_new %lld are more than the context %lld\n", tag.c_str(),
                         r.ids.size(), r.max_new, (long long) m.max_context());
             std::fflush(stdout);
@@ -1710,6 +1739,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     const auto finish_read = [&](const Req& r, const std::string& tag, const Prompt& P, bool ok,
                                  bool stopped, const std::string& err) {
         m.set_images({});
+        if (!ok || stopped) spill.finish(r.rid);
         if (inject_fatal_now()) die_gpu_fatal("injected (DS4_INJECT_FATAL): an illegal memory access was encountered");
         if (!ok && gpu_fatal_text(err)) die_gpu_fatal(err);
         if (stopped) {
@@ -2146,6 +2176,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             in.forget(a.r.rid);
         };
         const auto finish_act = [&](Act& a) {
+            spill.finish(a.r.rid);   // no successful DONE before this request's eviction has completed
             const double t2 = now_ms();
             if (std::getenv("DS4_REQ_STATS") != nullptr) {   // what a request's rounds cost
                 static strata::ds4::Stats p;
@@ -3012,6 +3043,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     }
     // the engine ends (QUIT or the end of its input): the conversation in the model is set aside, and every one in
     // RAM is written to the folder, so the next run reads on from them
+    spill.drain();   // reclaim the slot list before the shutdown flush and store close
     if (slot_max > 0) {
         if (held.empty()) slot_put(" as the engine ended");
         size_t written = 0;

@@ -2910,8 +2910,16 @@ template<bool Multi>
 static void mi50_score15(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
                          const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
                          long long out_stride, cudaStream_t s) {
-    strata_ds4_launch((mi50_index15::score_tile<Multi>), dim3(cdiv(n, 256), T), 256, 0, s, q, w, k, caches,
-                      n, cand, cand_stride, blk, lim, out, out_stride, nullptr, nullptr);
+    static const bool pair = [] {
+        const char* v = std::getenv("DS4_MI50_INDEX16");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!Multi && pair && T >= 4 && lim.gen)
+        strata_ds4_launch(mi50_index15::score_tile16, dim3(cdiv(n, 512), T), 256, 0, s, q, w, k, n, cand,
+                          cand_stride, blk, lim, out, out_stride);
+    else
+        strata_ds4_launch((mi50_index15::score_tile<Multi>), dim3(cdiv(n, 256), T), 256, 0, s, q, w, k, caches,
+                          n, cand, cand_stride, blk, lim, out, out_stride, nullptr, nullptr);
     if (mi50_index15::verify<Multi>(q, w, k, caches, T, n, cand, cand_stride, blk, lim, out, s))
         strata_ds4_launch((mi50_index14::score_tile<128, 4, Multi>), dim3(cdiv(n, 128), T), 256, 0, s,
                           q, w, k, caches, n, cand, cand_stride, blk, lim, out, out_stride);
