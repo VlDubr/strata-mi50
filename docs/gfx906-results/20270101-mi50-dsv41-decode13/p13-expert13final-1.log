@@ -1,0 +1,20 @@
+gfx906:sramecc+:xnack- GPU1, 7 samples x 32 calls, timing in us
+type     NE groups threads-mode-unroll median min max delta
+IQ2_XXS  1 5 expert13           60.210    59.740    60.860    -1.53% exact=11520
+IQ2_XXS  1 5 production         61.145    60.795    61.395    +0.00% exact=11520
+IQ2_XXS  2 9 expert13          123.885   119.040   125.995    -2.45% exact=23040
+IQ2_XXS  2 9 production        127.000   124.640   127.335    +0.00% exact=23040
+IQ2_XXS  2 7 expert13          104.460   103.740   106.035    -1.96% exact=23040
+IQ2_XXS  2 7 production        106.550   105.510   106.635    +0.00% exact=23040
+IQ2_XS   1 5 expert13           63.795    63.375    66.310    -4.53% exact=11520
+IQ2_XS   1 5 production         66.820    66.380    69.505    +0.00% exact=11520
+IQ2_XS   2 9 expert13          134.330   129.305   135.600    -0.99% exact=23040
+IQ2_XS   2 9 production        135.675   133.310   136.500    +0.00% exact=23040
+IQ2_XS   2 7 expert13          112.050   110.950   113.065    -1.37% exact=23040
+IQ2_XS   2 7 production        113.605   112.760   114.985    +0.00% exact=23040
+Q3_K     1 5 expert13           50.755    50.550    51.185   -21.30% exact=25600
+Q3_K     1 5 production         64.490    64.195    64.530    +0.00% exact=25600
+Q3_K     2 9 expert13          107.735   105.605   109.255   -17.93% exact=51200
+Q3_K     2 9 production        131.275   122.605   131.315    +0.00% exact=51200
+Q3_K     2 7 expert13           91.200    90.280    91.820   -19.12% exact=51200
+Q3_K     2 7 production        112.760   110.675   112.830    +0.00% exact=51200

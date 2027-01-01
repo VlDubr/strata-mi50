@@ -1,0 +1,8 @@
+gfx906:sramecc+:xnack- GPU 1
+T=1 masks=21,-1 us base=7.9400 resident=8.1563 saved=-0.2200 wins=0/21 fused=9.3288 saved=-1.3413 wins=0/21 bypass=9.6038 saved=-1.6525 wins=0/21 packed=7.4925 saved=+0.4550 wins=21/21 stage=8.2312 saved=-0.2937 wins=1/21 stagepack=7.2438 saved=+0.6925 wins=19/21
+T=1 masks=31,-1 us base=7.7813 resident=7.0075 saved=+0.7562 wins=17/21 fused=8.9725 saved=-1.2162 wins=0/21 bypass=3.8513 saved=+3.9212 wins=21/21 packed=7.2175 saved=+0.5787 wins=21/21 stage=8.1163 saved=-0.3300 wins=0/21 stagepack=7.0000 saved=+0.7600 wins=17/21
+T=2 masks=21,21 us base=9.1413 resident=9.3688 saved=-0.2287 wins=1/21 fused=13.0138 saved=-3.8238 wins=0/21 bypass=13.2675 saved=-4.0312 wins=0/21 packed=9.5450 saved=-0.3463 wins=1/21 stage=9.6575 saved=-0.5125 wins=1/21 stagepack=8.4563 saved=+0.7013 wins=21/21
+T=2 masks=31,21 us base=8.5500 resident=8.1000 saved=+0.4662 wins=20/21 fused=12.6988 saved=-4.1488 wins=0/21 bypass=9.4313 saved=-0.8237 wins=1/21 packed=9.3763 saved=-0.8025 wins=1/21 stage=8.5063 saved=+0.0500 wins=17/21 stagepack=7.2913 saved=+1.2450 wins=20/21
+T=2 masks=21,31 us base=8.6138 resident=8.1425 saved=+0.4713 wins=21/21 fused=12.5850 saved=-3.9350 wins=0/21 bypass=9.3688 saved=-0.7638 wins=0/21 packed=9.3075 saved=-0.6938 wins=1/21 stage=8.5575 saved=+0.0538 wins=18/21 stagepack=7.3413 saved=+1.2712 wins=21/21
+T=2 masks=31,31 us base=8.5400 resident=7.0638 saved=+1.4375 wins=21/21 fused=12.4313 saved=-3.9238 wins=0/21 bypass=3.9188 saved=+4.6138 wins=21/21 packed=9.2075 saved=-0.6775 wins=0/21 stage=8.3913 saved=+0.1663 wins=21/21 stagepack=7.0663 saved=+1.4700 wins=21/21
+exact=1062 guarded matrices, delayed=210

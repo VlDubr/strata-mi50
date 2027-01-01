@@ -1,0 +1,30 @@
+..................................................................Compiled in 5.16 s
+........
+----------------------------------------------------------------------
+Ran 74 tests in 22.491s
+
+OK
+tools/mi50_gemv12_check.py
+.
+----------------------------------------------------------------------
+Ran 1 test in 5.480s
+
+OK
+tools/mi50_q8_proj_check.py
+..
+----------------------------------------------------------------------
+Ran 2 tests in 3.309s
+
+OK
+tools/mi50_post12_test.py
+fusion=0 exact=64 guards=168
+fusion=1 exact=64 guards=168
+tools/mi50_expert13_check.py
+T=11 NE=1 entries=1: 28 exact variants
+T=11 NE=2 entries=1: 28 exact variants
+T=11 NE=2 entries=2: 28 exact variants
+tools/mi50_wait13_test.py
+fusion=0 exact=64 guards=8x168 generations=ok
+fusion=0 exact=64 guards=8x168 generations=ok
+fusion=1 exact=64 guards=8x168 generations=ok
+fusion=1 exact=64 guards=8x168 generations=ok

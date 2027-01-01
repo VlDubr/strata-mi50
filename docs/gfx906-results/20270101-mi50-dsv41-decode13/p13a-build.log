@@ -1,0 +1,16 @@
+[0/2] Re-checking globbed directories...
+[1/5] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_kernels.cu.o
+23 warnings generated when compiling for gfx906.
+19 warnings generated when compiling for host.
+[2/5] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_gguf.cu.o
+11 warnings generated when compiling for gfx906.
+11 warnings generated when compiling for host.
+[3/5] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_model.cu.o
+322 warnings generated when compiling for gfx906.
+322 warnings generated when compiling for host.
+[4/5] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_iq.cu.o
+11 warnings generated when compiling for gfx906.
+11 warnings generated when compiling for host.
+[5/5] Linking HIP executable strata-dsv41
+1dd54798342efe790b85dbfe8c4f921157caea2a8eac4f2e7abdfee0e3f04c6a  p13a-src.tar.gz
+18eda7290fcea18af93d1791189da3aaafbccb61da20992dd93c1c82c828a237  b-p13a/strata-dsv41

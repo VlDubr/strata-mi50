@@ -1,0 +1,8 @@
+gfx906:sramecc+:xnack- GPU 2
+T=1 masks=21,-1 us base=8.2825 resident=8.5238 saved=-0.2431 wins=0/20 fused=8.8263 saved=-0.5431 wins=1/20 bypass=9.0881 saved=-0.8050 wins=1/20 packed=7.2388 saved=+1.0450 wins=20/20
+T=1 masks=31,-1 us base=7.8163 resident=6.9731 saved=+0.8044 wins=18/20 fused=8.9581 saved=-1.1594 wins=0/20 bypass=3.8494 saved=+3.9613 wins=20/20 packed=7.1419 saved=+0.6588 wins=20/20
+T=2 masks=21,21 us base=10.0163 resident=10.3288 saved=-0.3188 wins=1/20 fused=13.2506 saved=-3.2244 wins=0/20 bypass=13.4932 saved=-3.4756 wins=0/20 packed=9.5194 saved=+0.5050 wins=20/20
+T=2 masks=31,21 us base=8.6725 resident=8.5000 saved=+0.1713 wins=19/20 fused=12.1081 saved=-3.4375 wins=0/20 bypass=9.0756 saved=-0.4106 wins=1/20 packed=8.9756 saved=-0.3200 wins=2/20
+T=2 masks=21,31 us base=8.7644 resident=8.5100 saved=+0.2294 wins=20/20 fused=12.3500 saved=-3.5981 wins=0/20 bypass=9.2975 saved=-0.5800 wins=1/20 packed=9.1038 saved=-0.4000 wins=1/20
+T=2 masks=31,31 us base=8.7700 resident=7.0213 saved=+1.6744 wins=20/20 fused=13.1857 saved=-4.4169 wins=0/20 bypass=3.9500 saved=+4.7794 wins=20/20 packed=9.6519 saved=-0.8463 wins=0/20
+exact=1062 guarded matrices, delayed=150
