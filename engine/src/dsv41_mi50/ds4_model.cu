@@ -1503,6 +1503,22 @@ struct Model::Impl {
     // the state
     int64_t pos = 0;
     std::vector<int32_t> toks, ctoks;
+    // Keep the advertised chunk and the scheduler's short pieces unchanged.
+    // A yielded cold read can end up back in forward_chunks with just its
+    // suffix. Only that exact suffix inherits the original balanced split.
+    int long_chunk16 = 0;
+    int workspace_chunk() const { return std::max(chunk, long_chunk16); }
+    struct LongResume16 {
+        int64_t next = 0, end = 0;
+        bool matches(int64_t at, int n) const { return next == at && end == at + n; }
+    } long_resume16;
+    int prompt_rows16(int n, int64_t at = 0) const {
+        const bool resume = at && long_chunk16 && long_resume16.matches(at, n);
+        const int total = resume ? (int) (at + n) : n;
+        const int cap = (!at || resume) && total >= 32768 ? workspace_chunk() : chunk;
+        const int nc = (total + cap - 1) / cap;
+        return (total + nc - 1) / nc;
+    }
     struct Check {                    // the state at a position: every window ring, the compressors' partial groups
         int64_t pos = -1;
         std::vector<std::vector<uint8_t>> win;
@@ -1548,6 +1564,7 @@ struct Model::Impl {
     // conversation's device pointers stay here, the bound one's too.
     struct SeqState {
         FlowCursor prompt_flow[4];   // one writer per device in prompt_batch
+        LongResume16 long_resume16;
         int64_t pos = 0;
         std::vector<int32_t> toks, ctoks;
         Check ck[3];
@@ -3286,6 +3303,9 @@ struct Model::Impl {
             }
         }
 
+        // Check the effective MTP and kernel support after the loader's fallbacks.
+        // Chunked embeddings and Engram rows use their own double buffers.
+        long_chunk16 = requested_long_chunk16(dc);
         // the split: each layer's dense weights + its experts, the head on the last GPU
         for (Layer& l : L) {
             const std::string& P = l.name;
@@ -3660,7 +3680,7 @@ struct Model::Impl {
                 return false;
             G.arb = G.ar;   // (a chunk's: two slots of chunk rows)
             G.arb.slots = 2;
-            G.arb.stride = (size_t) chunk * g.dim;
+            G.arb.stride = (size_t) workspace_chunk() * g.dim;
             if (chunk > 0 && G.arb.nm > 1 && (!hmap(G.arb.data, (size_t) G.arb.nm * G.arb.slots * G.arb.stride, err) ||
                                               !hmap(G.arb.flags, (size_t) G.arb.nm * G.arb.slots * 32, err)))
                 return false;
@@ -3939,6 +3959,13 @@ struct Model::Impl {
                     host_allocs.pop_back();
                 }
                 chunks.clear();
+                if (long_chunk16) {
+                    std::fprintf(stderr, "ds4: long chunk %d did not fit (%s), retrying %d\n",
+                                 long_chunk16, aerr.c_str(), chunk);
+                    long_chunk16 = 0;
+                    aerr.clear();
+                    continue;
+                }
                 if (slab_auto_grew_) {   // the automatic slab did not fit: the 0.2.6 slab first, the chunk only if that does not fit either
                     slab_auto_grew_ = false;
                     slab_force_base_ = true;
@@ -4132,6 +4159,15 @@ struct Model::Impl {
                 if (all_flow && std::getenv("DS4_CHUNK_MIN") == nullptr) chunk_min = kFlowChunkMin;
                 if (all_flow && !init_prompt_shadow(err)) return false;
             }
+            if (long_chunk16) {
+                if (L.front().prompt_slots == 0) {
+                    std::fprintf(stderr, "ds4: no prompt reuse, keeping chunks of %d\n", chunk);
+                    long_chunk16 = 0;
+                } else {
+                    std::fprintf(stderr, "ds4: MI50 cold prompts >= 32768 tokens use chunks up to %d (ordinary %d)\n",
+                                 long_chunk16, chunk);
+                }
+            }
             for (Layer& l : L) {
                 if (l.mtp) continue;
                 for (int m = 0; m < l.nm; ++m) {   // (each member its own: the flow's members decide them each)
@@ -4286,9 +4322,9 @@ struct Model::Impl {
         });
     }
     // ---- the chunked prompt path
-    size_t x_cap() const { return (size_t) std::max<int>(kWin, chunk + 2); }   // a window's / chunk's new source rows
+    size_t x_cap() const { return (size_t) std::max<int>(kWin, workspace_chunk() + 2); }   // a window's / chunk's new source rows
     size_t chunk_hand_bytes() const {
-        return (size_t) chunk * ((size_t) g.hc * g.dim * 4 + 8 * 4 + topk_stride() * 4 + cand_stride() * 4);
+        return (size_t) workspace_chunk() * ((size_t) g.hc * g.dim * 4 + 8 * 4 + topk_stride() * 4 + cand_stride() * 4);
     }
 
     // the staging ring's size (MB) for the experts a chunk streams from the CPU lane: 400 where a good part of them are
@@ -4452,6 +4488,27 @@ struct Model::Impl {
         c.AI = std::max(32, std::min(128, (int) (((size_t) 64 << 20) / (((size_t) o.max_context + 64) * 4)) / 32 * 32));
         c.w16_elems = (size_t) 8 << 20;
     }
+    int requested_long_chunk16(const char* dc) const {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* value = std::getenv("DS4_MI50_LONG_CHUNK16");
+        const char* reuse = std::getenv("DS4_PROMPT_REUSE");
+        const char* flow = std::getenv("DS4_FLOW");
+        if (!value || std::strcmp(value, "3072") || dc || chunk != 768 || o.prefill_chunk != 768 ||
+            !reuse || std::atoi(reuse) <= 0 || one_gpu_or("DS4_BORROW") || (flow && !std::atoi(flow)) ||
+            !pk.gguf || g.glm5 || g.dim != 5120 || g.nl != 40 || g.n_mtp || g.ff != 2304 || g.n_exp != 384 ||
+            o.expert_cache || o.mmap_experts > 0 || devs.size() != 4 || groups.size() != 4) return 0;
+        for (const Dev& d : devs) {
+            cudaDeviceProp prop{};
+            if (cudaGetDeviceProperties(&prop, d.id) != cudaSuccess ||
+                std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+                (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return 0;
+        }
+        return 3072;
+#else
+        (void) dc;
+        return 0;
+#endif
+    }
     bool alloc_chunks(std::string& err) {
         slab_auto_grew_ = false;
         chunks.resize(devs.size());
@@ -4468,8 +4525,8 @@ struct Model::Impl {
             chunks[di] = std::make_unique<Chunk>();
             Chunk& c = *chunks[di];
             chunk_dims(c, (int) groups[(size_t) d.grp].mem.size());
-            const size_t C = (size_t) chunk;
-            c.C = chunk;
+            c.C = workspace_chunk();
+            const size_t C = (size_t) c.C;
             // the base slab: STRATA_DS4_A_MB megabytes of q.  Every dense GEMM of a layer is issued once a slab, so the slab width divides
             // the prompt's dense weight traffic.  A unified-memory GPU (Strix Halo, main 3133160ed) takes 32 MB: measured 8 -> 32 MB took
             // its 32K prompt 325.89 -> 357.78 tok/s, 16K 315.01 -> 328.04, 8K +1.6%, 4K flat, decode unmoved.  A discrete card keeps 8 MB
@@ -4537,8 +4594,8 @@ struct Model::Impl {
             c.borrow = lend && stride > 0;
             {   // (its own room, laid out once: all of it, or a lending device's buffers of a fixed size)
                 const int part = c.borrow ? 1 : 3;
-                if (!dalloc(d, c.own, lay_chunk(c, chunk, nullptr, part), err)) return false;
-                lay_chunk(c, chunk, c.own, part);
+                if (!dalloc(d, c.own, lay_chunk(c, c.C, nullptr, part), err)) return false;
+                lay_chunk(c, c.C, c.own, part);
             }
             if (!halloc(c.bounds_pin, 2048, err)) return false;
             if (stride > 0) {   // DS4_RING_MB (400) of slots in kParts batches
@@ -5656,9 +5713,11 @@ struct Model::Impl {
                  const int* b, int i0, int i1, int T, std::string& err, const uint8_t* const* host = nullptr,
                  const uint8_t* const* device = nullptr) {
         const int D = g.dim, FF = l.ffn;
+        // A larger physical allocation must not regroup a short prompt's picks.
+        const int set_cap = c.C > chunk && T <= chunk ? chunk : c.C;
         while (i0 < i1) {
             int j = i0 + 1;
-            while (j < i1 && b[j + 1] - b[i0] <= c.C) ++j;
+            while (j < i1 && b[j + 1] - b[i0] <= set_cap) ++j;
             const int a = b[i0], nrows = b[j] - a;
             int max_rows = 0;
             for (int i = i0; i < j; ++i) max_rows = std::max(max_rows, b[i + 1] - b[i]);
@@ -8046,6 +8105,7 @@ struct Model::Impl {
     void seq_park() {
         SeqState& q = sqs[(size_t) sq_bound];
         q.pos = pos;
+        q.long_resume16 = long_resume16;
         q.toks = std::move(toks);
         q.ctoks = std::move(ctoks);
         for (int i = 0; i < 3; ++i) q.ck[i] = std::move(ck[i]);
@@ -8060,6 +8120,7 @@ struct Model::Impl {
     void seq_unpark() {
         SeqState& q = sqs[(size_t) sq_bound];
         pos = q.pos;
+        long_resume16 = q.long_resume16;
         toks = std::move(q.toks);
         ctoks = std::move(q.ctoks);
         for (int i = 0; i < 3; ++i) ck[i] = std::move(q.ck[i]);
@@ -8148,6 +8209,7 @@ struct Model::Impl {
             return false;
         }
         pos = 0;
+        long_resume16 = {};
         mtp_fill = 0;
         toks.clear();
         ctoks.clear();
@@ -8362,6 +8424,7 @@ struct Model::Impl {
             return false;
         }
         pos = c.pos;
+        long_resume16 = {};
         mtp_fill = std::min<int64_t>(mtp_fill, pos);
         toks.resize((size_t) pos);
         ctoks.resize((size_t) pos);
@@ -8741,6 +8804,7 @@ struct Model::Impl {
             return false;
         }
         pos = n_pos;
+        long_resume16 = {};
         toks.swap(toks_in);
         ctoks.resize((size_t) pos);
         for (size_t i = 0; i < (size_t) pos; ++i)
@@ -14600,7 +14664,7 @@ struct Model::Impl {
                 inner[i].size() >= (size_t) kSnapN) return false;
             // Recomputing per from only the suffix could change the expert
             // kernel's row count. Resume at an original chunk boundary.
-            const int nc = (n + chunk - 1) / chunk, per = (n + nc - 1) / nc;
+            const int per = prompt_rows16(n);
             const int64_t from = seq_pos(s);
             if (from < 0 || from >= n - 1 || from % per != 0) return false;
             if (from) {
@@ -14765,6 +14829,8 @@ struct Model::Impl {
                 seq_bind(seq[i]);
                 pos = lengths[i];
             }
+            long_resume16 = long_chunk16 && lengths[i] >= 32768 && pos < lengths[i]
+                ? LongResume16{pos, lengths[i]} : LongResume16{};
             const int took = (int) (pos - r.p0.front());
             if (took > 0) {
                 st.tokens += took;
@@ -14933,7 +14999,7 @@ struct Model::Impl {
         int skip = std::min(n - 1, n + after - keep);   // (at least the last row through every layer)
         if (inner != nullptr && !inner->empty()) skip = std::min(skip, (int) (inner->front().first - pos) - keep);
         const int a = yl > 0 && skip >= kYocoMin ? skip : 0;
-        const int nc = (n + chunk - 1) / chunk, per = (n + nc - 1) / nc;
+        const int per = prompt_rows16(n, pos), nc = (n + per - 1) / per;
         if (std::getenv("DS4_CHUNK_LOG") != nullptr) std::fprintf(stderr, "forward_chunks n %d nc %d per %d yoco %d keep %d skip_rows %d (after %d, first point at row %d)\n", n, nc, per, yl, keep, a,
                                                        after, inner != nullptr && !inner->empty() ? (int) (inner->front().first - pos) : -1);
         Run run;
@@ -15168,6 +15234,7 @@ struct Model::Impl {
             ctoks.resize((size_t) (pos + took));
             n_logits = 0;
         }
+        long_resume16 = per > chunk && took < n ? LongResume16{pos + took, pos + n} : LongResume16{};
         pos += took;
         st.tokens += took;
         cache_tick(took);
