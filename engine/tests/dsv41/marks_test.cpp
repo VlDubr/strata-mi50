@@ -116,7 +116,7 @@ std::vector<int> cat(std::vector<int> a, const std::vector<int>& b) {
 int main() {
     {
         using strata::ds4::append_mark;
-        for (const int64_t n : {65536, 131072, 196608, 262048}) {
+        for (const int64_t n : {65536, 131072, 196608, 262040, 262048}) {
             const int64_t t = n - 512;
             std::vector<std::pair<int64_t, bool>> v{{1024, true}, {t, false}};
             const auto before = v;

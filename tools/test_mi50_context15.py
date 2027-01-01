@@ -6,10 +6,10 @@ import tempfile
 import unittest
 
 if __package__:
-    from .mi50_context15 import BASE, DEPTHS, LAST, LIMIT, MEASURE, OUTPUT, extend
+    from .mi50_context15 import API_SLACK, BASE, DEPTHS, LAST, LIMIT, MEASURE, OUTPUT, extend
     from .mi50_context15_compare import compare_long
 else:
-    from mi50_context15 import BASE, DEPTHS, LAST, LIMIT, MEASURE, OUTPUT, extend
+    from mi50_context15 import API_SLACK, BASE, DEPTHS, LAST, LIMIT, MEASURE, OUTPUT, extend
     from mi50_context15_compare import compare_long
 
 
@@ -26,7 +26,7 @@ class ContextTest(unittest.TestCase):
             self.assertTrue(grown.startswith(prompt))
             self.assertEqual(Tokenizer.count(grown), target)
             prompt = grown
-        self.assertEqual(LAST + OUTPUT, LIMIT)
+        self.assertEqual(LAST + OUTPUT + API_SLACK, LIMIT)
         self.assertEqual(len(set(DEPTHS)), 25)
 
     def test_long_comparison(self):
@@ -60,7 +60,7 @@ class ContextTest(unittest.TestCase):
                 write(key, "concurrent", [sample(MEASURE, OUTPUT, 1)] * 6)
             result = list(compare_long(a, b))
             self.assertEqual(sum(r["matched"] for r in result), 33)
-            self.assertEqual(result[-2]["fresh"], [8608, 8128])
+            self.assertEqual(result[-2]["fresh"], [8600, 8120])
             for bad in ("prompt_n", "cache_n", "predicted_n", "input_hash", "order", "incomplete"):
                 rows = [sample(MEASURE, OUTPUT, 1) for _ in range(6)]
                 with self.subTest(bad=bad):
