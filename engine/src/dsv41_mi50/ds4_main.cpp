@@ -1015,6 +1015,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
 #endif
     strata::ds4::save16::Spill spill;
     const uint64_t dirty_budget = strata::ds4::save16::dirty_budget(std::getenv("DS4_MI50_SLOT_DIRTY_MIB"));
+    const char* dedup_flag = std::getenv("DS4_MI50_SLOT_DEDUP17");
+    const bool slot_dedup = slot_read_cache.enabled() && dedup_flag && !std::strcmp(dedup_flag, "1");
+    uint64_t dedup_count = 0, dedup_bytes = 0;
     // the conversation in the model into a slot (the state is lost otherwise: another one takes the model)
     const auto slot_put = [&](const char* why, long long async_owner = -1) {
         if (slot_max <= 0) return;
@@ -1035,7 +1038,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (slots[i].data && slots[i].tokens.size() <= t.size() &&
                 std::equal(slots[i].tokens.begin(), slots[i].tokens.end(), t.begin()))
                 slot_drop(i);
-        slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions(), {}});
+        auto checks = m.check_positions();
+        if (slot_dedup && slot_read_cache.size()) {
+            for (Slot& old : slots) {
+                if (!strata::ds4::slot_ram17::redundant(slot_read_cache, old, t, checks, *buf, meta_read)) continue;
+                old.used = ++slot_clock;
+                std::error_code ec;
+                fs::last_write_time(meta_of(old.path), fs::file_time_type::clock::now(), ec);
+                if (ec) continue;
+                ++dedup_count;
+                dedup_bytes += bytes;
+                return;
+            }
+        }
+        slots.push_back({t, "", bytes, ++slot_clock, nullptr, std::move(checks), {}});
         slots.back().data = buf;
         while (true) {   // past the cap: the least recently used conversation in RAM to the folder, or gone
             const auto need = strata::ds4::save16::pressure(slots, slot_max, dirty_budget);
@@ -3276,6 +3292,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
 #endif
     if (slot_read_cache.enabled()) {
         const auto cs = slot_read_cache.stats();
+        if (dedup_count)
+            std::fprintf(stderr, "ds4 slots: retained %llu identical durable snapshot(s), %llu bytes\n",
+                         (unsigned long long) dedup_count, (unsigned long long) dedup_bytes);
         std::fprintf(stderr,
                      "ds4 slots: clean read cache: %llu hit(s), %llu miss(es), %llu insert(s), %llu eviction(s), "
                      "%llu invalidation(s), %llu bypassed; %zu entry(s), %s / %s\n",

@@ -626,7 +626,7 @@ static void test_startup(const fs::path& slot_dir, bool enabled, bool full = fal
     const auto slot_trim = [](const std::string&) {};
     const auto slot_age_days = [&](auto t) { return std::chrono::duration<double>(now - t).count() / 86400.; };
     const auto meta_of = [](const std::string& p) { return p.substr(0, p.size() - 4) + ".meta"; };
-    const auto meta_read = [](const auto& p, auto& t, auto& n, auto& c, auto* sd, bool* er) {
+    const auto meta_read = [](const auto& p, auto& t, auto& n, auto& c, auto* sd, bool* er = nullptr) {
         return slotmeta::read(p, "model", 262144, t, n, c, sd, er);
     };
     auto add = [&](int id, int first, int age, size_t n, bool other = false) {
@@ -662,6 +662,23 @@ static void test_startup(const fs::path& slot_dir, bool enabled, bool full = fal
         auto b = slot_read_cache.find(slot_ram17::ssd_key(s.path, s.ssd, s.tokens));
         assert(bool(b) == (enabled && (full || s.tokens[0] == 2 || s.tokens[0] == 3)));
         if (b) assert(*b == kv_store->blobs[s.ssd.first_page]);
+        const auto& original = kv_store->blobs[s.ssd.first_page];
+        auto identical = [&](const auto& data) {
+            return slot_ram17::redundant(slot_read_cache, s, s.tokens, s.cks, data, meta_read);
+        };
+        assert(identical(original) == bool(b));
+        if (!b) continue;
+        auto modified = original;
+        modified.back() ^= 1;
+        assert(!identical(modified));
+        assert(!slot_ram17::redundant(slot_read_cache, s, s.tokens, {2}, original, meta_read));
+        assert(!slot_ram17::redundant(slot_read_cache, s, {99,1,2,3}, s.cks, original, meta_read));
+        auto stale = s.ssd;
+        ++stale.first_page;
+        assert(slotmeta::write(meta_of(s.path), "model", s.tokens, s.bytes, s.cks, &stale));
+        assert(!identical(original));
+        fs::remove(meta_of(s.path));
+        assert(!identical(original));
     }
     unsetenv("DS4_MI50_SLOT_WARM17");
 }

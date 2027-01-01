@@ -14,6 +14,26 @@ inline Key ssd_key(const std::string& path, const slotmeta::Ssd& sd, const std::
     return {path, true, sd, {}, tokens.size(), token_hash(tokens)};
 }
 
+// A replay can produce the same serialized checkpoint again after restoring
+// a shorter prefix. A token match alone does not prove that the bytes match.
+// The store is exclusively owned by this process and slot_drop invalidates
+// the cache before an extent may be reused. Recheck the durable record too.
+template <typename Slot, typename ReadMeta>
+inline bool redundant(Cache& cache, const Slot& old, const std::vector<int32_t>& tokens,
+                      const std::vector<int64_t>& checks, const std::vector<uint8_t>& payload,
+                      const ReadMeta& read_meta) {
+    if (old.data || !old.ssd.used() || old.path.size() < 4 || old.bytes != payload.size() ||
+        old.tokens != tokens || old.cks != checks || payload.empty()) return false;
+    const auto hit = cache.find(ssd_key(old.path, old.ssd, tokens));
+    if (!hit || *hit != payload) return false;
+    slotmeta::Ssd durable{};
+    std::vector<int32_t> t;
+    std::vector<int64_t> c;
+    uint64_t n = 0;
+    return read_meta(old.path.substr(0, old.path.size() - 4) + ".meta", t, n, c, &durable) &&
+           n == payload.size() && t == tokens && c == checks && ssd_equal(durable, old.ssd);
+}
+
 class WarmPlan {
     // Limit a single speculative allocation even with an unusually large
     // configured cache. A larger snapshot can still enter on normal restore.
