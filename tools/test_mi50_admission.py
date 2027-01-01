@@ -68,6 +68,7 @@ struct Model {
     std::vector<int> rows, slots, empty, parked_history[8];
     std::function<void()> arrive, again;
     bool side() const { return mode.rfind("side", 0) == 0; }
+    bool g17() const { return mode.rfind("guest17", 0) == 0; }
     int cursor = 0;
     int paused = -1, paused_slot = -1;
     bool decoding = false;
@@ -80,7 +81,7 @@ struct Model {
     }
     int seq_count() const {
         return mode == "burst" || mode == "slow-burst" || mode == "save-burst" ||
-               mode == "pair" || mode == "overflow" || sustained() ? 8 : 3;
+               mode == "pair" || mode == "overflow" || mode == "guest17-burst" || sustained() ? 8 : 3;
     }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
@@ -91,7 +92,7 @@ struct Model {
     int prompt_chunk() const { return 768; }
     int pipeline_stages() const { return 4; }
     int read_piece_rows() const { return 0; }
-    int feed_unit() const { return side() ? 262144 : 32768; }
+    int feed_unit() const { return side() || g17() ? 262144 : 32768; }
     int max_context() const { return feed_unit(); }
     bool marks_inside(int, const std::vector<int64_t>&) const { return true; }
     void begin_request() {}
@@ -110,7 +111,8 @@ struct Model {
                            const std::function<void(int, int)>& progress, std::string& err,
                            const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
                            const std::function<bool()>& decode = {},
-                           const std::function<void(int)>& publish = {}) {
+                           const std::function<void(int)>& publish = {},
+                           const std::function<bool()>& demand = {}) {
         assert(!decoding && !seq.empty() && seq.size() == ids.size() && seq.size() == lengths.size());
         if (sustained() && lengths.front() < 96) return false;  // window feed after batch handoff
         assert(seq.size() > 1 || (consumed && (yield || decode)));
@@ -123,7 +125,7 @@ struct Model {
             assert(!stopped(i));
             if (lengths[i] <= 512) assert(inner[i].empty());
             else {
-                if (!side() && !sustained() && mode != "overflow" && lengths[i] > prompt_chunk())
+                if (!side() && !g17() && !sustained() && mode != "overflow" && lengths[i] > prompt_chunk())
                     assert(lengths[i] == 8442 + ids[i][0]);
                 assert(inner[i].size() == 1 && inner[i][0].first == lengths[i] - 512 && !inner[i][0].second);
             }
@@ -135,6 +137,48 @@ struct Model {
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
         if (publish) assert(decode && seq.size() > 1);
+        if (demand) assert(g17() && decode && !publish && seq.size() == 1 && slot != seq.front());
+        if (g17() && rows.front() == 1) {
+            // DS4_MI50_SIDE17 on: stage zero asks yield before each chunk and
+            // the controller polls demand. Off: the SIDE16 yield alone.
+            assert(seq.size() == 1 && consumed && yield);
+            const bool restarting = paused >= 0;
+            if (restarting) {
+                std::printf("RESUME 1 %d\n", cursor);
+                paused = -1;
+            }
+            const int n = lengths.front(), count = 1 + (n-1)/3072, width = 1 + (n-1)/count;
+            for (int k = 0, at = cursor; at < n; ++k, at += width) {
+                if (arrive && !restarting && at >= n/4) {
+                    progress(0, at);
+                    auto post = std::move(arrive);
+                    arrive = {};
+                    post();
+                    std::printf("POST %d\n", at);
+                }
+                while (demand && demand()) {
+                    const int initial = slot;
+                    for (bool more = true; more;) {
+                        decoding = true;
+                        decoded = calls = checked = 0;
+                        more = decode();
+                        decoding = false;
+                        assert(slot == initial && calls == checked);
+                        std::printf("STREAM %d %d %d\n", initial, decoded, (int) more);
+                    }
+                }
+                if (demand) assert(!demand());
+                const bool stop = yield();
+                if (!stop) continue;
+                assert(at > cursor);
+                paused = rows.front();
+                (*consumed)[0] = cursor = at;
+                std::printf("YIELD %d\n", at);
+                return true;
+            }
+            std::puts("RETURN");
+            return true;
+        }
         if (side() && rows.front() == 1) {
             // The first stage checks once before the row and once before
             // each subsequent chunk. Drive the real scheduler callback on
@@ -286,7 +330,8 @@ int main(int argc, char** argv) {
     const auto reset_or_die = [&] { std::printf("RESET %d\n", m.slot); };
     const auto prompt_begin = [&](Req& r, bool geni, const std::string&, Prompt& p) {
         if (m.decoding) {
-            assert((m.mode == "overflow" || m.sustained()) && !geni && r.ids.size() < 96 && !in.stopped(r.rid));
+            assert((m.mode == "overflow" || m.sustained() || m.g17()) && !geni && r.ids.size() < 96 &&
+                   !in.stopped(r.rid));
             std::printf("INSERT %lld %d\n", r.rid, m.slot);
         }
         p.t0 = now_ms();
@@ -307,7 +352,7 @@ int main(int argc, char** argv) {
 SERIAL = r'''
     const auto prompt_piece = [&](Req& r, const std::string& tag, auto stopped, Prompt& p, size_t n, auto) {
         if (stopped()) return finish_read(r, tag, p, false, true, "");
-        if (m.sustained()) {
+        if (m.sustained() || m.g17()) {
             const size_t left = r.ids.size() - p.done;
             const size_t take = std::min(n, left);
             assert(take && (!m.decoding || take == (left <= 17 ? left : 16)));
@@ -990,6 +1035,64 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(before.count('T 2 2'), 32)
         self.assertNotIn('T 3 3', before)
 
+    def test_side17_guest_during_solo_prefill(self):
+        # DS4_MI50_SIDE17: the 23-token question is answered while the
+        # workers are parked. The 128K read neither drains nor restarts.
+        side = {'DS4_MI50_SIDE17': '1'}
+        lines = [gen(1, size=131072), 'during ' + gen(2, size=23, tokens=2)]
+        events = self.check_run(lines, mode='guest17', window=0, short_rounds=32, settings=side,
+                                batches=[(1,)], serial=(2,))
+        end = events.index('RETURN')
+        self.assertIn('POST 33539', events)
+        self.assertEqual([x for x in events if x.startswith('INSERT ')], ['INSERT 2 1'])
+        self.assertEqual([x for x in events[:end] if x.startswith('WINDOW ')], ['WINDOW 2 0 16', 'WINDOW 2 16 7'])
+        self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 1 2 0'])
+        self.assertEqual(events[:end].count('T 2 2'), 2)
+        self.assertLess(next(i for i, x in enumerate(events) if x.startswith('DONE 2 ')), end)
+        self.assertFalse(any(x.startswith(('YIELD ', 'RESUME ')) for x in events))
+        # Two questions together: one pause, one guest at a time.
+        lines.append('during ' + gen(3, size=22, tokens=2))
+        events = self.check_run(lines, mode='guest17', window=0, short_rounds=32, settings=side,
+                                batches=[(1,)], serial=(2, 3))
+        end = events.index('RETURN')
+        self.assertEqual([x for x in events if x.startswith('STREAM ')], ['STREAM 1 4 0'])
+        for rid in (2, 3):
+            self.assertEqual(events[:end].count(f'T {rid} {rid}'), 2)
+
+    def test_side17_staged_backlog(self):
+        # A saturated queue of tiny questions fits in one pause. Larger
+        # windows must be served in bounded pauses, without a full drain.
+        for size, count, pauses in [(26, 8, 1), (64, 8, 3), (26, 11, 2)]:
+            with self.subTest(size=size, count=count):
+                ids = tuple(range(2, 2 + count))
+                lines = [gen(1, size=65536)] + ['during ' + gen(i, size=size, tokens=2) for i in ids]
+                events = self.check_run(lines, mode='guest17-burst', window=0, short_rounds=32,
+                                        settings={'DS4_MI50_SIDE17': '1'}, batches=[(1,)], serial=ids)
+                end = events.index('RETURN')
+                self.assertEqual(len([s for s in events[:end] if s.startswith('STREAM ')]), pauses)
+                self.assertFalse(any(s.startswith(('YIELD ', 'RESUME ')) for s in events))
+                for rid in ids:
+                    self.assertEqual(events[:end].count(f'T {rid} {rid}'), 2)
+
+    def test_side17_fallbacks(self):
+        # A reply over the short budget falls back to the SIDE16 drain at
+        # stage zero's next check. Adaptive picks and the default keep SIDE16 only.
+        side = {'DS4_MI50_SIDE17': '1'}
+        for tokens, settings, at in [(40, side, 33539), (2, {**side, 'DS4_PICK': 'adaptive'}, 33539),
+                                     (2, {}, 33539)]:
+            with self.subTest(tokens=tokens, settings=settings):
+                lines = [gen(1, size=131072), 'during ' + gen(2, size=23, tokens=tokens)]
+                events = self.check_run(lines, mode='guest17', window=0, short_rounds=32, settings=settings,
+                                        batches=[(1,), (1,)], serial=(2,))
+                self.assertFalse(any(x.startswith('INSERT ') for x in events))
+                # SIDE17 parks once, serves nobody and hands over to the yield.
+                self.assertEqual([x for x in events if x.startswith('STREAM ')],
+                                 ['STREAM 1 0 0'] if tokens == 40 else [])
+                self.assertIn(f'YIELD {at}', events)
+                resume = events.index(f'RESUME 1 {at}')
+                self.assertEqual(events[:resume].count('T 2 2'), min(tokens, 32))
+                self.assertEqual(events.count('T 2 2'), tokens)
+
     def test_yield_hint_and_slot_limits(self):
         for size in (96, 256):
             events = self.check_run([gen(1), 'during ' + gen(2, size=size)], short_rounds=16,
@@ -1037,8 +1140,9 @@ def dispatch_harness():
     halt = halt[:halt.index('\n    }') + len('\n    }')]
     gate = src[src.index('if (run.allow_chunk &&'):]
     gate = gate[:gate.index('if (!chunk_go(k))')]
+    settle = batch[batch.index('const auto settle_stage ='):batch.index('std::vector<std::function<void()>> park')]
     return (DISPATCH.replace('@HALT@', halt).replace('@DECISION@', decision).replace('@INIT@', init)
-            .replace('@GATE@', gate).replace('@WORKER@', worker))
+            .replace('@GATE@', gate).replace('@WORKER@', worker).replace('@SETTLE@', settle))
 
 
 DISPATCH = r'''
@@ -1100,6 +1204,7 @@ struct Pipeline {
         std::function<bool()> yield;
         const bool decode = pause;
         PromptGate gate(4);
+        std::vector<std::function<void()>> park;
         if (pause) yield = [&] { return taken[0][0] == 2 && taken[0][1] >= stop_at; };
         else stopped = [&](int i) { return i == 2 || (i == 1 && taken[0][1] == stop_at); };
         @DECISION@
@@ -1122,6 +1227,9 @@ struct Pipeline {
             }
             return true;
         };
+        #define CK(call) (void)(call)
+        @SETTLE@
+        #undef CK
         const auto restore_prompt_stage = [&](int di, std::string& err) {
             assert(sqs[1].prompt_flow[di].saved == 1);
             assert(err.empty() && storage[di].left == 0);
@@ -1190,6 +1298,65 @@ class DispatchTest(unittest.TestCase):
             binary = Path(tmp) / 'dispatch'
             subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(binary)],
                            input=dispatch_harness(), text=True, check=True)
+            subprocess.run([str(binary)], cwd=tmp, timeout=5, check=True)
+
+
+GATE = r'''
+#include "ds4_prompt_gate.hpp"
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <thread>
+#include <vector>
+using namespace strata::ds4;
+
+int main() {
+    // The hook runs on each parking worker, once per pause, and finishes
+    // before pause() returns. Workers without a hook park as before.
+    PromptGate gate(3);
+    std::atomic<int> hooks{0}, wrong{0};
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> threads;
+    for (int w = 0; w < 3; ++w)
+        threads.emplace_back([&, w] {
+            const auto self = std::this_thread::get_id();
+            const std::function<void()> hook = [&, self] {
+                if (std::this_thread::get_id() != self) ++wrong;
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                ++hooks;
+            };
+            active_prompt_gate = &gate;
+            if (w < 2) active_prompt_park = &hook;
+            while (!stop.load()) {
+                prompt_poll();
+                std::this_thread::yield();
+            }
+            active_prompt_gate = nullptr;
+            active_prompt_park = nullptr;
+            gate.depart();
+        });
+    for (int round = 1; round <= 3; ++round) {
+        assert(gate.pause());
+        assert(hooks.load() == 2 * round);
+        gate.resume();
+        // A worker still parked from the last pause counts for the next one
+        // without its hook: it has issued nothing since. Let them leave.
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    stop = true;
+    for (auto& t : threads) t.join();
+    assert(!gate.pause() && !wrong.load() && hooks.load() == 6);
+}
+'''
+
+
+@unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
+class GateTest(unittest.TestCase):
+    def test_park_hook(self):
+        with tempfile.TemporaryDirectory(prefix='strata-gate-') as tmp:
+            binary = Path(tmp) / 'gate'
+            subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(binary)],
+                           input=GATE, text=True, check=True)
             subprocess.run([str(binary)], cwd=tmp, timeout=5, check=True)
 
 

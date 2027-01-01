@@ -67,15 +67,20 @@ using namespace strata::ds4;
 struct Chunk {
     @FENCES@
     bool flow = true, borrow = false, lm = false;
+    int cs = 0;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;
     int ring_n = 0, spec_k = -1, n_spec = 0;
     size_t base = 0, n_read = 0, n_dma = 0, n_comp = 0;
     uint64_t it_spec = 0, it_spec_unused = 0;
+    std::vector<int> fl_layers;
 };
 '''
 
 DEVICE_STUBS = r'''
-    struct Layer { int dev = 0, nm = 1, pv_n = 4, n_slots = 4; };
+    struct Layer {
+        int dev = 0, nm = 1, pv_n = 4, n_slots = 4, prompt_slots = 0;
+        struct { int own = -1; int owner(int) const { return own; } } reuse;
+    };
     struct Device {
         int id = 0, st = 0, decode_st = 0;
         int xcnt = 0, decode_xcnt = 11, attn_scr = 0, decode_attn = 22;
@@ -132,7 +137,25 @@ DEVICE_STUBS = r'''
     bool pick_path(int) { return true; }
     bool prepare_prompt_events(int n, std::string&) { return n <= 16; }
     bool ensure_prompt_snapshots(size_t, std::string&) { return true; }
-    bool restore_prompt_stage(int, std::string&) { return true; }
+    // DS4_MI50_SIDE17: count restores of borrowed slots and where they ran.
+    bool side17 = false;
+    std::atomic<bool> side_held{false};
+    std::thread::id controller_id;
+    std::atomic<int> restored[4]{};
+    std::atomic<bool> restored_on_controller{false};
+    bool restore_prompt_stage(int di, std::string&) {
+        bool owned = false;
+        for (int il : chunks[di]->fl_layers)
+            if (L[il].reuse.own >= 0) {
+                owned = true;
+                L[il].reuse.own = -1;
+            }
+        if (owned) {
+            ++restored[di];
+            if (std::this_thread::get_id() == controller_id) restored_on_controller = true;
+        }
+        return true;
+    }
     bool prepare_decode_streams(std::string&) {
         for (auto& d : devs)
             if (!d.decode_st) d.decode_st = 100;
@@ -234,6 +257,8 @@ DEVICE_STUBS = r'''
         c.ring_n = 12 + 2 * di;
         const size_t items = 19 + 3 * di + run.prompt_seq;
         c.n_spec = 2 + di;
+        // The row's reuse decision must not see a gate.
+        if (side17) assert(!active_prompt_gate);
         @START@
         const size_t phase = log.size() * items % c.ring_n;
         assert(c.base == phase && c.n_read == phase && c.n_dma == phase && c.n_comp == phase);
@@ -243,6 +268,17 @@ DEVICE_STUBS = r'''
             c.spec_k = k;
             c.it_spec += c.n_spec;
             @GATE@
+            if (side17) {
+                assert(active_prompt_gate);   // re-armed by allow_chunk
+                if (di == 0 && k == 1) {
+                    side_held = true;
+                    while (!decoded) {
+                        prompt_poll();
+                        if (run.failed->load()) return false;
+                        std::this_thread::yield();
+                    }
+                }
+            }
             // Hold a later prompt in flight until the expected decode turn.
             if (early && !k && wait_rounds[run.prompt_seq]) {
                 assert(active_prompt_gate);
@@ -472,6 +508,51 @@ DRIVER = r'''
         }
     }
 
+    // A solo row with demand: no pause until asked, then one decode after
+    // every stage that borrowed a resident slot restored it on its own
+    // worker. Stages without borrowed slots do not restore.
+    void side_solo(bool reject) {
+        side17 = true;
+        controller_id = std::this_thread::get_id();
+        for (int d = 0; d < 4; ++d) chunks[d]->fl_layers = {d};
+        for (int d : {0, 2}) {
+            L[d].prompt_slots = 2;
+            L[d].reuse.own = 5;
+        }
+        seq_bind(0);
+        std::vector<int> consumed;
+        std::string err;
+        int asked = 0;
+        auto demand = [&] {
+            assert(std::this_thread::get_id() == controller_id);
+            ++asked;
+            return side_held.load() && !decoded;
+        };
+        auto decode = [&] {
+            assert(std::this_thread::get_id() == controller_id && !active_prompt_gate);
+            assert(decode_slot_base == 2 && sq_bound == 0);
+            assert(restored[0] == 1 && restored[2] == 1 && !restored[1] && !restored[3]);
+            assert(!restored_on_controller);
+            for (int d = 0; d < 4; ++d) assert(L[d].reuse.own < 0);
+            ++decoded;
+            return false;
+        };
+        auto yield = [&] { return reject && decoded.load() != 0; };
+        assert(prompt_batch({1}, {ids[1].data()}, {3081}, {marks[1]}, {}, {}, err, yield, &consumed,
+                            decode, {}, demand));
+        assert(err.empty() && decoded == 1 && asked >= 1 && decode_slot_base == 0 && sq_bound == 0);
+        // One restore per pause. The trailing drain reached every stream.
+        assert(restored[0] == 1 && restored[2] == 1 && !restored[1] && !restored[3]);
+        for (auto& d : devs) assert(d.decode_st >= 101);   // drained after the decode
+        for (int d : {0, 2}) assert(devs[d].st >= 1);          // fenced by their hooks
+        for (auto& w : prompt_workers) assert(w->idle());
+        assert(consumed == std::vector<int>{reject ? 1234 : 3081});
+        assert(seq_pos(1) == consumed[0]);
+        // A publish or a batch cannot take the side path.
+        assert(!prompt_batch({1,3}, {ids[1].data(), ids[3].data()}, {3081,3200}, {marks[1], marks[3]},
+                             {}, {}, err, {}, &consumed, decode, {}, demand));
+    }
+
     void run(std::vector<int> slots, std::vector<int> expected, int yield_at = -1, int cancel = -1) {
         std::vector<const int*> data;
         std::vector<int> lengths, consumed;
@@ -519,6 +600,10 @@ int main() {
     for (bool fail : {false, true}) {
         Trial t;
         t.publish_during_prefill(fail);
+    }
+    for (bool reject : {false, true}) {
+        Trial t;
+        t.side_solo(reject);
     }
     {
         Trial t;

@@ -2122,6 +2122,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const int short_rounds = prompt_batch ? std::min(64, env_count("STRATA_DS4_SHORT_ROUNDS", 0)) : 0;
         const int stream_rounds = prompt_batch ? std::min(16, env_count("STRATA_DS4_STREAM_ROUNDS", 0)) : 0;
         const bool repeat_short = short_rounds && env_count("STRATA_DS4_SIDE16", 0) == 1;
+        // DS4_MI50_SIDE17: a solo long read keeps its workers and reuse, and a
+        // short line is answered while they are parked instead of draining.
+        const bool side17 = short_rounds && nseq > 1 && env_count("DS4_MI50_SIDE17", 0) == 1;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2755,7 +2758,80 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 admit(line, true, immediate ? nullptr : &window);
             };
             int fresh_answers = 0;
-            if (stream_rounds) {
+            // DS4_MI50_SIDE17. The window path only: an adaptive pick could
+            // take the chunk pass for a guest and re-enter warm_mu.
+            const bool side = side17 && resumable && batch.size() == 1 &&
+                acts.size() == 1 && acts.size() < (size_t) nseq && batch.front()->r.ids.size() >= 32768 &&
+                (!pick || std::string(pick) != "adaptive");
+            // Set while workers are parked. Stage zero then drains as SIDE16.
+            std::atomic<bool> side_yield{false};
+            // Staging a line consumes its short_posted notification. Carry
+            // any budget-limited backlog to the next pause on this thread.
+            bool side_pending = false;
+            std::function<bool()> demand;
+            if (side) {
+                // The bound slot must not be the reading row. Park on a free
+                // one; a guest may still take it, as with a published row.
+                for (int s = 0; s < nseq; ++s)
+                    if (seq_rid[(size_t) s] < 0 && s != batch.front()->seq) {
+                        initial = s;
+                        break;
+                    }
+                // Engine thread, nonblocking. Only a short line can ask.
+                demand = [&] {
+                    return !quit && !side_yield.load(std::memory_order_relaxed) &&
+                           (side_pending || short_posted.load(std::memory_order_acquire) > short_taken);
+                };
+                decode = [&, initial, active] {
+                    if (lines_posted.load(std::memory_order_acquire) != lines_taken) stage_lines();
+                    bool more = false;
+                    // One guest at a time, each read in windows of 16 and
+                    // answered within this pause (max_new <= short_rounds).
+                    // A burst of eight tiny questions fits in one pause.
+                    // Bound longer bursts by prompt work and rearm after
+                    // the model has given prefill its matching time slice.
+                    side_pending = false;
+                    size_t work = 0;
+                    for (int served = 0; !quit && !more; ++served) {
+                        if (served == 8 || work >= 192) {
+                            side_pending = !waiting.empty() && short_line(waiting.front());
+                            break;
+                        }
+                        if (!window && std::none_of(acts.begin(), acts.end(), active)) {
+                            guests = 0;
+                            join_turn(false);
+                        }
+                        if (!window) break;
+                        work += window->r.ids.size() - window->P.done;
+                        while (window) {
+                            const size_t rest = window->r.ids.size() - window->P.done;
+                            read_turn(*window, rest <= 17 ? rest : 16, false);
+                            if (window->done) {
+                                // This guest never belonged to the workers'
+                                // read batch. A failed or cancelled read has
+                                // already sent DONE and can release its slot.
+                                window->reading = false;
+                                window = nullptr;
+                                finish_done(true);
+                            } else if (!window->reading) window = nullptr;
+                        }
+                        more = std::any_of(acts.begin(), acts.end(), active);
+                        for (int left = short_rounds; left > 0 && more; --left) {
+                            round_turn(true);
+                            check_gpu_clean();
+                            finish_done(true);
+                            more = std::any_of(acts.begin(), acts.end(), active);
+                        }
+                    }
+                    // A short line the guest path cannot take: fall back to
+                    // the ordinary yield, preserving FIFO order.
+                    if (!side_pending && std::any_of(waiting.begin(), waiting.end(), short_line))
+                        side_yield.store(true, std::memory_order_release);
+                    bind(initial);
+                    return more || window;
+                };
+            }
+            if (stream_rounds && !side) {
                 const auto first = std::find_if(acts.begin(), acts.end(), active);
                 if (first != acts.end()) initial = (*first)->seq;
                 if (first != acts.end() || early) {
@@ -2872,7 +2948,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             // Keep the original one-shot budget for groups and active replies.
             const bool rearm = repeat_short && resumable && (interrupted || expedited) &&
                 batch.size() == 1 && acts.size() == 1 && lengths.front() >= 32768 && !batch.front()->P.from;
-            if (resumable) {
+            if (side) yield = [&] { return side_yield.load(std::memory_order_acquire); };
+            else if (resumable) {
                 const bool available = (rearm || (!interrupted && !expedited)) && acts.size() < (size_t) nseq;
                 yield = [&, available, remaining = rearm ? 4 : 0]() mutable {
                     if (remaining > 0) {
@@ -2883,7 +2960,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 };
             }
             const bool ok = m.feed_prompt_batch(seq, ids, lengths, inner, stopped, progress, failure,
-                                                yield, resumable || decode ? &consumed : nullptr, decode, publish);
+                                                yield, resumable || decode ? &consumed : nullptr, decode, publish,
+                                                demand);
             check_gpu_clean();
             // Prefill can end between windows. The ordinary queue resumes
             // this prompt from its exact cursor and owns cancellation again.

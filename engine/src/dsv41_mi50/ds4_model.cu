@@ -14777,7 +14777,8 @@ struct Model::Impl {
                       const std::function<void(int, int)>& report, std::string& err,
                       const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
                       const std::function<bool()>& decode = {},
-                      const std::function<void(int)>& publish = {}) {
+                      const std::function<void(int)>& publish = {},
+                      const std::function<bool()>& demand = {}) {
         const size_t nr = seq.size();
         if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() ||
             ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
@@ -14796,10 +14797,20 @@ struct Model::Impl {
         const bool start_on_first = decode && seq.front() == sq_bound && publish && nr > 1;
         if (publish && !decode) return false;
         if (decode && !start_on_first && std::find(seq.begin(), seq.end(), sq_bound) != seq.end()) return false;
+        // DS4_MI50_SIDE17: one solo row. Decode runs only when the engine
+        // thread's nonblocking demand() asks (or its answer continues).
+        // Reuse stays on. Each worker restores its own borrowed resident
+        // slots at the safe point where it parks, before pause() returns.
+        const bool side = static_cast<bool>(demand);
+        if (side && (!decode || publish || nr != 1)) return false;
         // Only stage zero decides where to yield. Do not lose a restore
         // point held in the stage's scratch buffers. Once the first mark
         // is reached the current row must finish before another can start.
         bool yielded = false;
+        // DS4_MI50_SIDE17: set once the gate exists. Stage threads start each
+        // row without a gate so run_dev_chunks keeps reuse (its decision
+        // precedes chunk 0); allow_chunk re-arms the gate from then on.
+        PromptGate* side_gate = nullptr;
         // Stage zero writes this before admitting each chunk. The controller
         // reads it only with all workers parked or departed under the gate.
         bool pipeline_full = false;
@@ -14840,6 +14851,7 @@ struct Model::Impl {
             // negative value encodes -(count + 1) at a stop or yield.
             // A lagging stage must still consume every committed transfer.
             r.allow_chunk = [&, i](int di, int k) {
+                if (side_gate) active_prompt_gate = side_gate;
                 if (di == 0 && r.handoff_base + k >= (int) devs.size() - 1) pipeline_full = true;
                 if (k == 0) return true;
                 if (di == 0) {
@@ -14915,6 +14927,7 @@ struct Model::Impl {
         }
         auto& stages = decode ? prompt_workers : workers;
         PromptGate gate(stages.size());
+        if (side) side_gate = &gate;
         const int bound = sq_bound;
         seq_park();
         for (size_t i = 0; i < nr; ++i) {
@@ -14925,11 +14938,35 @@ struct Model::Impl {
         }
         const double t0 = now_ms();
         std::vector<std::string> errors(devs.size());
+        // Every poll site is outside flow_layer: no planned ring item still
+        // refers to a borrowed slot, and all writes to one were issued on
+        // this stage's cs. Ownership can be released while its restore is
+        // still queued (prompt_plan's on st, the final chunk's on cs), so a
+        // stage with reuse always fences: drain cs and st, copy the owned
+        // originals on st, drain st and cs again. Neither st nor decode_st
+        // can then see a borrowed or half-restored weight. Later chunks
+        // re-admit normally. Stages without prompt slots never borrow.
+        const auto settle_stage = [&](size_t di, std::string& err) {
+            CK(cudaSetDevice(devs[di].id));
+            CK(cudaStreamSynchronize(devs[di].st));
+            CK(cudaStreamSynchronize(chunks[di]->cs));
+            return true;
+        };
+        std::vector<std::function<void()>> park(side ? devs.size() : 0);
+        for (size_t di = 0; di < park.size(); ++di)
+            park[di] = [&, di] {
+                if (failed.load() || !chunks[di]) return;
+                bool reuse = false;
+                for (int il : chunks[di]->fl_layers) reuse = reuse || L[(size_t) il].prompt_slots > 0;
+                if (!reuse) return;
+                if (!restore_prompt_stage(di, errors[di]) || !settle_stage(di, errors[di])) failed.store(true);
+            };
         const unsigned base = win_seq;
         win_seq += events;
         for (size_t di = 0; di < devs.size(); ++di)
             stages[di]->submit([&, di] {
                 if (decode) active_prompt_gate = &gate;
+                if (!park.empty()) active_prompt_park = &park[di];
                 int next = 0;
                 for (size_t i = 0; i < nr && !failed.load(); ++i) {
                     Run& r = runs[i];
@@ -14950,13 +14987,20 @@ struct Model::Impl {
                         }
                         if (failed.load() || dispatch[i].load() == -1) continue;
                     }
+                    // The reuse decision at the start of the row must not
+                    // see a gate. allow_chunk sets it again before chunk 0.
+                    if (side_gate) active_prompt_gate = nullptr;
                     const bool ok = run_dev_chunks((int) di, r, errors[di]);
+                    if (decode) active_prompt_gate = &gate;
                     if (!ok && errors[di] == kHalted && !failed.load()) {
                         // halt_end drained speculative reads and both GPU
                         // streams. Restore this stage before its next row.
                         if (di == 0) next = r.handoff_base - dispatch[i].load() - 1;
                         errors[di].clear();
-                        if (restore_prompt_stage(di, errors[di])) continue;
+                        // SIDE17: a departed stage's restore copies must land
+                        // before a later side decode on another stream.
+                        if (restore_prompt_stage(di, errors[di]) && (!side_gate || settle_stage(di, errors[di])))
+                            continue;
                     }
                     if (!ok || !finish_prompt_stage((int) di, r, batch_logits.data() + i * g.vocab, errors[di])) {
                         failed.store(true);
@@ -14966,6 +15010,7 @@ struct Model::Impl {
                 }
                 if (decode) {
                     active_prompt_gate = nullptr;
+                    active_prompt_park = nullptr;
                     gate.depart();
                 }
             });
@@ -15011,7 +15056,7 @@ struct Model::Impl {
             return publish && published + 1 < nr &&
                    finished[published].load(std::memory_order_acquire) == (int) devs.size();
         };
-        bool answering = decode && !start_on_first;
+        bool answering = decode && !start_on_first && !side;
         // A separate decode burst per prompt stops all four prefill
         // workers each time. Share a burst between adjacent interior
         // rows of a full, uniform batch. The first row starts immediately
@@ -15038,11 +15083,16 @@ struct Model::Impl {
         };
         constexpr double slice_ms = 30;
         double due = t0 + slice_ms, decode_ms = 0;
+        // A new guest waits at least as long as the previous side pause
+        // took, so prefill keeps at least half of the time under load.
+        double side_due = t0;
         for (;;) {
             bool all = true;
             for (auto& w : stages) all = all && w->idle();
             if (all) break;
-            if (!failed.load() && (publish_due() || (answering && now_ms() >= due))) {
+            const bool wanted = side && !answering && now_ms() >= side_due && demand();
+            if (!failed.load() && (publish_due() || (answering && now_ms() >= due) || wanted)) {
+                const double side_begin = now_ms();
                 if (gate.pause()) {
                     if (!failed.load()) {
                         const double begin = now_ms();
@@ -15071,14 +15121,17 @@ struct Model::Impl {
                         seq_park();
                         n_logits = 1;
                         logits_all = false;
-                        if (overlap) {
+                        // Side decode read restored slots on st. It must be
+                        // done before a resumed stage fills them again.
+                        if (overlap || side) {
                             if (!drain_decode_streams(err)) failed.store(true);
-                            swap_decode_streams();
+                            if (overlap) swap_decode_streams();
                         }
                         decode_ms += now_ms() - begin;
                     }
                     gate.resume();
                     due = now_ms() + slice_ms;
+                    if (side) side_due = now_ms() + std::max(slice_ms, now_ms() - side_begin);
                 } else answering = false;
             }
             for (size_t i = published; report && i < nr; ++i) {
@@ -18667,10 +18720,12 @@ bool Model::feed_prompt_batch(const std::vector<int>& seq, const std::vector<con
                               const std::function<void(int, int)>& progress, std::string& err,
                               const std::function<bool()>& yield, std::vector<int>* consumed,
                               const std::function<bool()>& decode,
-                              const std::function<void(int)>& publish) {
+                              const std::function<void(int)>& publish,
+                              const std::function<bool()>& demand) {
     if (p_->gpu_dirty(err)) return false;
 #if defined(STRATA_EXPERIMENTAL_GFX906)
-    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed, decode, publish);
+    return p_->prompt_batch(seq, ids, lengths, inner, stopped, progress, err, yield, consumed, decode, publish,
+                            demand);
 #else
     return false;
 #endif

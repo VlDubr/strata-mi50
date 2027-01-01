@@ -160,7 +160,13 @@ public:
                            const std::function<void(int, int)>& progress, std::string& err,
                            const std::function<bool()>& yield = {}, std::vector<int>* consumed = nullptr,
                            const std::function<bool()>& decode = {},
-                           const std::function<void(int)>& publish = {});
+                           const std::function<void(int)>& publish = {},
+                           const std::function<bool()>& demand = {});
+    /// demand (DS4_MI50_SIDE17): a single row with decode and no publish.
+    /// The caller's thread polls it, without blocking, between its other
+    /// checks. On true, the workers park at their next safe point after
+    /// restoring every borrowed resident expert, then decode runs once. It
+    /// repeats every slice while decode returns true. Reuse stays enabled.
     bool select_prompt_row(int row, std::string& err);
     /// The next token from the last feed's last logit row (greedy when temperature <= 0).
     int sample(float temperature, float top_p, int top_k, float min_p, uint64_t seed, uint64_t counter);

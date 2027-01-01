@@ -5,6 +5,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <functional>
 #include <mutex>
 
 namespace strata::ds4 {
@@ -13,8 +14,12 @@ class PromptGate {
 public:
     explicit PromptGate(std::size_t workers) : active_(workers) {}
 
-    void poll() {
+    // before_park, if any, runs on the calling worker outside the lock,
+    // once per pause and before the worker counts as parked. pause() does
+    // not return until it has finished on every worker still active.
+    void poll(const std::function<void()>* before_park = nullptr) {
         if (!requested_.load(std::memory_order_acquire)) return;
+        if (before_park && *before_park) (*before_park)();
         std::unique_lock<std::mutex> lock(mu_);
         if (!requested_.load(std::memory_order_relaxed)) return;
         ++parked_;
@@ -54,9 +59,11 @@ private:
 };
 
 inline thread_local PromptGate* active_prompt_gate = nullptr;
+// Optional per-worker hook for active_prompt_gate (see PromptGate::poll).
+inline thread_local const std::function<void()>* active_prompt_park = nullptr;
 
 inline void prompt_poll() {
-    if (active_prompt_gate) active_prompt_gate->poll();
+    if (active_prompt_gate) active_prompt_gate->poll(active_prompt_park);
 }
 
 }  // namespace strata::ds4
