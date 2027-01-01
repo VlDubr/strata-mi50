@@ -75,6 +75,30 @@ word and slot history. The [original input](p16a-long.jsonl) was already
 cached on perf16a and took 88.9, 36.0 and 46.3 ms without a background
 spill. These observations cannot isolate how much latency the writer saves.
 
+## Per-card power trial
+
+The [optional test helper](../../../tools/mi50_prefill_budget.py)
+started each board at 145 W and stepped each limit down independently
+as temperature rose. The final settings were 100 / 110 / 105 / 125 W
+in all three trials. The four limits returned to 225 W after every
+request. The helper is separate from the service. It defaults to a
+read-only check. Its explicit apply mode requires write access to
+the four board controls, a supervising process holding stdin open,
+and independent thermal monitoring.
+
+| New tokens | First word | First content, s | Real prefill, tok/s | Peak hotspot, °C | Cooling, s |
+|---:|:---|---:|---:|---:|---:|
+| [131,072](p16b-131072.jsonl) | Copper | 340.14 | 385.75 | 87 | 0 |
+| [196,608](p16b-196608.jsonl) | Ocean | 526.45 | 373.84 | 88 | 0 |
+| [262,040](p16b-262040.jsonl) | Thorn | 862.10 | 304.21 | 89 | 150.28 |
+
+These are separate uncached requests on perf16a with alternative
+prefixes. The fastest 128K observation in this series did not carry
+over to 192K. NVMe cooling delayed the 256K request even with cooler
+GPUs. The per-card policy is excluded from the deployed profile.
+The [128K](p16b-131072-caps.log), [192K](p16b-196608-caps.log)
+and [256K](p16b-262040-caps.log) logs show the limit changes.
+
 ## Test conditions
 
 The comparison uses DeepSeek-V4.1-Flash 1214 uncensored IQ2_XS on four

@@ -59,6 +59,20 @@ def totals():
         print(f"{label} {count:,} / {base:,} ({100 * (1 - count / base):.2f}% fewer)")
 
 
+def budget_trials():
+    for n in MEASURE:
+        r = read_cold(HERE / "p16b", n)
+        lines = (HERE / f"p16b-{n}-caps.log").read_text(encoding="utf-8").splitlines()
+        require(lines and lines[-1] == "restored", "incomplete power log")
+        caps = [list(map(int, line.split()[1:])) for line in lines[:-1]]
+        require(caps[0] == [145] * 4 and all(len(row) == 4 for row in caps), "unexpected start")
+        require(all(100 <= b <= a <= 145 for x, y in zip(caps, caps[1:])
+                    for a, b in zip(x, y)), "unexpected board limit")
+        require(r["input_hash"] != read_cold(HERE / "p16a", n)["input_hash"], "expected alternate prefix")
+        print(n, "alternate input", r["ttft"], r["prefill"], r["decode"], r["peak"],
+              r["pause_seconds"], caps[-1])
+
+
 def main():
     before, after = HERE / "p16std", HERE / "p16a"
     results = list(compare_cold(before, after))
@@ -68,6 +82,7 @@ def main():
     ttft = [sum(r["ttft"][k] for r in results) for k in ("before", "after")]
     print(f"Sum to first content {ttft[0]:.2f} -> {ttft[1]:.2f} s ({(ttft[1]/ttft[0]-1)*100:+.2f}%)")
     totals()
+    budget_trials()
     old = parse(OLD / "p15c-decode.jsonl")
     trials = [parse(HERE / f"{tag}-decode.jsonl") for tag in ("p16a", "p16a-repeat")]
     for runs in trials:
