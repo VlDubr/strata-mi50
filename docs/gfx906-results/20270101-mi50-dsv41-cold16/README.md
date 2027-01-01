@@ -1,5 +1,80 @@
 # Uncached DeepSeek-V4.1-Flash 1214 on four MI50s
 
+## Repeated short arrivals on perf16e
+
+On [perf16d](p16dmix-131072.jsonl), once a long read yielded to the
+first short request the scheduler could not grant a second interruption.
+On [perf16e](p16emix-131072.jsonl), `STRATA_DS4_SIDE16=1` lets a solo
+cold read of at least 32,768 tokens yield again. On each restart stage
+zero admits four more chunks before it checks for another short input.
+This rule also covers a short request that arrived before the first
+chunk. It preserves the previous policy for groups, active replies and
+restored prefixes. If a restore point is already in progress, that
+row must finish. The remaining delay includes time to drain work that
+has already entered the pipeline.
+
+| Request | Long tokens read on arrival | First content on perf16d, s | On perf16e, s | Change |
+|:---|---:|---:|---:|---:|
+| 23-token question | 33,539 | 25.09 | 25.25 | +0.60% |
+| 22-token question | 100,617 | 64.78 | 26.10 | −59.71% |
+| 131,072-token log | 0 | 309.20 | 328.01 | +6.08% |
+
+Both tests used 105 W per GPU with zero cached tokens and no cooling
+pauses. All input and answer hashes matched. Both questions finished
+before the long answer, which returned the three codes in the requested
+order. This is one paired test. The second short request saved 38.68 s
+and the long request took 18.81 s longer. In a separate solo run, the
+identical 128K speed input took 293.88 s on perf16d and 306.87 s on
+perf16e (+4.42%). The two builds gave the same answer and recorded
+identical counts of expert batches and metadata uploads. This variation
+limits how precisely the cost of the interruption can be isolated.
+
+### Uncached requests on the deployed profile
+
+The [perf16e trace](p16e-trace.json) confirms zero reused tokens at all
+three depths. Each row represents one complete HTTP request at 105 W
+per GPU with 96 output tokens. The 128K input is identical to the
+earlier one. For the other two sizes we changed the first word and
+adjusted the padding to avoid restoring a previous conversation. Those
+two rows are independent checks of the [deployed engine](p16e-runtime.json).
+The matched comparison with perf15b uses perf16d below.
+
+| Fresh tokens | First word | First content, s | Prefill, tok/s | Decode, tok/s | Cooling, s |
+|---:|:---|---:|---:|---:|---:|
+| [131,072](p16e-131072.jsonl) | Violet | 306.87 | 427.62 | 34.12 | 0 |
+| [196,608](p16e-196608.jsonl) | Prairie | 435.45 | 452.06 | 33.98 | 0 |
+| [262,040](p16e-262040.jsonl) | Willow | 584.98 | 448.48 | 33.83 | 2.07 |
+
+At 256K the counters advanced at about 475 tok/s over the 5–35% input
+band and 454 tok/s over the 65–95% band. Peak GPU hotspot was 92 °C.
+The separate [short answer check](p16equal-small.jsonl) scored 14/15
+and reproduced the same error on the Russian word count. There was no
+cache reuse in that check. The [GPU counters](p16e-counters.log) show
+the same expert placement and workspace size as perf16d.
+
+### Short generation on the deployed profile
+
+The first five groups at each level followed an eight-client warm-up
+with no cached tokens. The repeat also warmed eight clients, six of
+whom had matching cached prefixes. Every timed group had the same token
+and cache counts. All 150 short answers, 40 smoke-test answers and eight
+arithmetic checks matched perf16d by hash. Power limits were 225 W.
+
+| Clients | [First total](p16e-decode.jsonl), tok/s | [Repeat total](p16e-repeat-decode.jsonl) | Pooled total | Pooled decode per client |
+|---:|---:|---:|---:|---:|
+| 1 | 40.52 | 40.24 | 40.25 | 40.33 |
+| 2 | 79.51 | 79.35 | 79.36 | 40.14 |
+| 4 | 143.68 | 143.47 | 143.51 | 36.90 |
+| 8 | 212.91 | 213.45 | 213.13 | 27.87 |
+
+The medians include every group. Three groups in the first run were
+unusually slow at 13.77, 40.55 and 129.43 tok/s total for one, two
+and eight clients respectively. The slower intervals occurred during
+generation. The cause is unresolved. The repeat ranged from 211.21
+to 213.94 tok/s at eight clients. The original December 30 procedure
+uses a single warm-up client and three groups at each level. See the
+[separate rerun](p16ehistory-decode.jsonl) and [comparison](history.py).
+
 ## Cold prefill with compact buffers on perf16d
 
 The 256K request reached first content **148.53 seconds sooner** than on
@@ -331,8 +406,8 @@ baseline. The final comparison above uses `index16exact`.
 
 Run these commands from the repository root with Python 3. The first
 report repeats the December 30 comparison. The second validates the
-768-row runs and the third checks all four builds, the 3,072-row path
-and the separate fixed-answer tests.
+768-row runs and the third checks the four matched builds, the 3,072-row path,
+the additional scheduler build and the separate fixed-answer tests.
 
 ```sh
 python3 docs/gfx906-results/20270101-mi50-dsv41-cold16/history.py
@@ -351,6 +426,11 @@ python3 tools/mi50_cold16.py --directory notes15 --size 131072 --word Violet
 python3 tools/mi50_cold16.py --directory notes15 --size 196608 --word Winter
 python3 tools/mi50_cold16.py --directory notes15 --size 262040 --word Island
 ```
+
+For the additional perf16e runs use `Violet`, `Prairie` and `Willow`.
+The mixed test uses the same `Seabird` input on each of two isolated
+runs. The short questions arrive at the first matching progress sample
+after one quarter and three quarters of the log have been read.
 
 The [quality probe](../../../tools/mi50_quality16.py) checks 15 short
 answers against a fixed key. Its separate long request places one code

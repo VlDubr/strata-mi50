@@ -14797,6 +14797,37 @@
    "retired_in": ""
   },
   {
+   "name": "STRATA_DS4_SIDE16",
+   "backends": [
+    "hip"
+   ],
+   "reads": [
+    {
+     "file": "engine/src/dsv41_mi50/ds4_main.cpp",
+     "line": 2127,
+     "backend": "hip",
+     "fn": "env_count"
+    }
+   ],
+   "parse": "int",
+   "default_state": null,
+   "code_default": "0",
+   "engine_sets": [],
+   "engine_defaults": [],
+   "launch_files": [],
+   "launch_sets": [],
+   "launch_reads": [],
+   "doc_mentions": [
+    "docs/GFX906.md:23",
+    "docs/gfx906-results/20270101-mi50-dsv41-cold16/README.md:7"
+   ],
+   "status": "opt-in",
+   "owner": "",
+   "note": "With STRATA_DS4_PROMPT_BATCH=1 and STRATA_DS4_SHORT_ROUNDS enabled on gfx906, set 1 to let a solo cold prompt of at least 32768 tokens yield again after four more chunks. The default is 0 (off). The MI50 deployment enables it.",
+   "retire_after": "",
+   "retired_in": ""
+  },
+  {
    "name": "STRATA_DS4_SLOT_CAP",
    "backends": [
     "cuda-hip"

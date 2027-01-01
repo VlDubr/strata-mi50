@@ -10,7 +10,7 @@ debugging and are kept in `terminal/data/settings-register.json`.
 A number or a word is set like any environment variable, for example `STRATA_KVA=1`. In the Terminal, `strata launch --set NAME=value`
 puts it in the model's run configuration.
 
-## Switches you can turn on (1054)
+## Switches you can turn on (1055)
 
 Off unless you set them. The last column says where each one is described.
 
@@ -156,6 +156,7 @@ Off unless you set them. The last column says where each one is described.
 | `STRATA_DS4_RESTORE_TAIL_AUTO` | number | NVIDIA and AMD | - |
 | `STRATA_DS4_REUSE` | number | NVIDIA and AMD | - |
 | `STRATA_DS4_SHORT_ROUNDS` | number | AMD | [README.md](gfx906-results/20261231-mi50x4-v0247-dsv41-perf6/README.md), [README.md](gfx906-results/20261231-mi50x4-v0247-dsv41-perf7/README.md), [README.md](gfx906-results/20261231-mi50x4-v0247-dsv41-perf8/README.md) |
+| `STRATA_DS4_SIDE16` | number | AMD | [GFX906.md](GFX906.md), [README.md](gfx906-results/20270101-mi50-dsv41-cold16/README.md) |
 | `STRATA_DS4_SLOT_CAP` | number | NVIDIA and AMD | - |
 | `STRATA_DS4_SLOT_DAYS` | number | NVIDIA and AMD | - |
 | `STRATA_DS4_SLOT_DIR` | text | NVIDIA and AMD | - |

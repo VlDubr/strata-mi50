@@ -104,7 +104,7 @@ class SettingsRegister(unittest.TestCase):
     def test_mi50_decode_rounds_are_opt_in(self):
         reads, _ = sr.scan_engine()
         catalog = json.loads((sr.ROOT / "app/host/server/expert-settings-catalog.json").read_text(encoding="utf-8"))
-        for name in ("STRATA_DS4_SHORT_ROUNDS", "STRATA_DS4_STREAM_ROUNDS"):
+        for name in ("STRATA_DS4_SHORT_ROUNDS", "STRATA_DS4_SIDE16", "STRATA_DS4_STREAM_ROUNDS"):
             with self.subTest(name=name):
                 entry = next(e for e in self.entries if e["name"] == name)
                 self.assertEqual(sr._merge_parse(reads[name]), ("int", None, "0"))

@@ -1,0 +1,27 @@
+ds4 drain15 resident replies=1
+ds4 drain15 resident replies=128
+ds4 drain15 resident replies=1024
+ds4 index15 check phase=prefill pos=98337 R=2 T=256 keys=49168 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98465 R=1 T=224 keys=98465 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98337 R=1 T=256 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=1 device=0 chunks=43 bounds=430/3657 slots=11/430 light=126050/2012768
+ds4 meta16 sample=1 device=1 chunks=43 bounds=430/5295 slots=11/430 light=216339/2119168
+ds4 meta16 sample=1 device=2 chunks=43 bounds=430/5780 slots=11/430 light=225896/2121136
+ds4 meta16 sample=1 device=3 chunks=43 bounds=430/4413 slots=11/430 light=198638/2051776
+ds4 index15 check phase=decode pos=131072 R=2 T=1 keys=65536 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=131073 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=2 device=0 chunks=64 bounds=640/5612 slots=11/640 light=193390/3004400
+ds4 meta16 sample=2 device=1 chunks=64 bounds=640/8276 slots=11/640 light=335675/3179280
+ds4 meta16 sample=2 device=2 chunks=64 bounds=640/8800 slots=11/640 light=334432/3167040
+ds4 meta16 sample=2 device=3 chunks=64 bounds=640/6729 slots=11/640 light=296013/3062752
+ds4 meta16 sample=3 device=0 chunks=86 bounds=860/7599 slots=11/860 light=265679/4046752
+ds4 meta16 sample=3 device=1 chunks=86 bounds=860/11316 slots=11/860 light=455450/4288400
+ds4 meta16 sample=3 device=2 chunks=86 bounds=860/11805 slots=11/860 light=450739/4256896
+ds4 meta16 sample=3 device=3 chunks=86 bounds=860/9110 slots=11/860 light=399132/4115472
+ds4: CUDA0 compact16: 550871040 bytes in the original chunk, 62914560 extra after expert placement, 555745280 free (floor 535494144)
+ds4: CUDA1 compact16: 539729920 bytes in the original chunk, 74055680 extra after expert placement, 549453824 free (floor 402653184)
+ds4: CUDA2 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 543162368 free (floor 402653184)
+ds4: CUDA3 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 545259520 free (floor 402653184)
+ds4: MI50 cold prompts >= 32768 tokens use chunks up to 3072 (ordinary 768)
+ds4: 4719 routed experts on the CPU lane (53.9 GB): 4719 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads

@@ -97,7 +97,7 @@ def cold():
 
 def short(tag):
     a, b = [parse(HERE / f"{t}-decode.jsonl") for t in ("p16a", tag)]
-    if tag == "p16d":
+    if tag in ("p16d", "p16e"):
         require(sum(x["checked"] for x in compare(a, b)) == 75, "decode coverage")
     for n in (1, 2, 4, 8):
         pairs = [(r, s) for k in a if k[0] == n for r, s in zip(a[k]["rows"], b[k]["rows"])]
@@ -109,13 +109,13 @@ def short(tag):
         before, after = [[r["sha256"] for group in read(t, test) for r in group["rows"] if r["ok"]]
                          for t in ("p16a", tag)]
         require(len(before) == len(after) == expected, test)
-        if tag == "p16d":
+        if tag in ("p16d", "p16e"):
             require(before == after, test)
         print(tag, test, "equal", sum(x == y for x, y in zip(before, after)), "/", expected)
 
 
-def mixed():
-    group, = read("p16dmix", "131072")
+def mixed(tag):
+    group, = read(tag, "131072")
     long, = group["rows"]
     short = group["side_requests"]
     require(long["prompt_tokens"] == 131072 and long["cache_n"] == 0 and
@@ -128,15 +128,58 @@ def mixed():
         require(row["target"] == target and target <= row["at_read"] < target + 16384 and
                 row["cache_n"] == 0 and row["finish"] == "stop" and row["correct"] and
                 0 < row["ttft"] <= row["seconds"], "side request")
-    info = json.loads((HERE / "p16dmix-131072-thermal.json").read_bytes())
+    info = json.loads((HERE / f"{tag}-131072-thermal.json").read_bytes())
     require(info["size"] == 131072 and info["seconds"] >= long["seconds"], "missing mixed telemetry")
-    print("mixed first content", long["ttft"], "pauses", info["pauses"],
+    print(tag, "mixed first content", long["ttft"], "pauses", info["pauses"],
           "side requests", [(r["at_read"], r["ttft"], r["finished_before_long"]) for r in short])
+    return [long, *short]
+
+
+def scheduler():
+    """Compare two late short requests at the same input positions."""
+    before, after = mixed("p16dmix"), mixed("p16emix")
+    for a, b in zip(before, after):
+        for key in ("case", "input_hash", "sha256", "prompt_tokens", "completion_tokens", "at_read"):
+            require(a.get(key) == b.get(key), f"mixed workload changed at {key}")
+        print(a["case"], "first", a["ttft"], b["ttft"], round(100*(b["ttft"]/a["ttft"]-1), 2), "%")
+    prev, new = [json.loads((HERE / f"{t}-runtime.json").read_bytes()) for t in ("p16d", "p16e")]
+    require(new["environment"] == dict(prev["environment"], STRATA_DS4_SIDE16="1") and
+            new["health"] == "healthy" and new["loaded"] and new["restarts"] == 0, "side request profile")
+    for field in ("tokenizer_sha256", "initial_profile_sha256", "model", "concurrency", "cpipe", "f16_rows"):
+        require(new[field] == prev[field], field)
+    log = (HERE / "p16e-counters.log").read_text(encoding="utf-8")
+    rows = (HERE / "p16d-counters.log").read_text(encoding="utf-8").splitlines()
+    sample = [line for line in rows if line.startswith("ds4 meta16 sample=1 ")]
+    require(len(sample) == 4 and all(line in log for line in sample) and
+            "4719 routed experts on the CPU lane" in log, "first cold run")
+    for i, n in enumerate(MEASURE):
+        a, b = [read_cold(HERE / t, n) for t in ("p16d", "p16e")]
+        require(a["model"] == b["model"], "different model")
+        require((a["input_hash"] == b["input_hash"]) == (i == 0), "unexpected prefix")
+        if i == 0:
+            require(a["answer"] == b["answer"], "different solo 128K answer")
+        print(n, "perf16e", "matched input" if i == 0 else "different prefix",
+              *(round(b[k], 3) for k in ("ttft", "prefill", "decode", "pause_seconds")),
+              verify_trace(HERE / "p16e", i))
+    ref = parse(HERE / "p16d-decode.jsonl")
+    trials = [parse(HERE / f"{t}-decode.jsonl") for t in ("p16e", "p16e-repeat")]
+    for trial in trials:
+        require(sum(x["checked"] for x in compare(ref, trial)) == 75, "short run")
+    for n in (1, 2, 4, 8):
+        values = [r for t in trials for (c, _), r in t.items() if c == n]
+        print(n, "perf16e pooled", *(round(median(r[k] for r in values), 4)
+                                     for k in ("median_decode", "aggregate", "ttft_max")),
+              "aggregate range", min(r["aggregate"] for r in values), max(r["aggregate"] for r in values))
+    deployed = score("p16e", "small")
+    reference = read("p16dqual", "small")[0]["rows"]
+    require(all(b["cache_n"] == 0 and a["input_hash"] == b["input_hash"] and a["sha256"] == b["sha256"]
+                for a, b in zip(reference, deployed)), "fixed short answers")
+    short("p16e")
 
 
 if __name__ == "__main__":
     cold()
-    mixed()
+    scheduler()
     for candidate, number in (("p16c", 4898), ("p16d", 4719)):
         counters(candidate, number)
         short(candidate)

@@ -38,7 +38,7 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 | --- | --- | ---: | ---: | --- |
 | [Qwen3.8-Flash-Next](#performance) | `UD-Q5_K_XL` | 86.4 tok/s | 112.8–124.8 tok/s · N=10 | 262,144 tokens per conversation |
 | [GLM-5.3-Flash](#glm-53-flash) | `UD-Q4_K_XL` | 36 tok/s | 37 tok/s · N=4 | 131,072 tokens · vision and tools |
-| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 40.52 tok/s | **213.18 tok/s · N=8** | perf16d · 128-token HTTP test · vision and SSD KV cache |
+| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 40.33 tok/s | **213.13 tok/s · N=8** | perf16e · 128-token HTTP test · vision and SSD KV cache |
 
 > [!NOTE]
 > Each row uses its own workload and release. N counts concurrent requests. All measurements used MI50 32 GB cards. Support for gfx906 is experimental and MI60 remains untested.
@@ -46,7 +46,7 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 - **Qwen throughput.** Two tuning rounds raised mean decode across three fixed prompts from 55.9 to 86.4 tok/s (+55%) with byte-identical greedy output. Eight greedy prompts also matched byte for byte in solo and batch runs.
 - **Qwen capacity.** Four groups of three slots keep all 24,576 experts in VRAM at full context. For one request, [tensor parallelism](#all-cards-split-tensor-parallel) reached 94–99 tok/s using direct writes between GPUs.
 - **GLM on four cards.** The 320B model uses a multi-token prediction head and CPU experts. Single-request decode exceeded 3× llama.cpp throughput on the same hardware.
-- **DeepSeek long prompts.** A fresh 262,040-token prompt reached first content in 583.67 s, down from 732.20 s (−20.29%).
+- **DeepSeek long prompts.** On matched 262,040-token inputs, perf16d cut time to first content from 732.20 to 583.67 s (−20.29%).
 
 > [!TIP]
 > Start with the [Qwen Docker guide](#quick-start) or jump to the [DeepSeek settings](#deepseek-v41-flash) or [GLM deployment](#glm-53-flash). Build for `gfx906` directly. Leave `HSA_OVERRIDE_GFX_VERSION` unset and avoid RDNA wheels.
@@ -55,7 +55,30 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 
 **IQ2_XS · 2027-01-01 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47 API**
 
-### Uncached requests at 128K to 256K
+### Short arrivals during a cold prompt on perf16e
+
+On the deployed profile a solo cold read of at least 32,768 tokens
+can yield again after it admits four more chunks. With the same
+131,072-token log, a second short question reached first content in
+**26.10 s instead of 64.78 s** on perf16d. The first question took
+25.25 s instead of 25.09 s. The log took 328.01 s instead of 309.20 s
+(+6.08%). Both runs returned the same three codes and both short
+answers correctly.
+
+At normal power, ten groups of 128 output tokens per level gave a
+median **40.33 tok/s** for one stream and **213.13 tok/s** combined
+for eight. All 150 short answers matched perf16d. Three slow groups
+in the first series did not recur in the second. The
+[full data](docs/gfx906-results/20270101-mi50-dsv41-cold16/README.md)
+include both runs and the one-client warm-up used in the original test.
+
+The deployed perf16e profile processed 131,072, 196,608 and 262,040
+fresh tokens in **306.87, 435.45 and 584.98 s** to first content
+(427.62, 452.06 and 448.48 tok/s at 105 W per GPU). The two larger
+inputs had a new first word to avoid reuse. The table below uses
+the earlier identical-input experiment.
+
+### Uncached requests at 128K to 256K on perf16d
 
 **perf16d** cut time to first content by **53 to 149 seconds** on
 three synthetic documents. Every input token was processed. Each
@@ -125,22 +148,22 @@ See the [records and checks](docs/gfx906-results/20270101-mi50-dsv41-context15/R
 ### Since the first measurement on this server
 
 On 2027-01-01 we repeated the [original 2026-12-30 HTTP test](docs/gfx906-results/20261230-mi50x4-v0247-dsv41/bench.py)
-on perf16d. Both runs used one 16-token warm-up and three groups of
+on perf16e. Both runs used one 16-token warm-up and three groups of
 128 output tokens per client at each level. The table shows medians.
 First content is the slowest client in each group.
 
 | Clients | Decode per client, tok/s | Change | Total, tok/s | Change | First content, ms |
 |---:|---:|---:|---:|---:|---:|
-| 1 | 21.47 → 40.35 | +87.91% | 21.48 → 40.26 | +87.44% | 45.0 → 31.4 |
-| 2 | 18.44 → 40.07 | +117.23% | 36.68 → 77.18 | +110.42% | 92.6 → 61.7 |
-| 4 | 14.29 → 36.66 | +156.62% | 56.37 → 142.61 | +152.96% | 183.2 → 122.9 |
-| 8 | 9.01 → 27.76 | +208.09% | 70.78 → 212.09 | +199.63% | 365.3 → 241.7 |
+| 1 | 21.47 → 40.15 | +86.97% | 21.48 → 40.05 | +86.47% | 45.0 → 31.6 |
+| 2 | 18.44 → 40.13 | +117.58% | 36.68 → 79.32 | +116.24% | 92.6 → 61.9 |
+| 4 | 14.29 → 36.92 | +158.46% | 56.37 → 143.45 | +154.46% | 183.2 → 122.7 |
+| 8 | 9.01 → 27.82 | +208.81% | 70.78 → 212.71 | +200.51% | 365.3 → 244.9 |
 
 All 45 responses matched the initial token and cache counts. The answer
 hashes changed across versions, as they did across a restart of the
 original service. After that restart the original service reached
 23.98 tok/s solo and 85.15 tok/s total at eight clients. All 45 hashes
-on perf16d matched the [intermediate perf15b run](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16history-decode.jsonl).
+on perf16e matched the [intermediate perf15b run](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16history-decode.jsonl).
 That run reached 40.76 tok/s solo and 213.76 tok/s combined at eight.
 The five-group tests elsewhere use a separate eight-client warm-up.
 
@@ -150,14 +173,14 @@ service and perf15b. First content arrived after 12.033 and 10.005 s.
 On immediate replay with 3,400 tokens reused, **effective warm acceptance**
 fell from 52,243 to 7,292 tok/s (65.1 → 466.4 ms). The perf15b run
 spent about 0.4 s saving the previous conversation. Each side ran this
-pair once. On [perf16d](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16dhistory-long.jsonl)
-both requests reused 3,400 tokens and took 80.4 and 36.3 ms of prompt
+pair once. On [perf16e](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16ehistory-long.jsonl)
+both requests reused 3,400 tokens and took 82.3 and 36.1 ms of prompt
 time. These are warm replays. The warm rate counts cached tokens and
 depends on slot occupancy.
 
 [Reproduce the comparison](docs/gfx906-results/20270101-mi50-dsv41-cold16/history.py) ·
 [Original data](docs/gfx906-results/20261230-mi50x4-v0247-dsv41/base.jsonl) ·
-[Repeated decode](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16dhistory-decode.jsonl) ·
+[Repeated decode](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16ehistory-decode.jsonl) ·
 [perf15b prefill](docs/gfx906-results/20270101-mi50-dsv41-cold16/p16history-long.jsonl)
 
 ## Performance
