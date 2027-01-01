@@ -66,7 +66,9 @@ struct Model {
     std::string mode;
     int slot = 0, logit = -1;
     std::vector<int> rows, slots, empty, parked_history[8];
-    std::function<void()> arrive;
+    std::function<void()> arrive, again;
+    bool side() const { return mode.rfind("side", 0) == 0; }
+    int cursor = 0;
     int paused = -1, paused_slot = -1;
     bool decoding = false;
     int decoded = 0, calls = 0, checked = 0;
@@ -89,8 +91,8 @@ struct Model {
     int prompt_chunk() const { return 768; }
     int pipeline_stages() const { return 4; }
     int read_piece_rows() const { return 0; }
-    int feed_unit() const { return 32768; }
-    int max_context() const { return 32768; }
+    int feed_unit() const { return side() ? 262144 : 32768; }
+    int max_context() const { return feed_unit(); }
     bool marks_inside(int, const std::vector<int64_t>&) const { return true; }
     void begin_request() {}
     void save_profile() {}
@@ -121,7 +123,7 @@ struct Model {
             assert(!stopped(i));
             if (lengths[i] <= 512) assert(inner[i].empty());
             else {
-                if (!sustained() && mode != "overflow" && lengths[i] > prompt_chunk())
+                if (!side() && !sustained() && mode != "overflow" && lengths[i] > prompt_chunk())
                     assert(lengths[i] == 8442 + ids[i][0]);
                 assert(inner[i].size() == 1 && inner[i][0].first == lengths[i] - 512 && !inner[i][0].second);
             }
@@ -133,6 +135,43 @@ struct Model {
         if (mode == "error") { err = "batch failure"; return false; }
         if (mode == "stop") in.cancelled = rows.front();
         if (publish) assert(decode && seq.size() > 1);
+        if (side() && rows.front() == 1) {
+            // The first stage checks once before the row and once before
+            // each subsequent chunk. Drive the real scheduler callback on
+            // the balanced split of the original request, including resumes.
+            assert(seq.size() == 1 && consumed && yield && !decode && !publish && slot == seq.front());
+            const bool restarting = paused >= 0;
+            if (restarting) {
+                assert(paused == 1 && paused_slot == slot);
+                std::printf("RESUME 1 %d\n", cursor);
+                paused = -1;
+            }
+            const int n = lengths.front(), cap = n >= 32768 ? 3072 : prompt_chunk();
+            const int count = 1 + (n-1)/cap, width = 1 + (n-1)/count;
+            assert(cursor % width == 0);
+            const bool second = restarting || mode == "side-together";
+            auto& arrival = second ? again : arrive;
+            const int target = second ? (mode == "side" ? 3*n/4 : cursor) : (mode == "side-zero" ? 0 : n/4);
+            for (int k = 0, at = cursor; at < n; ++k, at += width) {
+                if (arrival && at >= target) {
+                    if (at != cursor) progress(0, at);
+                    auto post = std::move(arrival);
+                    arrival = {};
+                    post();
+                    std::printf("POST %d\n", at);
+                }
+                const bool stop = yield();
+                std::printf("POLL %d %d %d\n", cursor, k, int(stop));
+                if (!stop) continue;
+                assert(at > cursor || (mode == "side-zero" && !restarting && k == 0));
+                paused = rows.front();
+                paused_slot = slot;
+                (*consumed)[0] = cursor = at;
+                return true;
+            }
+            std::puts("RETURN");
+            return true;
+        }
         if (decode) {
             const int initial = slot;
             const bool active = std::find(seq.begin(), seq.end(), initial) == seq.end();
@@ -355,6 +394,14 @@ DRIVER = r'''
             assert(acts.empty());
             continue;
         }
+        if (line.rfind("again ", 0) == 0) {
+            assert(m.side() && !m.again);
+            m.again = [&, next = line.substr(6)] {
+                posted(next);
+                eng.add([&, next] { on_line(next); }, kLine);
+            };
+            continue;
+        }
         if (line.rfind("during ", 0) == 0) {
             during.push_back(line.substr(7));
             m.arrive = [&] {
@@ -385,7 +432,7 @@ DRIVER = r'''
         else on_line(line);
     }
     while (eng.pump(0)) {}
-    assert(!m.arrive && short_posted.load() == short_taken);
+    assert(!m.arrive && !m.again && short_posted.load() == short_taken);
     assert(acts.empty() && read_line.empty() && waiting.empty());
     // A priority QUIT can stop the engine ahead of a previously queued turn.
     assert(!turn_queued || (quit && eng.stopped()));
@@ -409,7 +456,8 @@ class AdmissionTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix='strata-admission-')
         cls.addClassCleanup(temp.cleanup)
         cls.binary = Path(temp.name) / 'admission'
-        subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE),
+        flags = ['-fsanitize=undefined', '-fno-sanitize-recover=all'] if os.environ.get('UBSAN') == '1' else []
+        subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE), *flags,
                         '-x', 'c++', '-', '-o', str(cls.binary)], input=harness(), text=True, check=True)
 
     def check_run(self, lines, *, batches=(), serial=(), cancel=(), errors=(), resets=(),
@@ -878,6 +926,69 @@ class AdmissionTest(unittest.TestCase):
                 self.assertIn('PP 1 768 8443', [' '.join(x.split()[:4]) for x in events])
                 self.assertEqual(events[:events.index('RESUME 1')].count('T 3 3'), 4)
                 self.assertEqual(events.count('T 1 1'), 1)
+
+    def test_second_short_during_solo_prefill(self):
+        # Two independent arrivals at 25% and 75% of the 128K cold run.
+        # The old policy leaves the second line waiting for all 43 chunks.
+        lines = [gen(1, size=131072), 'during ' + gen(2, size=23, tokens=2),
+                 'again ' + gen(3, size=22, tokens=2)]
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                events = self.check_run(lines, mode='side', window=0, short_rounds=32, stream_rounds=4,
+                                        settings={'STRATA_DS4_SIDE16': '1'} if enabled else {},
+                                        batches=[(1,)] * (3 if enabled else 2), serial=(2, 3))
+                self.assertEqual([x for x in events if x.startswith('POST ')], ['POST 33539', 'POST 100617'])
+                self.assertEqual(events[:events.index('RESUME 1 33539')].count('T 2 2'), 2)
+                self.assertEqual(events[:events.index('RETURN')].count('T 3 3'), 2 if enabled else 0)
+                self.assertEqual(events.count('RESUME 1 100617'), int(enabled))
+                self.assertEqual(events.count('T 1 1'), 1)
+
+    def test_repeated_yield_requires_four_more_chunks(self):
+        # A second group already posted on restart must not starve the
+        # large read. Exercise both immediate and chunk-eligible guests.
+        for size in (22, 96, 256):
+            with self.subTest(size=size):
+                lines = [gen(1, size=131072), 'during ' + gen(2, size=23, tokens=2),
+                         'again ' + gen(3, size=size, tokens=32)]
+                events = self.check_run(lines, mode='side-early', window=0, short_rounds=32, stream_rounds=4,
+                                        settings={'STRATA_DS4_SIDE16': '1'}, batches=[(1,)]*3, serial=(2, 3))
+                self.assertEqual([x for x in events if x.startswith('POLL 33539 ')],
+                                 [f'POLL 33539 {k} {int(k == 4)}' for k in range(5)])
+                self.assertEqual(events[:events.index('RESUME 1 45735')].count('T 3 3'), 32)
+                self.assertEqual(events.count('T 1 1'), 1)
+
+    def test_repeated_yield_limits(self):
+        for length, size, rearm in ((32767, 22, False), (32768, 22, True), (131072, 257, False)):
+            with self.subTest(length=length, size=size):
+                lines = [gen(1, size=length), 'during ' + gen(2, size=23, tokens=2),
+                         'again ' + gen(3, size=size, tokens=2)]
+                events = self.check_run(lines, mode='side-early', window=0, short_rounds=32, stream_rounds=4,
+                                        settings={'STRATA_DS4_SIDE16': '1'}, serial=(2, 3),
+                                        batches=[(1,)] * (3 if rearm else 2))
+                self.assertEqual(events[:events.index('RETURN')].count('T 3 3'), 2 if rearm else 0)
+
+    def test_short_before_first_chunk_rearms_after_progress(self):
+        for mode, prefix, runs in [('side-zero', 'during ', 3), ('side-together', '', 2)]:
+            with self.subTest(mode=mode):
+                lines = [gen(1, size=131072), prefix + gen(2, size=23, tokens=2),
+                         'again ' + gen(3, size=96, tokens=2)]
+                events = self.check_run(lines, mode=mode, window=0, short_rounds=32, stream_rounds=4,
+                                        settings={'STRATA_DS4_SIDE16': '1'}, serial=(2, 3), batches=[(1,)]*runs)
+                self.assertEqual(events.count('RESUME 1 0'), int(mode == 'side-zero'))
+                start = events.index('POST 0', events.index('T 2 2'))
+                self.assertEqual(events[start+1:start+6], [f'POLL 0 {k} {int(k == 4)}' for k in range(5)])
+                self.assertEqual(events[:events.index('RESUME 1 12196')].count('T 3 3'), 2)
+
+    def test_repeated_yield_waits_for_previous_answer(self):
+        # A long reply still has one token left on restart. The next
+        # arrival must not renew its priority budget.
+        lines = [gen(1, size=131072), 'during ' + gen(2, size=23, tokens=33),
+                 'again ' + gen(3, size=22, tokens=2)]
+        events = self.check_run(lines, mode='side-early', window=0, short_rounds=32, stream_rounds=0,
+                                settings={'STRATA_DS4_SIDE16': '1'}, serial=(2, 3), batches=[(1,), (1,)])
+        before = events[:events.index('RETURN')]
+        self.assertEqual(before.count('T 2 2'), 32)
+        self.assertNotIn('T 3 3', before)
 
     def test_yield_hint_and_slot_limits(self):
         for size in (96, 256):

@@ -2124,6 +2124,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         long long lines_taken = 0;
         const int short_rounds = prompt_batch ? std::min(64, env_count("STRATA_DS4_SHORT_ROUNDS", 0)) : 0;
         const int stream_rounds = prompt_batch ? std::min(16, env_count("STRATA_DS4_STREAM_ROUNDS", 0)) : 0;
+        const bool repeat_short = short_rounds && env_count("STRATA_DS4_SIDE16", 0) == 1;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2867,9 +2868,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             bind(initial);
             std::vector<int> consumed;
             std::function<bool()> yield;
+            // A second arrival should not wait for the rest of a huge input.
+            // Only stage zero calls yield, once per candidate chunk starting
+            // at k=0. Commit at least one full four-stage pipeline on each
+            // restart, even if a continuous stream of short lines is posted.
+            // Keep the original one-shot budget for groups and active replies.
+            const bool rearm = repeat_short && resumable && (interrupted || expedited) &&
+                batch.size() == 1 && acts.size() == 1 && lengths.front() >= 32768 && !batch.front()->P.from;
             if (resumable) {
-                const bool available = !interrupted && !expedited && acts.size() < (size_t) nseq;
-                yield = [&, available] {
+                const bool available = (rearm || (!interrupted && !expedited)) && acts.size() < (size_t) nseq;
+                yield = [&, available, remaining = rearm ? 4 : 0]() mutable {
+                    if (remaining > 0) {
+                        --remaining;
+                        return false;
+                    }
                     return available && short_posted.load(std::memory_order_acquire) > short_taken;
                 };
             }
@@ -2892,6 +2904,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 const bool cancel = stopped((int) i);
                 if (ok && !cancel && resumable && consumed[i] < lengths[i]) {
                     Act& a = *batch[i];
+                    if (rearm && (size_t) consumed[i] > a.P.done) expedited = false;
                     a.P.done = (size_t) consumed[i];
                     interrupted = true;
                     read_line.push_back(&a);
