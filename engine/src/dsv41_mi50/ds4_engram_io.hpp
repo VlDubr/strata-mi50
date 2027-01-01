@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -35,19 +36,62 @@ inline int64_t now_ns() {
         .count();
 }
 
-/// Rows already fetched: key -> `bytes` of payload, at most `cap` rows (grown on demand in blocks), clock eviction.
-/// Not thread-safe (the caller locks).
+/// DS4_MI50_EG17 compact row cache: compiled in only for the experimental gfx906 HIP build and enabled by exactly "1".
+inline bool eg17_requested() {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    const char* v = std::getenv("DS4_MI50_EG17");
+    return v != nullptr && std::strcmp(v, "1") == 0;
+#else
+    return false;
+#endif
+}
+
+/// Compact cache selection: every Engram layer is IQ4_NL (format 2) with whole 32-value blocks, and every device is gfx906.
+inline bool eg_select_compact(bool requested, bool all_gfx906, const std::vector<uint8_t>& fmt, int hd) {
+    if (!requested || !all_gfx906 || fmt.empty() || hd <= 0 || hd % 32 != 0) return false;
+    for (uint8_t f : fmt)
+        if (f != 2) return false;
+    return true;
+}
+
+/// An IQ4_NL row payload: 18 bytes a 32 values, block scales inside; 144 bytes for hd 256.
+inline size_t eg_compact_row_bytes(int hd) {
+    return hd > 0 && hd % 32 == 0 ? (size_t) (hd / 32) * 18 : 0;
+}
+
+/// Rows already fetched: key -> payload, at most `cap` rows, clock eviction.  Not thread-safe (the caller locks).
+/// The legacy layout (`bytes` = hd + hd / 32: codes then scales) is unchanged.  The compact layout stores only the
+/// format's `bytes` (IQ4_NL: 144 for hd 256, no separate scales): slots grow in blocks only as they fill, and keys
+/// live in a bounded chained hash index whose bucket chunks also allocate on demand.  No index rehash, no eager
+/// gigabyte allocation, full 64-bit keys (key 0 is valid), O(1) eviction unlink.
 class EgRowCache {
 public:
-    void init(size_t cap, size_t bytes) {
+    void init(size_t cap, size_t bytes, bool compact = false) {
+        reset();
+        if (compact) {
+            compact_ = true;
+            ccap_ = std::min<size_t>(cap, kMaxCompactSlots);
+            cbytes_ = bytes;
+            if (ccap_ > 0 && cbytes_ > 0) {
+                nbuckets_ = 1;
+                while (nbuckets_ < ccap_) nbuckets_ <<= 1;
+                bmask_ = nbuckets_ - 1;
+                bucket_chunks_.resize((nbuckets_ + kBucketChunkSize - 1) / kBucketChunkSize);
+            }
+            return;
+        }
         cap_ = cap;
         bytes_ = bytes;
         map_.reserve(std::min<size_t>(cap, 1u << 20));
     }
-    size_t capacity() const { return cap_; }
-    size_t size() const { return keys_.size(); }
+    size_t capacity() const { return compact_ ? ccap_ : cap_; }
+    size_t size() const { return compact_ ? csize_ : keys_.size(); }
+    bool compact() const { return compact_; }
+    /// Bytes stored a row (legacy: codes plus scales; compact: the payload only).
+    size_t bytes() const { return compact_ ? cbytes_ : bytes_; }
     /// The row's payload, or nullptr (a hit marks it recently used).
     const uint8_t* find(uint64_t key) {
+        if (compact_) return compact_find(key);
         const auto it = map_.find(key);
         if (it == map_.end()) return nullptr;
         ref_[it->second] = 1;
@@ -55,6 +99,7 @@ public:
     }
     /// Room for key's payload (the caller fills it): a new slot while below capacity, else the clock's victim.
     uint8_t* put(uint64_t key) {
+        if (compact_) return compact_put(key);
         if (cap_ == 0 || bytes_ == 0) return nullptr;
         const auto it = map_.find(key);
         if (it != map_.end()) return at(it->second);
@@ -78,16 +123,129 @@ public:
         map_.emplace(key, s);
         return at(s);
     }
+    static uint64_t hash_key(uint64_t key) {
+        key += 0x9e3779b97f4a7c15ull;
+        key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ull;
+        key = (key ^ (key >> 27)) * 0x94d049bb133111ebull;
+        return key ^ (key >> 31);
+    }
 
 private:
     static constexpr uint32_t kBlock = 4096;
+    static constexpr size_t kMaxCompactSlots = (size_t) 0xfffffffeu;
+    static constexpr uint32_t kNoSlot = 0xffffffffu;
+    static constexpr uint32_t kBucketChunkBits = 12;
+    static constexpr uint32_t kBucketChunkSize = 1u << kBucketChunkBits;
+    struct CompactSlot {
+        uint64_t key;
+        uint32_t next, prev;
+    };
+    void reset() {
+        cap_ = bytes_ = 0;
+        hand_ = 0;
+        keys_.clear();
+        ref_.clear();
+        blocks_.clear();
+        std::unordered_map<uint64_t, uint32_t>().swap(map_);
+        compact_ = false;
+        ccap_ = cbytes_ = csize_ = 0;
+        chand_ = 0;
+        nbuckets_ = 0;
+        bmask_ = 0;
+        bucket_chunks_.clear();
+        cslot_blocks_.clear();
+        cpay_blocks_.clear();
+        cref_blocks_.clear();
+    }
     uint8_t* at(uint32_t s) { return blocks_[s / kBlock].get() + (size_t) (s % kBlock) * bytes_; }
+    CompactSlot& cslot(uint32_t s) { return cslot_blocks_[s / kBlock][s % kBlock]; }
+    uint8_t* cdata(uint32_t s) { return cpay_blocks_[s / kBlock].get() + (size_t) (s % kBlock) * cbytes_; }
+    uint64_t& cref_word(uint32_t s) { return cref_blocks_[s / kBlock][(s % kBlock) / 64]; }
+    bool cref_get(uint32_t s) { return (cref_word(s) >> (s & 63)) & 1; }
+    void cref_set(uint32_t s) { cref_word(s) |= 1ull << (s & 63); }
+    void cref_clr(uint32_t s) { cref_word(s) &= ~(1ull << (s & 63)); }
+    uint32_t bucket_head(uint32_t b) const {
+        const size_t ci = (size_t) b >> kBucketChunkBits;
+        if (!bucket_chunks_[ci]) return kNoSlot;
+        return bucket_chunks_[ci][b & (kBucketChunkSize - 1)];
+    }
+    uint32_t& bucket_head_for_insert(uint32_t b) {
+        const size_t ci = (size_t) b >> kBucketChunkBits;
+        if (!bucket_chunks_[ci]) {
+            const size_t base = ci << kBucketChunkBits;
+            const size_t n = std::min<size_t>(kBucketChunkSize, nbuckets_ - base);
+            std::unique_ptr<uint32_t[]> p(new uint32_t[n]);
+            std::fill_n(p.get(), n, kNoSlot);
+            bucket_chunks_[ci] = std::move(p);
+        }
+        return bucket_chunks_[ci][b & (kBucketChunkSize - 1)];
+    }
+    const uint8_t* compact_find(uint64_t key) {
+        if (csize_ == 0 || cbytes_ == 0) return nullptr;
+        const uint64_t h = hash_key(key);
+        for (uint32_t s = bucket_head((uint32_t) (h & bmask_)); s != kNoSlot; s = cslot(s).next)
+            if (cslot(s).key == key) {
+                cref_set(s);
+                return cdata(s);
+            }
+        return nullptr;
+    }
+    uint8_t* compact_put(uint64_t key) {
+        if (ccap_ == 0 || cbytes_ == 0) return nullptr;
+        const uint64_t h = hash_key(key);
+        const uint32_t b = (uint32_t) (h & bmask_);
+        if (csize_ > 0)
+            for (uint32_t s = bucket_head(b); s != kNoSlot; s = cslot(s).next)
+                if (cslot(s).key == key) return cdata(s);
+        uint32_t s;
+        if (csize_ < ccap_) {
+            s = (uint32_t) csize_;
+            if ((size_t) s % kBlock == 0) {
+                const size_t n = std::min<size_t>(kBlock, ccap_ - (size_t) s);
+                cslot_blocks_.emplace_back(new CompactSlot[n]);
+                cpay_blocks_.emplace_back(new uint8_t[n * cbytes_]);
+                cref_blocks_.emplace_back(new uint64_t[(n + 63) / 64]());
+            }
+            ++csize_;
+        } else {
+            while (cref_get((uint32_t) chand_)) {
+                cref_clr((uint32_t) chand_);
+                chand_ = (uint32_t) ((uint32_t) chand_ + 1 == ccap_ ? 0 : chand_ + 1);
+            }
+            s = (uint32_t) chand_;
+            chand_ = (uint32_t) ((uint32_t) chand_ + 1 == ccap_ ? 0 : chand_ + 1);
+            CompactSlot& old = cslot(s);
+            const uint32_t ob = (uint32_t) (hash_key(old.key) & bmask_);
+            if (old.prev != kNoSlot) cslot(old.prev).next = old.next;
+            else bucket_head_for_insert(ob) = old.next;
+            if (old.next != kNoSlot) cslot(old.next).prev = old.prev;
+        }
+        CompactSlot& e = cslot(s);
+        uint32_t& head = bucket_head_for_insert(b);
+        const uint32_t next = head;
+        e.key = key;
+        e.prev = kNoSlot;
+        e.next = next;
+        cref_clr(s);
+        head = s;
+        if (next != kNoSlot) cslot(next).prev = s;
+        return cdata(s);
+    }
     size_t cap_ = 0, bytes_ = 0;
     uint32_t hand_ = 0;
     std::unordered_map<uint64_t, uint32_t> map_;
     std::vector<uint64_t> keys_;
     std::vector<uint8_t> ref_;
     std::vector<std::unique_ptr<uint8_t[]>> blocks_;
+    bool compact_ = false;
+    size_t ccap_ = 0, cbytes_ = 0, csize_ = 0;
+    uint32_t chand_ = 0;
+    size_t nbuckets_ = 0;
+    uint64_t bmask_ = 0;
+    std::vector<std::unique_ptr<uint32_t[]>> bucket_chunks_;
+    std::vector<std::unique_ptr<CompactSlot[]>> cslot_blocks_;
+    std::vector<std::unique_ptr<uint8_t[]>> cpay_blocks_;
+    std::vector<std::unique_ptr<uint64_t[]>> cref_blocks_;
 };
 
 /// One row to fetch: its bytes to dst, its scales to scales.  mx8: n bytes at off of a file, [scale, 32 codes] blocks

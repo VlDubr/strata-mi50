@@ -14,6 +14,7 @@
 // and after the last layer logits = head(rmsnorm(sum_s pre[s] h[s])).
 #include "ds4_marks.hpp"
 #include "ds4_index_slab.hpp"
+#include "ds4_egemm17.hpp"
 #include "ds4_ring_link.hpp"
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
 #include "ds4_model.hpp"
@@ -1488,6 +1489,7 @@ struct Model::Impl {
     // an Engram layer: asked for when the window's tokens are known, collected right before that layer)
     EgReader eg_io;
     EgRowCache eg_cache;
+    bool eg_compact = false;   // (DS4_MI50_EG17: IQ4_NL rows cached as their own bytes, no separate scales)
     std::mutex eg_cache_mu;
     std::vector<std::unique_ptr<EgBatch>> eg_win;
     // the continuous cross-step pipeline's Engram batches, one set a pipe slot (Stage 2B): a cohort's rows are asked
@@ -3822,7 +3824,6 @@ struct Model::Impl {
         if (pk.eg_layers > 0) {
             // the Engram rows' reader: threads enough to keep an SSD's queue busy (reads from the page cache need few);
             // the row cache a small share of the RAM free (DS4_ENGRAM_CACHE_MB: its size, 0 off; DS4_ENGRAM_THREADS)
-            const size_t row = (size_t) pk.eg_hd + pk.eg_hd / 32;
 #if defined(_WIN32)
             // (Windows: each thread's ReadFile is synchronous, so the threads are the queue depth - Project Maya: a 28K-token
             //  prompt in one chunk, 10 threads 17.1 s, 64 13.4 s on a 20-core PC.  Here (6 cores, shipped profile) 64 readers
@@ -3840,7 +3841,6 @@ struct Model::Impl {
             const uint64_t avail = ram_avail();
             uint64_t mb = avail == ~uint64_t{0} ? 64 : std::min<uint64_t>(256, std::max<uint64_t>(16, (avail >> 20) / 64));
             if (const char* e = std::getenv("DS4_ENGRAM_CACHE_MB")) mb = std::strtoull(e, nullptr, 10);
-            eg_cache.init((size_t) ((mb << 20) / row), row);
             std::vector<std::string> paths;
             for (const std::string& fn : pk.files) paths.push_back(pk.model_dir + "/" + fn);
             // Windows: the Engram tables' files that hold nothing else are unmapped and read unbuffered - an SSD's
@@ -3906,10 +3906,35 @@ struct Model::Impl {
                 }
                 eg_fmt.push_back((uint8_t) fmt);
             }
-            if (o.verbose)
+            // DS4_MI50_EG17 (opt-in, gfx906 all-IQ4_NL): each cached row is its 144 payload bytes, not hd + hd / 32.
+            const bool want_compact = eg17_requested();
+            bool all_gfx906 = !devs.empty();
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (want_compact) {
+                for (const Dev& d : devs) {
+                    cudaDeviceProp prop{};
+                    if (cudaGetDeviceProperties(&prop, d.id) != cudaSuccess ||
+                        std::strncmp(prop.gcnArchName, "gfx906", 6) != 0 ||
+                        (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) {
+                        all_gfx906 = false;
+                        break;
+                    }
+                }
+            }
+#else
+            (void) want_compact;
+#endif
+            eg_compact = eg_select_compact(want_compact, all_gfx906, eg_fmt, pk.eg_hd);
+            const size_t cached_row = eg_compact ? eg_compact_row_bytes(pk.eg_hd)
+                                                 : (size_t) pk.eg_hd + pk.eg_hd / 32;
+            eg_cache.init((size_t) ((mb << 20) / cached_row), cached_row, eg_compact);
+            if (o.verbose) {
                 std::fprintf(stderr, "ds4: Engram rows read on %d threads, issued with the tokens, collected before "
                                      "their layer; row cache %llu MB (%zu rows)\n",
                              nth, (unsigned long long) mb, eg_cache.capacity());
+                if (eg_compact)
+                    std::fprintf(stderr, "ds4: Engram compact IQ4_NL row cache: %zu payload bytes a row\n", cached_row);
+            }
         }
         prof.assign((size_t) (g.nl + g.n_mtp) * g.n_exp, 0u);
         if (!o.profile.empty()) {
@@ -9317,8 +9342,12 @@ struct Model::Impl {
                         uint8_t* sd = scales + (size_t) c * (hd / 32);
                         const uint64_t key = (uint64_t) id * 8 + (uint64_t) li;
                         if (const uint8_t* hit = eg_cache.find(key)) {
-                            std::memcpy(rd, hit, (size_t) hd);
-                            std::memcpy(sd, hit + hd, (size_t) hd / 32);
+                            if (eg_compact) {
+                                std::memcpy(rd, hit, eg_cache.bytes());   // (IQ4_NL payload only, no scales)
+                            } else {
+                                std::memcpy(rd, hit, (size_t) hd);
+                                std::memcpy(sd, hit + hd, (size_t) hd / 32);
+                            }
                             ++hits;
                             continue;
                         }
@@ -9367,8 +9396,17 @@ struct Model::Impl {
             const int hd = pk.eg_hd;
             for (const auto& d : b.dups) {
                 const EgRead& r = b.reads[(size_t) d.first];
-                std::memcpy(d.second.first, r.dst, (size_t) hd);
-                std::memcpy(d.second.second, r.scales, (size_t) hd / 32);
+                if (eg_compact) {
+                    if (b.ok[(size_t) d.first]) {
+                        std::memcpy(d.second.first, r.dst, eg_cache.bytes());
+                    } else {
+                        std::memset(d.second.first, 0, (size_t) hd);
+                        std::memset(d.second.second, 0, (size_t) hd / 32);
+                    }
+                } else {
+                    std::memcpy(d.second.first, r.dst, (size_t) hd);
+                    std::memcpy(d.second.second, r.scales, (size_t) hd / 32);
+                }
             }
             if (ds4_dbg("DS4_DBG_EG") && pk.eg_hd >= 32) {   // DBG: a row whose IQ4_NL block scale is not finite
                 for (size_t i = 0; i < b.reads.size(); ++i) {
@@ -9396,8 +9434,12 @@ struct Model::Impl {
                         continue;
                     }
                     if (uint8_t* c = eg_cache.put(r.key)) {
-                        std::memcpy(c, r.dst, (size_t) hd);
-                        std::memcpy(c + hd, r.scales, (size_t) hd / 32);
+                        if (eg_compact) {
+                            std::memcpy(c, r.dst, eg_cache.bytes());   // (IQ4_NL payload only, no scales)
+                        } else {
+                            std::memcpy(c, r.dst, (size_t) hd);
+                            std::memcpy(c + hd, r.scales, (size_t) hd / 32);
+                        }
                     }
                 }
             }
@@ -13054,6 +13096,26 @@ struct Model::Impl {
             uint8_t* host = c.eg_host[slot] + (size_t) l.eg * c.C * per;
             CK(cudaMemcpyAsync(c.eg_rows, host, (size_t) T * per, cudaMemcpyHostToDevice, s));
             CK(cudaEventRecord(c.eg_ev[slot], s));
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            // DS4_MI50_EGEMM17: batch 768 rows through the free c.o slab (FP16 x16 then FP32 kv),
+            // recycling c.eg_x in <=256-row pieces; stream order serializes the reused slab and tiles.
+            strata::ds4::Engram17View ev;
+            if (strata::ds4::egemm17_plan(c, H, D, cols, ehd, l.eg_wkv.n, l.eg_wkv.k, T, ev)) {
+                for (int s0 = 0; s0 < T; s0 += ev.rows) {
+                    const int ns = std::min(ev.rows, T - s0);
+                    for (int q0 = 0; q0 < ns; q0 += ev.piece) {
+                        const int nq = std::min(ev.piece, ns - q0);
+                        engram_dequant_tok(c.eg_rows + (size_t) (s0 + q0) * per, per, cols, nq, ehd, c.eg_x, s,
+                                           (int) eg_fmt[(size_t) l.eg]);
+                        x3::rows_f16(c.eg_x, cols * ehd, nullptr, nq, cols * ehd,
+                                     ev.x16 + (size_t) q0 * (cols * ehd), s);
+                    }
+                    if (!gemm(d, c, l.eg_wkv, ev.x16, cols * ehd, ns, ev.kv, (H + 1) * D, 0.0f, err, ev.group))
+                        return false;
+                    engram_gate(c.h + (size_t) s0 * H * D, ev.kv, l.eg_w, H, D, ns, g.eps, s);
+                }
+            } else
+#endif
             for (int s0 = 0; s0 < T; s0 += 256) {
                 const int ns = std::min(256, T - s0);
                 engram_dequant_tok(c.eg_rows + (size_t) s0 * per, per, cols, ns, ehd, c.eg_x, s, (int) eg_fmt[(size_t) l.eg]);
