@@ -6827,6 +6827,20 @@ struct Model::Impl {
     // a GGUF's VRAM experts, in file order, by a few threads through pinned staging blobs (the CPU lane's stay in the
     // file: the mapping reads them on first use)
     bool load_experts_mx(std::string& err) {
+        // The GPU pass can exceed all physical memory. Leave the file cache
+        // holding the CPU experts from the previous process until copy_experts
+        // gets to them. Hint only the three completed ranges of each VRAM job.
+        bool release_on_copy = false;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* release = std::getenv("DS4_MI50_LOAD17");
+        release_on_copy = release && !std::strcmp(release, "1") && !o.expert_cache &&
+                          !ram_tier && o.ram_stripe.empty() && o.mmap_experts <= 0;
+#endif
+        const auto release_vram_pages = [&](const Layer& l, int e) {
+            for (int r = 0; r < 3; ++r)
+                os::advise(pk.fds[(size_t) l.mx_file[r]], l.mx_off[r] + (uint64_t) e * l.mx_stride[r],
+                           mx_part_bytes(l, r), false);
+        };
         struct Job {
             int layer, e;
         };
@@ -6873,6 +6887,7 @@ struct Model::Impl {
                         failed.store(true);
                         break;
                     }
+                    if (release_on_copy) release_vram_pages(l, e);
                     const int64_t db = done_bytes.fetch_add((int64_t) l.blob) + (int64_t) l.blob;
                     if (o.verbose && (i % 1024) == 0)
                         std::fprintf(stderr, "ds4: experts %zu / %zu (%.1f GB, %.2f GB/s)\n", i, jobs.size(), db / 1e9,
@@ -6899,8 +6914,7 @@ struct Model::Impl {
             for (int e = 0; e < l.n_exp; ++e) sum += p[e];
             for (int e = 0; e < l.n_exp; ++e) {
                 if (l.slot[(size_t) e] >= 0) {
-                    for (int r = 0; r < 3; ++r)
-                        os::advise(pk.fds[(size_t) l.mx_file[r]], (l.mx_off[r] + (uint64_t) e * l.mx_stride[r]), mx_part_bytes(l, r), false);
+                    if (!release_on_copy) release_vram_pages(l, e);
                 } else {
                     warm.push_back({l.il, e, sum > 0 ? p[e] / sum : 0.0});
                 }
