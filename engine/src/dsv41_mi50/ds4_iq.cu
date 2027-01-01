@@ -1222,6 +1222,7 @@ static int win_ne_cap() {
 #include "ds4_iq_hip_mi50.inc"
 #include "ds4_iq_hip_decode.inc"
 #include "ds4_expert13.inc"
+#include "ds4_iq17_expert.hpp"   // DS4_MI50_IQ17 (opt-in): Q3_K down lookahead variant of the perf13 decode expert
 #include "ds4_iq_hip_prompt.inc"
 
 static bool mi50_decode(int bit) {
@@ -1251,12 +1252,12 @@ void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     if constexpr (T == kIQ2_XXS || T == kIQ2_XS) {
         if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 1)) {
             if (ne == 2 && cap != 1 && mi50_decode(2)) {
-                if (mi50_iq::expert13()) mi50_iq::launch_expert13<T, 2>(a, groups, s);
+                if (mi50_iq::expert13()) mi50_iq17::launch_expert<T, 2>(a, groups, s);
                 else mi50_iq::launch_decode<T, 2>(a, groups, s);
                 return;
             }
             if (ne == 1 && (T == kIQ2_XXS || mi50_iq::expert13()) && mi50_decode(2)) {
-                if (mi50_iq::expert13()) mi50_iq::launch_expert13<T, 1>(a, groups, s);
+                if (mi50_iq::expert13()) mi50_iq17::launch_expert<T, 1>(a, groups, s);
                 else if constexpr (T == kIQ2_XXS) mi50_iq::launch_decode<T, 1>(a, groups, s);
                 return;
             }
@@ -1282,8 +1283,8 @@ void dn_ne(const Args& a, int groups, int ne, cudaStream_t s) {
         if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 2)) {
             if (mi50_decode(1)) {
                 if (mi50_iq::expert13()) {
-                    if (ne == 1 || cap == 1) mi50_iq::launch_expert13<T, 1>(a, groups, s);
-                    else mi50_iq::launch_expert13<T, 2>(a, groups, s);
+                    if (ne == 1 || cap == 1) mi50_iq17::launch_expert<T, 1>(a, groups, s);
+                    else mi50_iq17::launch_expert<T, 2>(a, groups, s);
                 } else if (ne == 1 || cap == 1) mi50_iq::launch_decode<T, 1>(a, groups, s);
                 else mi50_iq::launch_decode<T, 2>(a, groups, s);
                 return;
@@ -1367,12 +1368,23 @@ struct LightBuf {
 };
 std::mutex g_lmu;
 std::map<std::pair<int, cudaStream_t>, LightBuf> g_light;   // (device, stream): the default stream 0 is one handle on every device
-LightBuf* light_buf(cudaStream_t s, int k) {
+// A set indexes scratch by its local expert and row, including when a
+// compact row map was rebased by q0. Reserve the larger of the two inputs
+// up front so down and gate/up never resize each other's allocation.
+constexpr size_t light_capacity(const SetArgs& a, int k) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (a.n_embd == 5120 && a.n_ff == 2304 && a.n_exp > 0 && a.n_exp <= 384 &&
+        (k == a.n_embd || k == a.n_ff))
+        return (size_t) 384 * kLightRows * 5120;
+#endif
+    return (size_t) kLightMaxExp * kLightRows * (size_t) std::max(k, 8192);
+}
+LightBuf* light_buf(cudaStream_t s, const SetArgs& a, int k) {
     std::lock_guard<std::mutex> lk(g_lmu);
     int dev = 0;
     cudaGetDevice(&dev);
     LightBuf& b = g_light[{dev, s}];
-    const size_t need = (size_t) kLightMaxExp * kLightRows * (size_t) std::max(k, 8192);
+    const size_t need = light_capacity(a, k);
     if (b.cap < need) {
         if (b.q != nullptr) cudaFree(b.q);
         if (b.d != nullptr) cudaFree(b.d);
@@ -1432,7 +1444,7 @@ void launch_light(const SetArgs& a, const LightBuf& b, cudaStream_t s) {
 bool light_set(const SetArgs& a, bool gu, cudaStream_t s, prompt::Light16View light) {
     if (light.rows && !light.count) return true;
     const int K = gu ? a.n_embd : a.n_ff;
-    LightBuf* b = light_buf(s, K);
+    LightBuf* b = light_buf(s, a, K);
     if (b == nullptr) return false;
     const dim3 gq((unsigned) ((K / 32 + kWarps - 1) / kWarps), (unsigned) (light.rows ? light.count : a.n_exp * kLightRows));
     if (light.rows)

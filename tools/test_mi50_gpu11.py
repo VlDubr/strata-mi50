@@ -120,6 +120,7 @@ def harness():
     generated = sweep.source(ENGINE, quad=True)
     kernels = sweep.part(generated, "constexpr int kQ5_K =", "void check(hipError_t err)")
     kernels += (ENGINE / "src/dsv41_mi50/ds4_expert13.inc").read_text(encoding="utf-8")
+    kernels += (ENGINE / "src/dsv41_mi50/ds4_iq17_expert.hpp").read_text(encoding="utf-8").replace("#pragma once", "")
     # Use ordinary pointers. Enable DPP in the simulation without relying on
     # a device compiler or invoking the architecture-specific barriers.
     kernels = kernels.replace("#if defined(__gfx906__)\nusing Weight", "#if 0\nusing Weight")
@@ -156,10 +157,10 @@ template<int T, int NE> void launch_dn(const Args&, int, cudaStream_t) { generic
 CHECK = r"""
 using namespace mi50_iq;
 
-template<int T, int NE, int NT, bool Wave, bool Production = false, bool Expert = false>
+template<int T, int NE, int NT, bool Wave, bool Production = false, bool Expert = false, bool Q17 = false>
 void simulate(Args a, bool original, float* buffer) {
     constexpr bool dn = T == kQ3_K;
-    const int rows = original ? kRows : NT / (Expert && dn ? 16 : Wave && !dn ? 64 : 32);
+    const int rows = original ? kRows : NT / ((Expert || Q17) && dn ? 16 : Wave && !dn ? 64 : 32);
     blockDim.x = original ? kThreads : NT;
     a.h = a.part = buffer;
     expected_grid = (dn ? kDim : kFf) / rows;
@@ -170,7 +171,11 @@ void simulate(Args a, bool original, float* buffer) {
         for (int wave = 0; wave < 9; ++wave) {
             ++epoch;
             for (threadIdx.x = 0; threadIdx.x < blockDim.x; ++threadIdx.x) {
-                if constexpr (Expert) {
+                if constexpr (Q17) {
+                    static_assert(T == kQ3_K);
+                    if constexpr (NE == 1) mi50_iq17::launch_down17<1, 3>(a, 1, nullptr);
+                    else mi50_iq17::launch_down17<2, 1>(a, 1, nullptr);
+                } else if constexpr (Expert) {
                     launch_expert13<T, NE>(a, 1, nullptr);
                 } else if constexpr (Production) {
                     launch_decode<T, NE>(a, 1, nullptr);
@@ -240,6 +245,11 @@ void test() {
         constexpr int expert_nt = T == kIQ2_XS && NE == 2 ? 512 : 256;
         simulate<T, NE, expert_nt, false, false, true>(a, false, got.data());
         assert(std::memcmp(got.data(), ref.data(), got.size() * sizeof(float)) == 0);
+        if constexpr (T == kQ3_K) {
+            std::fill(got.begin(), got.end(), -1000.f);
+            simulate<T, NE, 256, false, false, false, true>(a, false, got.data());
+            assert(std::memcmp(got.data(), ref.data(), got.size() * sizeof(float)) == 0);
+        }
     }
 }
 template<int T>
@@ -251,11 +261,13 @@ void probe(Args a, int ne, Kernel expect) {
 }
 
 int main(int argc, char** argv) {
-    if (argc == 3 || argc == 4) {
+    if (argc >= 3 && argc <= 5) {
         probing = true;
         const int iq = std::atoi(argv[1]), flags = std::atoi(argv[2]);
-        const bool expert = argc == 4 && std::atoi(argv[3]) == 1;
+        const bool expert = argc >= 4 && std::atoi(argv[3]) == 1;
+        const bool q17 = argc >= 5 && std::atoi(argv[4]) == 1;
         assert(expert13() == expert);
+        assert(mi50_iq17::enabled() == q17);
         Args a{};
         a.n_embd = 5120; a.n_ff = 2304;
         for (int d : {0, 1, 2, 3, 4, -1, 0}) {
@@ -271,8 +283,10 @@ int main(int argc, char** argv) {
             const auto xx1 = expert ? (Kernel) gate<kIQ2_XXS, 1, 256, 5, true, true> : (Kernel) gate<kIQ2_XXS, 1, 256, 5, true>;
             const auto xx2 = expert ? (Kernel) gate<kIQ2_XXS, 2, 256, 1, false, true> : (Kernel) gate<kIQ2_XXS, 2, 256, 1, false>;
             const auto xs = expert ? (Kernel) gate<kIQ2_XS, 2, 512, 1, false, true> : (Kernel) gate<kIQ2_XS, 2, 512, 1, false>;
-            const auto dn1 = expert ? (Kernel) down16<1> : (Kernel) quad_down<1, 128, 1, false>;
-            const auto dn2 = expert ? (Kernel) down16<2> : (Kernel) quad_down<2, 128, 1, false>;
+            const auto dn1 = expert ? (q17 ? (Kernel) mi50_iq17::down17<1, 3> : (Kernel) down16<1>)
+                                    : (Kernel) quad_down<1, 128, 1, false>;
+            const auto dn2 = expert ? (q17 ? (Kernel) mi50_iq17::down17<2, 1> : (Kernel) down16<2>)
+                                    : (Kernel) quad_down<2, 128, 1, false>;
             probe<kIQ2_XXS>(a, 1, (use & 2) ? xx1 : one);
             probe<kIQ2_XXS>(a, 2, (use & 2) ? xx2 : two);
             probe<kIQ2_XS>(a, 1, expert && (use & 2) ? (Kernel) gate<kIQ2_XS, 1, 256, 1, true, true> : xs1);
@@ -321,7 +335,12 @@ class GPUDecodeTest(unittest.TestCase):
                         env.pop("DS4_MI50_EXPERT13", None)
                         if expert is not None:
                             env["DS4_MI50_EXPERT13"] = expert
-                        subprocess.run([exe, str(iq), expected, str(int(expert == "1"))], env=env, check=True)
+                        for q17 in (None, "0", "1", "2", "10", "x"):
+                            env.pop("DS4_MI50_IQ17", None)
+                            if q17 is not None:
+                                env["DS4_MI50_IQ17"] = q17
+                            subprocess.run([exe, str(iq), expected, str(int(expert == "1")),
+                                            str(int(q17 == "1"))], env=env, check=True)
 
 
 if __name__ == "__main__":
