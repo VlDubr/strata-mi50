@@ -23,6 +23,7 @@
 #include <map>
 #include <mutex>
 #include <cstdio>
+#include <type_traits>
 
 namespace strata::ds4 {
 namespace {
@@ -529,14 +530,9 @@ __global__ void __launch_bounds__(kThreads) gemv_f32_kernel(const float* __restr
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_router_mi50.inc"
 
-static bool mi50_prompt_router(const float* W, const float* x, int n, int k, int T, int ldy) {
-    if (T < 96 || T > 4096 || n != 384 || k != 5120 || ldy != 1024 ||
-        ((reinterpret_cast<uintptr_t>(W) | reinterpret_cast<uintptr_t>(x)) & 15)) return false;
-    static const bool enabled = [] {
-        const char* v = std::getenv("DS4_MI50_ROUTER");
-        return v && !std::strcmp(v, "1");
-    }();
-    if (!enabled) return false;
+#include "ds4_route13.inc"
+
+static bool mi50_wave64() {
     static thread_local int last = -1;
     static thread_local bool match = false;
     int dev = -1;
@@ -544,11 +540,31 @@ static bool mi50_prompt_router(const float* W, const float* x, int n, int k, int
     if (dev != last) {
         cudaDeviceProp p{};
         if (cudaGetDeviceProperties(&p, dev) != cudaSuccess) return false;
-        match = std::strncmp(p.gcnArchName, "gfx906", 6) == 0 &&
+        match = p.warpSize == 64 && std::strncmp(p.gcnArchName, "gfx906", 6) == 0 &&
                 (!p.gcnArchName[6] || p.gcnArchName[6] == ':');
         last = dev;
     }
     return match;
+}
+
+static bool mi50_decode_router(const float* W, const float* x, int n, int k, int T, int ldy) {
+    if (T < 1 || T > 2 || n != 384 || k != 5120 || ldy != 1024 ||
+        ((reinterpret_cast<uintptr_t>(W) | reinterpret_cast<uintptr_t>(x)) & 15)) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_ROUTE_DECODE");
+        return v && !std::strcmp(v, "1");
+    }();
+    return enabled && mi50_wave64();
+}
+
+static bool mi50_prompt_router(const float* W, const float* x, int n, int k, int T, int ldy) {
+    if (T < 96 || T > 4096 || n != 384 || k != 5120 || ldy != 1024 ||
+        ((reinterpret_cast<uintptr_t>(W) | reinterpret_cast<uintptr_t>(x)) & 15)) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_ROUTER");
+        return v && !std::strcmp(v, "1");
+    }();
+    return enabled && mi50_wave64();
 }
 #endif
 
@@ -1130,6 +1146,37 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
     ov[c] = o0 / den;
     ov[c + 1] = o1 / den;
 }
+
+// ---------------------------------------------------------------- contiguous MI50 decode
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_att13.inc"
+
+static bool mi50_decode_attention(const AttnRows& ar, int heads, int d, int T, int sel_stride, int win_stride) {
+    if (ar.gen || T < 1 || T > 2 || heads != 64 || d != 512 || sel_stride <= 0 || win_stride < 0) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_ATTN_DECODE");
+        return v && !std::strcmp(v, "1") && !std::getenv("DS4_ATTN_PRE");
+    }();
+    if (!enabled) return false;
+    for (int t = 0; t < T; ++t) {
+        if (ar.win0[t] < 0 || ar.nwin[t] < 1 || ar.nwin[t] > 128 ||
+            ar.nsel[t] < 0 || ar.nsel[t] > 512 || ar.nsel[t] > sel_stride ||
+            (win_stride && ar.win0[t] > win_stride - ar.nwin[t])) return false;
+    }
+    return mi50_wave64();
+}
+
+static void mi50_decode_attn_launch(const float* q, const uint16_t* win, int win_stride, const AttnScratch* scr,
+                                    const AttnRows& a, const float* sink, int T, float scale, float* out, cudaStream_t s) {
+    const dim3 grid(64, T);
+    if (T == 1)
+        strata_ds4_launch((mi50_att13::attention<16, 2>), grid, 256, 0, s, q, win, scr->rows, scr->cap, a,
+                          sink, scale, out, win_stride);
+    else
+        strata_ds4_launch((mi50_att13::attention<8, 1>), grid, 256, 0, s, q, win, scr->rows, scr->cap, a,
+                          sink, scale, out, win_stride);
+}
+#endif
 
 // ---------------------------------------------------------------- sparse attention over the packed compressed rows
 // G heads of one query a block (8 / G warps a head): each pass stages 16 of a tile's rows in shared memory as BF16
@@ -2784,6 +2831,11 @@ void gemv_f16_rows(const uint16_t* W, const float* x, size_t ldx, int n, int k, 
 
 void gemv_f32(const float* W, const float* x, int n, int k, int T, float* y, int ldy, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (mi50_decode_router(W, x, n, k, T, ldy)) {
+        if (T == 1) strata_ds4_launch((mi50_gate_decode<1, 128, 2>), 96, 128, 0, s, W, x, y);
+        else strata_ds4_launch((mi50_gate_decode<2, 64, 20>), 192, 64, 0, s, W, x, y);
+        return;
+    }
     if (mi50_prompt_router(W, x, n, k, T, ldy)) {
         mi50_router<4, 8, 256, false>(W, x, T, y, s);
         return;
@@ -2977,6 +3029,12 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 #endif
         strata_ds4_launch(unpack_sel_kernel, dim3(cdiv(sel_stride, kStage), T), kThreads, 0, s, (const uint8_t*) ckv, sel, sel_stride, a,
                                                                                scr->cap, scr->rows);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (win && mi50_decode_attention(a, heads, d, T, sel_stride, 0)) {
+            mi50_decode_attn_launch(q, win, 0, scr, a, sink, T, scale, out, s);
+            return;
+        }
+#endif
         int pre = attn_pre_cfg();
         // (V100: the loads ahead pay for the decode's kernel at one query, not at more - kept when DS4_ATTN_PRE is unset)
         if (std::getenv("DS4_ATTN_PRE") == nullptr && T != 1) pre = 0;
@@ -3024,6 +3082,12 @@ void sparse_attn_multi(const float* q, const uint16_t* win, int win_stride, cons
     if (max_nsel > 0 && sel_stride > 0)
         strata_ds4_launch(unpack_sel_multi_kernel, dim3(cdiv(max_nsel, kStage), T), kThreads, 0, s, ckv, sel, sel_stride, a,
                                                                                scr->cap, scr->rows);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (win && mi50_decode_attention(a, heads, d, T, sel_stride, win_stride)) {
+        mi50_decode_attn_launch(q, win, win_stride, scr, a, sink, T, scale, out, s);
+        return;
+    }
+#endif
     const int pre = attn_pre_cfg();
     if (pre >= 8)
         strata_ds4_launch(sparse_attn_kernel<true, 8>, dim3(heads, T), kThreads, 0, s, q, win, scr->rows, nullptr, scr->cap, a, sink,

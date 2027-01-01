@@ -26,7 +26,6 @@ def variants(inc):
     """Reuse the exact reference load, unpack and reduction operations."""
     # Recreate the original 256-thread gate for independent parity and timing.
     gate = part(inc, "template <int T, int NE, int NT =", "__device__ __forceinline__ int sibling")
-    gate = gate.replace("int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true>", "int NE>")
     gate = gate.replace(" gate(", " reference_gate(").replace("for (int si = threadIdx.x; si < 128; si += NT) {",
                         "if (threadIdx.x < 128) {")
     gate = gate.replace("ksigns8(si)", "ksigns8(threadIdx.x)").replace("signs[si]", "signs[threadIdx.x]")

@@ -757,6 +757,11 @@ struct CombArgs {
     float* out;
     size_t out_stride;
     int k, n_embd;
+
+    bool direct_post(int T, const HCPost* post) const {
+        return post && n_embd == 5120 && k == 5 && T >= 1 && T <= 2 && post->residual &&
+               post->post && post->comb && post->out && post->residual != post->out;
+    }
 };
 // grid (n_embd / 128, T): each token's outputs - the experts in plan order (an expert off the device adds 0), then
 // the CPU lane's part and the shared expert's (x3's combine)
@@ -776,12 +781,12 @@ __global__ void __launch_bounds__(128) mx_combine_kernel(const CombArgs a) {
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_post_hip_decode.inc"
+#include "ds4_wait13.inc"
 #endif
 
 void launch_combine(const CombArgs& c, int T, HCPost* post, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    if (post && c.n_embd == 5120 && c.k == 5 && T >= 1 && T <= 2 && post->residual &&
-        post->post && post->comb && post->out && post->residual != post->out) {
+    if (c.direct_post(T, post)) {
         // One reduction per channel. Larger blocks reduce the number
         // of independent requests for the CPU mailbox flag.
         constexpr int threads = 256;
@@ -803,6 +808,30 @@ __global__ void mx_wait_kernel(const unsigned* p, unsigned v) {
 #endif
     }
     __threadfence_system();
+}
+
+// ---------------------------------------------------------------- combine after the down projection
+void wait_and_combine(CombArgs& c, int T, HCPost* post, cudaStream_t s,
+                      const unsigned* wait_ptr, unsigned wait_val, int* staged_flags) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // Only a late wait on the very same reply may use its packed word.
+    // An early wait has already consumed seq and needs the ordinary flags.
+    if (post && post->packed_state && wait_ptr && wait_val && staged_flags && c.cpu_flag && c.cpu_part &&
+        (uintptr_t) post->packed_state == (uintptr_t) wait_ptr + sizeof(unsigned) && c.direct_post(T, post)) {
+        strata_ds4_launch(mx_stage13_kernel, 1, 32, 0, s, post->packed_state, hc_reply_tag(wait_val), T, staged_flags);
+        c.cpu_flag = staged_flags;
+        wait_ptr = nullptr;
+    }
+#else
+    (void) staged_flags;
+#endif
+#if !defined(STRATA_METAL)
+    if (wait_ptr) strata_ds4_launch(mx_wait_kernel, 1, 32, 0, s, wait_ptr, wait_val);
+#else
+    (void) wait_ptr;
+    (void) wait_val;
+#endif
+    launch_combine(c, T, post, s);
 }
 
 // ---------------------------------------------------------------- the prompt path's expert sets
@@ -1172,6 +1201,9 @@ constexpr int kMaxEmbd = 8192;
 constexpr int kMaxQK = 32768;   // a Q8_0 GEMV's inputs at most
 struct Scratch {
     float* part = nullptr;   // [8][kMaxEmbd]: a token's experts' down outputs
+    // Two aligned words after the last partial. The same stream publishes
+    // and consumes these flags before its next down projection.
+    int* staged_flags() const { return reinterpret_cast<int*>(part + 8 * kMaxEmbd); }
     int8_t *xq = nullptr, *hq = nullptr, *mq = nullptr;   // int8 rows: x [kMaxEnt], h [kMaxEnt * 8], the GEMVs'
     float *xd = nullptr, *hd = nullptr, *md = nullptr;     // [kMaxMvJobs * kMaxMvCols] inputs; their scales
     int16_t* ms = nullptr;   // precomputed [kMaxMvJobs * kMaxMvCols][kMaxQK / 32][2] int8 half-block sums for Q5_K/Q4_K/Q2_K
@@ -1186,7 +1218,7 @@ Scratch* scratch(cudaStream_t s) {
     Scratch sc;
     const size_t nx = (size_t) kMaxEnt * kMaxEmbd, nh = (size_t) kMaxEnt * 8 * kMaxEmbd,
                  nm = (size_t) x3::kMaxMvJobs * x3::kMaxMvCols * kMaxQK;
-    if (cudaMalloc(&sc.part, (size_t) 8 * kMaxEmbd * sizeof(float)) != cudaSuccess ||
+    if (cudaMalloc(&sc.part, (size_t) 8 * kMaxEmbd * sizeof(float) + 2 * sizeof(int)) != cudaSuccess ||
         cudaMalloc(&sc.xq, nx) != cudaSuccess || cudaMalloc(&sc.xd, nx / 32 * 4) != cudaSuccess ||
         cudaMalloc(&sc.hq, nh) != cudaSuccess || cudaMalloc(&sc.hd, nh / 32 * 4) != cudaSuccess ||
         cudaMalloc(&sc.mq, nm) != cudaSuccess || cudaMalloc(&sc.md, nm / 32 * 4) != cudaSuccess ||
@@ -1626,7 +1658,6 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     }
     // Only the combine reads CPU results. Let the independent GPU down projection
     // finish before waiting on the same mailbox sequence as the window path.
-    if (wait_ptr != nullptr) strata_ds4_launch(mx_wait_kernel, 1, 32, 0, s, wait_ptr, wait_val);
     CombArgs c{};
     c.plan_ptr = a.plan_ptr;
     c.plan_w = a.plan_w;
@@ -1640,10 +1671,11 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     c.k = a.k;
     c.n_embd = a.n_embd;
 #if defined(STRATA_METAL)
+    if (wait_ptr != nullptr) strata_ds4_launch(mx_wait_kernel, 1, 32, 0, s, wait_ptr, wait_val);
     if (!::strata::dsv41::metal_host::mx_combine(c.plan_ptr, c.plan_w, c.part, c.cpu_part, c.cpu_stride,
                                                  c.cpu_flag, c.sh_out, c.out, c.out_stride, 1, c.k, c.n_embd))
 #endif
-    launch_combine(c, 1, post, s);
+    wait_and_combine(c, 1, post, s, wait_ptr, wait_val, sc->staged_flags());
     check("moe_down");
 }
 
@@ -1709,10 +1741,6 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
     } else {
         iq::down(ia, groups, a.T, s);
     }
-#if !defined(STRATA_METAL)
-    // (this port's dispatches are synchronous and nothing is published to wait for: ds4_kernels.cu's wait_seq)
-    if (a.wait_ptr != nullptr) strata_ds4_launch(mx_wait_kernel, 1, 32, 0, s, a.wait_ptr, a.wait_val);
-#endif
     CombArgs c{};
     c.plan_ptr = a.plan_ptr;
     c.plan_w = a.plan_w;
@@ -1730,7 +1758,7 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
     if (!::strata::dsv41::metal_host::mx_combine(c.plan_ptr, c.plan_w, c.part, c.cpu_part, c.cpu_stride,
                                                  c.cpu_flag, c.sh_out, c.out, c.out_stride, a.T, c.k, c.n_embd))
 #endif
-    launch_combine(c, a.T, post, s);
+    wait_and_combine(c, a.T, post, s, a.wait_ptr, a.wait_val, sc->staged_flags());
     check("win_experts");
     return true;
 }

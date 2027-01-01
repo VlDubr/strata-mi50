@@ -39,7 +39,7 @@ __device__ __forceinline__ int apply_mask(uint32_t g, uint32_t mask) {
     return (int) ((g ^ mask) + (mask & 0x01010101u));
 }
 
-template <int T>
+template <int T, bool Select = false>
 __device__ __forceinline__ void unpack_iq2(uint2 q, uint16_t dbits, int sc, const uint2* grid,
                                            const uint2* signs, Sub& s) {
 #pragma unroll
@@ -54,8 +54,16 @@ __device__ __forceinline__ void unpack_iq2(uint2 q, uint16_t dbits, int sc, cons
             sign = (p >> 9) & 127u;
         }
         const uint2 g = grid[code], mask = signs[sign];
-        s.q[2 * l] = apply_mask(g.x, mask.x);
-        s.q[2 * l + 1] = apply_mask(g.y, mask.y);
+        if constexpr (Select) {
+            // Every grid byte is positive. Each byte subtraction borrows
+            // one from its neighbour, so a single u32 subtraction forms
+            // all four negations. Select signs with gfx906 v_bfi_b32.
+            s.q[2 * l] = ((0x01010100u - g.x) & mask.x) | (g.x & ~mask.x);
+            s.q[2 * l + 1] = ((0x01010100u - g.y) & mask.y) | (g.y & ~mask.y);
+        } else {
+            s.q[2 * l] = apply_mask(g.x, mask.x);
+            s.q[2 * l + 1] = apply_mask(g.y, mask.y);
+        }
     }
     if constexpr (T == kIQ2_XXS) {
         s.s0 = s.s1 = 2 * (int) (q.y >> 28) + 1;
@@ -83,14 +91,17 @@ __device__ __forceinline__ float reduce_gate(float v) {
     return v;
 }
 
-template <int T, int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true>
+template <int T, int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true, bool Select = false>
 __global__ void __launch_bounds__(NT) gate(const Args a) {
     const uint8_t* blob;
     int m0, m1;
     if (!group(a, blockIdx.y, blob, m0, m1)) return;
     __shared__ __align__(16) uint32_t tab[Ty<T>::TAB];
     __shared__ uint2 signs[128];
-    load_tab<T>(tab);
+    if constexpr (Select) {
+        const uint2* src = (const uint2*) (T == kIQ2_XXS ? iq2xxs_grid : iq2xs_grid);
+        for (int p = threadIdx.x; p < Ty<T>::TAB / 2; p += NT) ((uint2*) tab)[p] = src[p];
+    } else load_tab<T>(tab);
     for (int si = threadIdx.x; si < 128; si += NT) {
         const uint32_t bits = ksigns8(si);
         signs[si] = make_uint2(byte_mask(bits), byte_mask(bits >> 4));
@@ -134,7 +145,7 @@ __global__ void __launch_bounds__(NT) gate(const Args a) {
             if constexpr (Barrier) __builtin_amdgcn_sched_barrier(0);
 #endif
             Sub sg, su;
-            unpack_iq2<T>(qg, dg, scg, (const uint2*) tab, signs, sg);
+            unpack_iq2<T, Select>(qg, dg, scg, (const uint2*) tab, signs, sg);
 #pragma unroll
             for (int i = 0; i < NE; ++i) {
                 if (m + i < m1) ag[i] = fmaf(dx[i], sub_dot<T>(sg, lo[i], hi[i]), ag[i]);
@@ -144,7 +155,7 @@ __global__ void __launch_bounds__(NT) gate(const Args a) {
             // decoded matrices live at once reduces occupancy on gfx906.
             if constexpr (Barrier) __builtin_amdgcn_sched_barrier(0);
 #endif
-            unpack_iq2<T>(qu, du, scu, (const uint2*) tab, signs, su);
+            unpack_iq2<T, Select>(qu, du, scu, (const uint2*) tab, signs, su);
 #pragma unroll
             for (int i = 0; i < NE; ++i) {
                 if (m + i < m1) au[i] = fmaf(dx[i], sub_dot<T>(su, lo[i], hi[i]), au[i]);

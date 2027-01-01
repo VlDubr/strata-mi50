@@ -1551,6 +1551,7 @@ struct Model::Impl {
     // answers in resps with the CPU lane's part, and the device waits for the answer only before the expert sum
     Req* reqs = nullptr;
     Resp* resps = nullptr;
+    bool packed_replies = false;  // fixed before starting serve_lane, shared by producer and consumers
     unsigned seq_issued = 0;
     std::atomic<unsigned> seq_published{0};   // the producers' planned seqs (serve_lane scans up to here)
     std::atomic<unsigned> seq_tail{1};        // the first seq not retired yet (the ring's room: issued - (tail - 1))
@@ -2975,6 +2976,8 @@ struct Model::Impl {
                     d.fuse_publish = fuse_publish && !std::strcmp(fuse_publish, "1");
                     d.hc_decode = hc_decode && !std::strcmp(hc_decode, "1") && !dump_s;
                     d.hc_post_decode = hc_post_decode && !std::strcmp(hc_post_decode, "1") && !dump_s;
+                    const char* hc_wait = std::getenv("DS4_MI50_HC_WAIT");
+                    if (d.hc_post_decode && hc_wait && !std::strcmp(hc_wait, "1")) packed_replies = true;
                 }
             }
 #endif
@@ -10735,8 +10738,13 @@ struct Model::Impl {
                     }
                     if (lc >= 0) lane_answer(ln_cls[(size_t) lc], lt);
                 }
+                // Publish every generation, even for windows that use the
+                // original sequence, so wrap cannot expose a stale mask.
+                static_assert(kRing % 8 == 0 && offsetof(Resp, pad) == sizeof(unsigned));
+                const int word = packed_replies ? gg::hc_reply_word(s, T, rp.cpu) : 0;
                 std::atomic_thread_fence(std::memory_order_release);
                 *(volatile unsigned*) &rp.seq = s;
+                if (packed_replies) *(volatile int*) &rp.pad[0] = word;
                 done[slot] = 1;
                 served = true;
                 last = std::chrono::steady_clock::now();
@@ -16942,6 +16950,7 @@ struct Model::Impl {
             const bool combine_post = d.hc_post_decode && nm == 1 && !g.glm5 && !l.mtp && H == 4 &&
                                       D == 5120 && T >= 1 && T <= 2 && l.k_exp == 5 &&
                                       lay.fmt == gg::kFmtMXFP4 && gg::expert_type(lay, 2) == 11;
+            if (packed_replies && combine_post && use_mb) post.packed_state = &resps[slot].pad[0];
             if (T == 1 && moe_token_path) {
                 x3::MoeArgs ma;
                 ma.plan_ptr = d.plan_ptr;

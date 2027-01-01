@@ -58,6 +58,7 @@ struct Trial {
     struct { bool gguf; } pk;
     struct { bool glm5; int hc = H, dim = D, eps = 0, sinkhorn = 0, hc_eps = 0; } g;
     bool dump_s;
+    bool packed_replies = false;
     int topk_stride() const { return 4; }
     int cand_stride() const { return 4; }
     @HAND@
@@ -69,6 +70,7 @@ struct Trial {
     }
 
     void load(Dev& d, int mask) {
+        const bool had_replies = packed_replies;
         @LOAD@
         const bool ok = d.id < 2 && pk.gguf && !g.glm5;
         assert(d.direct_pre == (ok && !dump_s && (mask & 1)));
@@ -76,6 +78,7 @@ struct Trial {
         assert(d.fuse_publish == (ok && (mask & 4)));
         assert(d.hc_decode == (ok && !dump_s && (mask & 8)));
         assert(d.hc_post_decode == (ok && !dump_s && (mask & 16)));
+        assert(packed_replies == (had_replies || (d.hc_post_decode && (mask & 32))));
         std::fill_n(d.pre, cap*8, -10.0f);
         std::fill_n(d.f_pre, cap*8, -20.0f);
         std::fill_n(d.a_pre, cap*8, -30.0f);
@@ -183,14 +186,15 @@ class DirectPreTest(unittest.TestCase):
         flags = ['-std=c++17', '-O1']
         if os.environ.get('UBSAN') == '1':
             flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
-        names = ['DS4_MI50_' + key for key in ('DIRECT_PRE', 'DIRECT_MULTI', 'FUSE_PUBLISH', 'HC_DECODE', 'HC_POST')]
+        names = ['DS4_MI50_' + key for key in
+                 ('DIRECT_PRE', 'DIRECT_MULTI', 'FUSE_PUBLISH', 'HC_DECODE', 'HC_POST', 'HC_WAIT')]
         hip, target = '-DSTRATA_USE_HIP', '-DSTRATA_EXPERIMENTAL_GFX906'
         with tempfile.TemporaryDirectory(prefix='strata-pre-') as tmp:
             binary = Path(tmp) / 'pre'
             for defines in ([hip], [target], [hip, target]):
                 subprocess.run([CXX, *flags, *defines, '-x', 'c++', '-', '-o', str(binary)],
                                input=harness(), text=True, check=True)
-                for mask in range(32):
+                for mask in range(1 << len(names)):
                     with self.subTest(defines=defines, mask=mask):
                         env = os.environ.copy()
                         for bit, key in enumerate(names):

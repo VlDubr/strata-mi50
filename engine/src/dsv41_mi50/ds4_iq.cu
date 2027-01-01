@@ -1208,6 +1208,7 @@ static int win_ne_cap() {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_iq_hip_mi50.inc"
 #include "ds4_iq_hip_decode.inc"
+#include "ds4_expert13.inc"
 #include "ds4_iq_hip_prompt.inc"
 
 static bool mi50_decode(int bit) {
@@ -1237,14 +1238,14 @@ void gu_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     if constexpr (T == kIQ2_XXS || T == kIQ2_XS) {
         if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 1)) {
             if (ne == 2 && cap != 1 && mi50_decode(2)) {
-                mi50_iq::launch_decode<T, 2>(a, groups, s);
+                if (mi50_iq::expert13()) mi50_iq::launch_expert13<T, 2>(a, groups, s);
+                else mi50_iq::launch_decode<T, 2>(a, groups, s);
                 return;
             }
-            if constexpr (T == kIQ2_XXS) {
-                if (ne == 1 && mi50_decode(2)) {
-                    mi50_iq::launch_decode<T, 1>(a, groups, s);
-                    return;
-                }
+            if (ne == 1 && (T == kIQ2_XXS || mi50_iq::expert13()) && mi50_decode(2)) {
+                if (mi50_iq::expert13()) mi50_iq::launch_expert13<T, 1>(a, groups, s);
+                else if constexpr (T == kIQ2_XXS) mi50_iq::launch_decode<T, 1>(a, groups, s);
+                return;
             }
             const dim3 grid(mi50_iq::kFf / mi50_iq::kRows, groups);
             if (ne == 1 || cap == 1) strata_ds4_launch(mi50_iq::gate<T, 1>, grid, kThreads, 0, s, a);
@@ -1267,7 +1268,10 @@ void dn_ne(const Args& a, int groups, int ne, cudaStream_t s) {
     if constexpr (T == kQ3_K) {
         if (ne >= 1 && ne <= 2 && a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::mode() & 2)) {
             if (mi50_decode(1)) {
-                if (ne == 1 || cap == 1) mi50_iq::launch_decode<T, 1>(a, groups, s);
+                if (mi50_iq::expert13()) {
+                    if (ne == 1 || cap == 1) mi50_iq::launch_expert13<T, 1>(a, groups, s);
+                    else mi50_iq::launch_expert13<T, 2>(a, groups, s);
+                } else if (ne == 1 || cap == 1) mi50_iq::launch_decode<T, 1>(a, groups, s);
                 else mi50_iq::launch_decode<T, 2>(a, groups, s);
                 return;
             }
@@ -1419,6 +1423,7 @@ bool light_set(const SetArgs& a, bool gu, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_gemv12.inc"
 #include "ds4_sub8_hip.inc"
+#include "ds4_gemv13.inc"
 #endif
 
 template <int T>
@@ -1429,6 +1434,9 @@ void mv_nc(const Jobs& J, int nj, int max_n, int max_c, cudaStream_t s) {
             if (mi50_sub8::enabled() &&
                 (max_c == 1 ? mi50_sub8::dispatch<1>(J, nj, max_n, s)
                             : mi50_sub8::dispatch<2>(J, nj, max_n, s))) return;
+            if (mi50_gemv13::enabled() &&
+                (max_c == 1 ? mi50_gemv13::dispatch<1>(J, nj, max_n, s)
+                            : mi50_gemv13::dispatch<2>(J, nj, max_n, s))) return;
             if (max_c == 1 ? mi50_gemv::dispatch<1>(J, nj, max_n, s)
                            : mi50_gemv::dispatch<2>(J, nj, max_n, s)) return;
         }

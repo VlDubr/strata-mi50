@@ -80,7 +80,15 @@ struct HCPost {
     const float* comb;
     float* out;
     bool applied = false;
+    const int* packed_state = nullptr;  // optional first pad word of this response, immediately after seq
 };
+
+// A slot's sequence always has the same low three bits (kRing % 8 == 0).
+// Reserve bit 2 to distinguish the first generation from zero-filled memory.
+inline unsigned hc_reply_tag(unsigned seq) { return (seq & ~7u) | 4u; }
+inline int hc_reply_word(unsigned seq, int T, const int* cpu) {
+    return (int) (hc_reply_tag(seq) | unsigned(cpu[0] != 0) | (unsigned(T > 1 && cpu[1] != 0) << 1));
+}
 
 /// x3::moe_gate_up / moe_down / win_experts / set_gate_up / set_down for a GGUF's experts (lay.fmt == kFmtMXFP4; the
 /// roles' types in lay.K, see expert_type).
