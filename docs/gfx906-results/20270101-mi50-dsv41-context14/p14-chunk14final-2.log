@@ -1,0 +1,22 @@
+T=16 max=4 rows=16 us ref=143.34 deployed=140.16
+T=16 max=8 rows=39 us ref=239.86 deployed=237.96
+T=16 max=16 rows=54 us ref=326.76 deployed=324.10
+T=16 max=16 rows=94 us ref=545.86 deployed=544.04
+T=16 max=23 rows=134 us ref=1601.16 deployed=1422.26
+T=16 max=24 rows=164 us ref=2030.48 deployed=1806.86
+T=16 max=32 rows=157 us ref=829.60 deployed=731.56
+T=17 max=4 rows=16 us ref=158.64 deployed=151.82
+T=17 max=8 rows=39 us ref=255.36 deployed=249.58
+T=17 max=16 rows=54 us ref=345.68 deployed=338.30
+T=17 max=16 rows=94 us ref=564.78 deployed=561.04
+T=17 max=23 rows=134 us ref=1614.32 deployed=1420.36
+T=17 max=24 rows=164 us ref=2045.68 deployed=1794.72
+T=17 max=32 rows=157 us ref=837.88 deployed=732.68
+T=11 max=4 rows=16 us ref=190.18 deployed=139.52
+T=11 max=8 rows=39 us ref=307.46 deployed=196.56
+T=11 max=16 rows=54 us ref=402.28 deployed=256.42
+T=11 max=16 rows=94 us ref=664.92 deployed=406.08
+T=11 max=23 rows=134 us ref=790.44 deployed=679.80
+T=11 max=24 rows=164 us ref=1061.72 deployed=912.20
+T=11 max=32 rows=157 us ref=404.36 deployed=344.98
+chunk14 exact

@@ -1,0 +1,2 @@
+gfx906:sramecc+:xnack- GPU1, 5 rounds, microseconds, bytes=50382640
+mismatch pick 2048-2-4 T=1 n=513 k=512 i=513 guard=0 ref=000001e3 got=000001e2
