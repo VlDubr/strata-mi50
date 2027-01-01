@@ -141,6 +141,10 @@ struct CompressMulti {
 void compress_win_multi(const float* kv, const float* score, const CompressMulti& cm, int ratio, int T, int d,
                         const float* w, float eps, float* latent, cudaStream_t s);
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool mi50_index14_enabled();
+#endif
+
 /// Per-query sizes, by value - or (gen > 0, a chunk of any length) made on the device from the query's position: query
 /// t at position p0 + t has nn = (p0 + t + 1) / R compressed positions and cb = min(ccap, ceil(nn / blk)) candidate
 /// blocks;  gen 1: n = nn, k = min(kcap, nn)  (the indexer's scores and their top-k)
@@ -180,6 +184,9 @@ void index_score_multi(const float* q, const float* w, const KvPtrs& k, int head
 /// cand[t][i / blk] * blk + i % blk) into out[t][0, k).  r.k[t] >= r.n[t] takes them all.
 void topk(const float* vals, long long stride, int T, const Rows& r, const int* cand, int cand_stride, int blk,
           int* out, int out_stride, cudaStream_t s);
+/// Decode selection, with a temporary buffer of words floats available until the stream completes both stages.
+void decode_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand, int cand_stride, int blk,
+                 int* out, int out_stride, float* tmp, size_t words, cudaStream_t s);
 /// Level one of the candidate pre-filter, row t: block b's score = the max over its blk positions of the r.n[t] the
 /// query sees; the block of its newest position is pinned; the top r.k[t] blocks -> out[t] (bm: scratch rows bm_stride).
 void cand_blocks(const float* score, long long stride, int T, const Rows& r, int blk, float* bm, long long bm_stride,

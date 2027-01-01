@@ -59,6 +59,7 @@ struct Trial {
     struct { bool glm5; int hc = H, dim = D, eps = 0, sinkhorn = 0, hc_eps = 0; } g;
     bool dump_s;
     bool packed_replies = false;
+    bool trim_chunk_cand = false;
     int topk_stride() const { return 4; }
     int cand_stride() const { return 4; }
     @HAND@
@@ -69,10 +70,17 @@ struct Trial {
         return id == 4 ? -1 : cudaSuccess;
     }
 
-    void load(Dev& d, int mask) {
+    void load(Dev& d, int mask, int i) {
         const bool had_replies = packed_replies;
+        // A later matching device must never re-enable a mixed-device hand-off.
+        auto mi50_index14_enabled = [&] { return d.id < 2 || d.id == 4; };
         @LOAD@
         const bool ok = d.id < 2 && pk.gguf && !g.glm5;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        assert(trim_chunk_cand == ok);
+#else
+        assert(!trim_chunk_cand);
+#endif
         assert(d.direct_pre == (ok && !dump_s && (mask & 1)));
         assert(d.direct_multi == (ok && (mask & 2)));
         assert(d.fuse_publish == (ok && (mask & 4)));
@@ -88,7 +96,7 @@ struct Trial {
         Dev cards[5];
         for (int i = 0; i < 5; ++i) {
             cards[i].id = i;
-            load(cards[i], mask);
+            load(cards[i], mask, i);
         }
         std::vector<uint8_t> stage(T * (H * D + 16) * sizeof(float));
         auto transfer = [](const Xfer& x) {

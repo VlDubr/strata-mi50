@@ -1007,6 +1007,10 @@ __global__ void block_max_kernel(const float* __restrict__ score, long long stri
     bm[(long long) t * bm_stride + b] = m;
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_index14.inc"
+#endif
+
 // ---------------------------------------------------------------- sparse attention, a block a (head, query)
 constexpr int kAttTile = 64;
 
@@ -2884,6 +2888,28 @@ void compress_win_multi(const float* kv, const float* score, const CompressMulti
     strata_ds4_launch(compress_multi_kernel, T, 512, 0, s, kv, score, cm, ratio, d, w, eps, latent);
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool mi50_index14_enabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_INDEX14");
+        return v && !std::strcmp(v, "1");
+    }();
+    return enabled && mi50_wave64();
+}
+
+template<bool Multi>
+static void mi50_score14(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
+                         const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
+                         long long out_stride, cudaStream_t s) {
+    if ((long long) n * T <= 16384)
+        strata_ds4_launch((mi50_index14::score_tile<64, 2, Multi>), dim3(cdiv(n, 64), T), 256, 0, s, q, w, k, caches,
+                          n, cand, cand_stride, blk, lim, out, out_stride);
+    else
+        strata_ds4_launch((mi50_index14::score_tile<128, 4, Multi>), dim3(cdiv(n, 128), T), 256, 0, s, q, w, k, caches,
+                          n, cand, cand_stride, blk, lim, out, out_stride);
+}
+#endif
+
 void index_score(const float* q, const float* w, const void* k, int heads, int hd, int T, int n, const int* cand,
                  int cand_stride, int blk, const Rows& lim, float* out, long long out_stride, cudaStream_t s,
                  int kfmt) {
@@ -2892,6 +2918,10 @@ void index_score(const float* q, const float* w, const void* k, int heads, int h
         return;
     }
     if (n <= 0) return;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (T > 0 && heads == 32 && kfmt == kKvFp4p && mi50_index14_enabled())
+        return mi50_score14<false>(q, w, (const uint8_t*) k, KvPtrs{}, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
+#endif
 #if defined(STRATA_METAL)
     // index_score_kernel<128, kfmt> on the Metal dispatch; the launches below are the fallback
     if (!lim.use_cand_mask) {   // (the per-row candidate mask stays on the kernel)
@@ -2918,6 +2948,10 @@ void index_score_multi(const float* q, const float* w, const KvPtrs& k, int head
         return;
     }
     if (n <= 0 || T <= 0) return;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (heads == 32 && kfmt == kKvFp4p && mi50_index14_enabled())
+        return mi50_score14<true>(q, w, nullptr, k, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
+#endif
     const size_t smem = (size_t) (heads * hd + heads) * sizeof(float);
     const dim3 grid(cdiv(n, kThreads), T);
     if (kfmt == kKvFp4p)
@@ -2936,7 +2970,80 @@ void topk(const float* vals, long long stride, int T, const Rows& r, const int* 
         if (strata::dsv41::metal_host::topk(vals, stride, T, &r, cand, cand_stride, blk, out, out_stride)) return;
     }
 #endif
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (T > 0 && mi50_index14_enabled()) {
+        // A small number of long rows profits from fewer block barriers.
+        // Prefill keeps the smaller scan to fit more blocks on each CU.
+        int widest = 0;
+        if (!r.gen)
+            for (int t = 0; t < T; ++t) widest = std::max(widest, r.n[t]);
+        if (r.gen)
+            strata_ds4_launch((mi50_index14::pick<2, 4>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+        else if (widest >= 8192)
+            strata_ds4_launch((mi50_index14::pick<8, 8>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+        else if (widest > 1024)
+            strata_ds4_launch((mi50_index14::pick<4, 4>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+        else
+            strata_ds4_launch((mi50_index14::pick<1, 1>), T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+        return;
+    }
+#endif
     strata_ds4_launch(topk_kernel, T, 1024, 0, s, vals, stride, r, cand, cand_stride, blk, out, out_stride);
+}
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+static int mi50_long_span(const float* vals, long long stride, int T, const Rows& r, const int* cand,
+                          int cand_stride, int blk, int* out, int out_stride, float* tmp, size_t words) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_LONG_TOPK");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!enabled || r.gen || T < 1 || T > 2 || !vals || !out || !tmp || stride <= 0 ||
+        stride > 0x7fffffff || out_stride <= 0 || (cand && (cand_stride <= 0 || blk <= 0)))
+        return 0;
+    int widest = 0;
+    for (int t = 0; t < T; ++t) {
+        const int n = r.n[t], k = r.k[t];
+        if (n < 0 || n > stride || n > 262144 || k < 0 || k > 512 || (!k && n) || k > out_stride) return 0;
+        if (cand && (!r.use_cand_mask || ((r.cand_mask >> t) & 1u)) && n > (long long) cand_stride * blk) return 0;
+        widest = std::max(widest, n);
+    }
+    if (widest < 16384) return 0;
+    const int span = widest <= 32768 ? 4096 : widest <= 131072 ? 8192 : 16384;
+    // One score and one source index per winner, at most 512 winners per partition.
+    const size_t need = (size_t) T * 2 * 512 * cdiv(widest, span);
+    if (words < need) return 0;
+    auto overlaps = [&](const void* p, size_t count) {
+        const uintptr_t a = reinterpret_cast<uintptr_t>(tmp), b = reinterpret_cast<uintptr_t>(p);
+        return a <= b ? b - a < need * 4 : a - b < count * 4;
+    };
+    if (overlaps(vals, T * stride) || overlaps(out, (size_t) T * out_stride) ||
+        (cand && overlaps(cand, (size_t) T * cand_stride))) return 0;
+    return mi50_wave64() ? span : 0;
+}
+
+template<int Span, int First, int Last>
+static void mi50_partition_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand,
+                                int cand_stride, int blk, int* out, int out_stride, float* tmp, cudaStream_t s) {
+    const int parts = cdiv(T == 1 ? r.n[0] : std::max(r.n[0], r.n[1]), Span);
+    const int pitch = parts * 512;
+    strata_ds4_launch((mi50_index14::partition<Span, false, First>), dim3(parts, T), 1024, 0, s, vals, stride,
+                      r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
+    strata_ds4_launch((mi50_index14::partition<Span, true, Last>), dim3(1, T), 1024, 0, s, vals, stride,
+                      r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
+}
+#endif
+
+void decode_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand, int cand_stride, int blk,
+                 int* out, int out_stride, float* tmp, size_t words, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    switch (mi50_long_span(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, words)) {
+    case 4096: return mi50_partition_topk<4096, 4, 4>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+    case 8192: return mi50_partition_topk<8192, 8, 4>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+    case 16384: return mi50_partition_topk<16384, 8, 8>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+    }
+#endif
+    topk(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, s);
 }
 
 void cand_blocks(const float* score, long long stride, int T, const Rows& r, int blk, float* bm, long long bm_stride,
@@ -2953,6 +3060,14 @@ void cand_blocks(const float* score, long long stride, int T, const Rows& r, int
             rb.k[t] = r.k[t];
             nb_max = rb.n[t] > nb_max ? rb.n[t] : nb_max;
         }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (T > 0 && mi50_index14_enabled()) {
+        bool all = r.gen ? nb_max <= r.kcap : true;
+        if (!r.gen)
+            for (int t = 0; t < T; ++t) all = all && rb.n[t] <= rb.k[t];
+        if (all) return topk(bm, bm_stride, T, rb, nullptr, 0, 1, out, out_stride, s);
+    }
+#endif
 #if defined(STRATA_METAL)
     // block_max_kernel on the Metal dispatch; the launch below is the fallback.  The selection of the best blocks (topk) follows either way:
     // returning here skipped it, the candidate list stayed unwritten and every context past 16K tokens (4,096 compressed rows) read garbage.
@@ -2986,6 +3101,49 @@ static int attn_pre_cfg() {
     return 8;
 #endif
 }
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_att14.inc"
+
+static bool mi50_prompt_attention(const AttnRows& a, int heads, int d, int T, int sel_stride,
+                                  const AttnScratch* scr, const void* ckv, const int* sel, int heads_per_block) {
+    if (a.gen != 1 || heads_per_block != 0 || T <= kWin || T > 4096 || heads != 64 || d != 512 ||
+        a.win != 128 || a.kcap != 512 || sel_stride != 512 || a.p0 < 0 || a.p0 > 0x7fffffffLL ||
+        a.t0 < 0 || a.t0 > 65536 || a.R < 0 || a.R > 2 || (a.R && (!ckv || !sel)) ||
+        !scr || !scr->rows || scr->max_t < kWin || scr->cap < sel_stride) return false;
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_ATTN_PROMPT");
+        return v && !std::strcmp(v, "1");
+    }();
+    return enabled && mi50_wave64();
+}
+
+static void mi50_prompt_attn_launch(const float* q, const uint16_t* win, const void* ckv, const int* sel,
+                                    int sel_stride, const AttnRows& a, const float* sink, int T, float scale,
+                                    float* out, cudaStream_t s, const AttnScratch* scr) {
+    // At most kWin queries can use the existing scratch at once.
+    // Each group consumes it on this stream before the next overwrite.
+    constexpr int heads = 64, d = 512;
+    for (int first = 0; first < T; first += kWin) {
+        const int n = std::min(T - first, kWin);
+        AttnRows part{};
+        const int most = mi50_att14::rows(part, a, first, n);
+        if (most > 0)
+            strata_ds4_launch(unpack_sel_kernel, dim3(cdiv(most, kStage), n), kThreads, 0, s, (const uint8_t*) ckv,
+                              sel + first * sel_stride, sel_stride, part, scr->cap, scr->rows);
+        const int offset = first * heads * d;
+        // Counts never decrease within a slab. For a full window the
+        // following rows begin exactly one row farther into win.
+        if (part.nwin[0] == 128 && part.nsel[0] == 512 && scr->cap == 512) {
+            strata_ds4_launch(mi50_att14::prompt<true>, dim3(heads / 4, n), kThreads, 0, s,
+                              q + offset, win + part.win0[0] * d, scr->rows, scr->cap, part, sink, scale, out + offset);
+        } else {
+            strata_ds4_launch(mi50_att14::prompt<false>, dim3(heads / 2, n), kThreads, 0, s,
+                              q + offset, win, scr->rows, scr->cap, part, sink, scale, out + offset);
+        }
+    }
+}
+#endif
 
 void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int* sel, int sel_stride,
                  const AttnRows& a, const float* sink, int heads, int d, int T, float scale, float* out, cudaStream_t s,
@@ -3052,6 +3210,12 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
     if (fast_attn_enabled() && a.gen != 0 && T >= kFaKeys && heads % kFaHeads == 0) {
         strata_ds4_launch(sparse_attn_wmma_kernel, dim3(heads / kFaHeads, T), kThreads, 0, s, q, win, (const uint8_t*) ckv, sel, sel_stride,
                                                                               a, sink, heads, scale, out);
+        return;
+    }
+#endif
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (win && mi50_prompt_attention(a, heads, d, T, sel_stride, scr, ckv, sel, heads_per_block)) {
+        mi50_prompt_attn_launch(q, win, ckv, sel, sel_stride, a, sink, T, scale, out, s, scr);
         return;
     }
 #endif

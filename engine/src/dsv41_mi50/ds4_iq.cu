@@ -1295,6 +1295,15 @@ void launch_set_tile(const SetArgs& a, dim3 grid, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if constexpr ((GU && (T == kIQ2_XXS || T == kIQ2_XS)) || (!GU && T == kQ3_K)) {
         if (a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::tile_mode() & (GU ? 1 : 2))) {
+            if constexpr (RM == 32) {
+                // With DS4_FAT_ROWS=24 only 17..23 rows reach these tiles.
+                // Keep one block per expert and column, including with a custom cutoff.
+                if ((mi50_iq::prompt14_mode() & 1) && a.skip_le == kLightRows &&
+                    (a.max_rows <= 24 || (a.skip_ge > 0 && a.skip_ge <= 25))) {
+                    strata_ds4_launch(mi50_iq::prompt_tile<T, GU, 24>, grid, kThreads, 0, s, a);
+                    return;
+                }
+            }
             strata_ds4_launch(mi50_iq::prompt_tile<T, GU, RM>, grid, kThreads, 0, s, a);
             return;
         }
@@ -1376,6 +1385,20 @@ void launch_light(const SetArgs& a, const LightBuf& b, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if constexpr ((GU && (T == kIQ2_XXS || T == kIQ2_XS)) || (!GU && T == kQ3_K)) {
         if (a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf && (mi50_iq::prompt_mode() & (GU ? 1 : 2))) {
+            if (mi50_iq::prompt14_mode() & 2) {
+                if constexpr (GU) {
+                    // The gate and up accumulators share a register budget.
+                    // Keep eight rows per pass and load the IQ2 grid as pairs.
+                    strata_ds4_launch(mi50_iq::prompt_light<T, true, 8, kThreads, true>, dim3(tiles, a.n_exp),
+                                      kThreads, 0, s, a, b.q, b.d);
+                } else {
+                    constexpr int nt = 512;
+                    const dim3 grid(mi50_iq::kDim / (nt / 32), a.n_exp);
+                    strata_ds4_launch(mi50_iq::prompt_light<T, false, 8, nt, false, mi50_iq::PromptQ8::Planar>,
+                                      grid, nt, 0, s, a, b.q, b.d);
+                }
+                return;
+            }
             const dim3 grid(tiles, a.n_exp);
             strata_ds4_launch(mi50_iq::prompt_light<T, GU, 8>, grid, kThreads, 0, s, a, b.q, b.d);
             return;

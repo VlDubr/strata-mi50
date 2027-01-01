@@ -1551,6 +1551,7 @@ struct Model::Impl {
     // answers in resps with the CPU lane's part, and the device waits for the answer only before the expert sum
     Req* reqs = nullptr;
     Resp* resps = nullptr;
+    bool trim_chunk_cand = false;  // fixed at load, identical for both ends of each hand-off
     bool packed_replies = false;  // fixed before starting serve_lane, shared by producer and consumers
     unsigned seq_issued = 0;
     std::atomic<unsigned> seq_published{0};   // the producers' planned seqs (serve_lane scans up to here)
@@ -2961,6 +2962,7 @@ struct Model::Impl {
             d.id = ids[i];
             CK(cudaSetDevice(d.id));
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            trim_chunk_cand = (i == 0 || trim_chunk_cand) && pk.gguf && !g.glm5 && mi50_index14_enabled();
             const char* direct_pre = std::getenv("DS4_MI50_DIRECT_PRE");
             const char* direct_multi = std::getenv("DS4_MI50_DIRECT_MULTI");
             const char* fuse_publish = std::getenv("DS4_MI50_FUSE_PUBLISH");
@@ -8681,6 +8683,37 @@ struct Model::Impl {
     size_t topk_stride() const { return (size_t) std::max(g.ix_topk, 32); }
     size_t cand_stride() const { return (size_t) std::max(g.cand_topk, 32); }
     size_t bm_stride() const { return (size_t) (o.max_context + 64) / std::max(1, g.cand_blk) + 64; }
+
+    int index_identity_limit(const Layer& l) const {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (mi50_index14_enabled()) {
+            if (l.cand_src || l.uses_cand)
+                return (int) std::min<long long>(g.ix_topk, (long long) g.cand_topk * g.cand_blk);
+            return g.ix_topk;
+        }
+#endif
+        return 0;
+    }
+
+    // Called only when all blocks fit. topk writes exactly the used prefix of
+    // each candidate list, including in batches of unequal conversation lengths.
+    void identity_candidates(const Rows& lim, int T, const float* bm, int* out, cudaStream_t s) const {
+        Rows cr{};
+        if (lim.gen) {
+            cr.gen = 4;
+            cr.p0 = lim.p0;
+            cr.R = lim.R;
+            cr.blk = g.cand_blk;
+            cr.kcap = g.cand_topk;
+        } else {
+            for (int t = 0; t < T; ++t) {
+                cr.n[t] = (lim.n[t] + g.cand_blk - 1) / g.cand_blk;
+                cr.k[t] = g.cand_topk;
+            }
+        }
+        topk(bm, (long long) bm_stride(), T, cr, nullptr, 0, 1, out, (int) cand_stride(), s);
+    }
+
     static constexpr int kSlots = kWin * kPicks;   // the CPU lane's (token, expert) rows a window can need
 
     // ---- the vision tower (the checkpoint's vision.* / aligner.*) on the first GPU, its weights streamed from the
@@ -12751,22 +12784,17 @@ struct Model::Impl {
                     finish(c.ikr, ng, g.ix_hd, g.ix_hd, fi, s);
                 }
                 if (clen_max > 0 && !kv_only) {
-                    if (!gemm_f16w(c, l.i_wproj, g.ix_heads, D, c.x16, D, T,
+                    // When every key and every requested candidate block fits, topk emits
+                    // the identity permutation without reading scores. Preserve the cached
+                    // keys above for later slabs, including those crossing the cutoff.
+                    const int identity_limit = index_identity_limit(l);
+                    if (clen_max > identity_limit &&
+                        !gemm_f16w(c, l.i_wproj, g.ix_heads, D, c.x16, D, T,
                                    1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), c.iw, 64, err))
                         return false;
                     for (int a0 = 0; a0 < T; a0 += c.AI) {
                         const int na = std::min(c.AI, T - a0);
                         const int64_t pa = p0 + a0;
-                        if (!gemm(d, c, l.i_wq_b, c.qr16 + (size_t) a0 * g.q_lora, g.q_lora, na, c.iq,
-                                  g.ix_heads * g.ix_hd, 0.0f, err))
-                            return false;
-                        Finish fi;
-                        fi.rd = g.rd;
-                        fi.pos = (int) pa;
-                        fi.vpp = g.ix_heads;
-                        fi.freqs = freqs;
-                        fi.quant = 3;
-                        finish(c.iq, na * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
                         Rows lim;
                         lim.gen = 1;
                         lim.p0 = pa;
@@ -12778,6 +12806,21 @@ struct Model::Impl {
                         int* tk = c.topk + (size_t) a0 * topk_stride();
                         int* cd = c.cand + (size_t) a0 * cand_stride();
                         const float* iw = c.iw + (size_t) a0 * 64;
+                        if (identity_limit > 0 && nlast <= identity_limit) {
+                            if (l.cand_src) identity_candidates(lim, na, c.bm, cd, s);
+                            topk(c.scores, ss, na, lim, nullptr, 0, 1, tk, (int) topk_stride(), s);
+                            continue;
+                        }
+                        if (!gemm(d, c, l.i_wq_b, c.qr16 + (size_t) a0 * g.q_lora, g.q_lora, na, c.iq,
+                                  g.ix_heads * g.ix_hd, 0.0f, err))
+                            return false;
+                        Finish fi;
+                        fi.rd = g.rd;
+                        fi.pos = (int) pa;
+                        fi.vpp = g.ix_heads;
+                        fi.freqs = freqs;
+                        fi.quant = 3;
+                        finish(c.iq, na * g.ix_heads, g.ix_hd, g.ix_hd, fi, s);
                         if (nlast <= 0) continue;
                         if (l.uses_cand && (nlast + g.cand_blk - 1) / g.cand_blk > g.cand_topk) {
                             Rows cl = lim;
@@ -13094,15 +13137,21 @@ struct Model::Impl {
     }
 
     // a chunk's hand-off between groups: h | pre | topk | cand of a chunk of T rows
-    Xfer chunk_xfer(uint8_t* host, Chunk& c, int T, bool put) const {
+    Xfer chunk_xfer(uint8_t* host, Chunk& c, int T, bool put, int next_layer = -1, int64_t end = 0) const {
         const size_t nh = (size_t) T * g.hc * g.dim * 4, np = (size_t) T * 8 * 4, nk = (size_t) T * topk_stride() * 4,
                      nc = (size_t) T * cand_stride() * 4;
         void* dv[4] = {c.h, c.pre, c.topk, c.cand};
         uint8_t* hv[4] = {host, host + nh, host + nh + np, host + nh + np + nk};
         const size_t nb[4] = {nh, np, nk, nc};
         Xfer x;
-        x.n = 4;
-        for (int i = 0; i < 4; ++i) {
+        // Before the producer, cand is uninitialized. Later layers only read it
+        // for slabs with more than cand_topk blocks. end bounds every slab's
+        // compressed length (R >= 1), including chunks crossing the cutoff.
+        // Leave the layer-major spill format and all host offsets unchanged.
+        const bool skip = trim_chunk_cand && next_layer > 0 && end > 0 &&
+                          (next_layer <= g.cand_src || end <= (int64_t) g.cand_topk * g.cand_blk);
+        x.n = skip ? 3 : 4;
+        for (int i = 0; i < x.n; ++i) {
             x.src[i] = put ? (const void*) dv[i] : (const void*) hv[i];
             x.dst[i] = put ? (void*) hv[i] : dv[i];
             x.bytes[i] = nb[i];
@@ -13476,7 +13525,7 @@ struct Model::Impl {
                     } else {
                         Chunk& a = *chunks[(size_t) L[(size_t) il - 1].dev];
                         if (!host_wait_at_least(a.hand_flag[slot], wp.win, run.failed)) return false;
-                        xfer_get(chunk_xfer(a.hand[slot], c, T, false), a.hand_flag[slot], wp.win, s);
+                        xfer_get(chunk_xfer(a.hand[slot], c, T, false, il, p0 + T), a.hand_flag[slot], wp.win, s);
                         set_flag(a.hand_ack + ((size_t) slot * 8 + mi) * 32, wp.win, s);
                     }
                 }
@@ -13527,7 +13576,8 @@ struct Model::Impl {
                             if (!host_wait_at_least(c.hand_ack + ((size_t) slot * 8 + m) * 32, wp.win - 2, run.failed)) return false;
                         wait_flags(c.hand_ack + (size_t) slot * 8 * 32, nnext, 32, wp.win - 2, s);
                     }
-                    xfer_put(chunk_xfer(c.hand[slot], c, T, true), c.hand_flag[slot], wp.win, d.xcnt, s);
+                    xfer_put(chunk_xfer(c.hand[slot], c, T, true, il + 1, p0 + T),
+                             c.hand_flag[slot], wp.win, d.xcnt, s);
                 }
             }
             const size_t event = (size_t) (run.event_base + k);
@@ -15586,8 +15636,9 @@ struct Model::Impl {
                     for (int t = 0; t < T; ++t)
                         if (lim.k[t] < lim.n[t]) all_fit = false;
                     // every row selects all its compressed keys: topk writes 0..n-1 without reading the scores, so
-                    // the query projection and the scoring stay out (the candidate paths still need them)
-                    const bool all_keys = all_fit && !l.cand_src && !(l.uses_cand && restrict_);
+                    // the query projection and the scoring stay out if no candidate ranking is needed
+                    const bool all_keys = all_fit && !(l.uses_cand && restrict_) &&
+                                          (!l.cand_src || clen_max <= index_identity_limit(l));
                     if (!all_keys) {
                         if (!mv(d, {job(l.i_wq_b, qr, d.iq, T, g.q_lora, (size_t) g.ix_heads * g.ix_hd)}, err)) return false;
                         Finish fi;
@@ -15602,6 +15653,7 @@ struct Model::Impl {
                                       1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), d.iw, 64, s);
                     }
                     if (all_keys) {
+                        if (l.cand_src) identity_candidates(lim, T, d.bm, cand_r, s);
                         topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
                     } else if (l.uses_cand && restrict_) {
                         Rows cl;   // the candidate positions of each query: its blocks x blk
@@ -15618,7 +15670,8 @@ struct Model::Impl {
                             tr.n[t] = wp.cand[l.il][r0 + t] * g.cand_blk;
                             tr.k[t] = lim.k[t];
                         }
-                        topk(d.scores, ss, T, tr, cand_r, (int) cand_stride(), g.cand_blk, topk_r, (int) topk_stride(), s);
+                        decode_topk(d.scores, ss, T, tr, cand_r, (int) cand_stride(), g.cand_blk, topk_r,
+                                    (int) topk_stride(), d.bm, kWin * bm_stride(), s);
                     } else {
                         index_score(d.iq, d.iw, (*A.ik)[(size_t) l.dev], g.ix_heads, g.ix_hd, T, clen_max, nullptr, 0, 1,
                                     lim, d.scores, ss, s);
@@ -15631,7 +15684,10 @@ struct Model::Impl {
                             cand_blocks(d.scores, ss, T, cr, g.cand_blk, d.bm, (long long) bm_stride(), cand_r,
                                         (int) cand_stride(), s);
                         }
-                        topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
+                        // cand_blocks has consumed the block maxima on the same stream.
+                        // The full d.bm allocation is now scratch until the next decode row.
+                        decode_topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(),
+                                    d.bm, kWin * bm_stride(), s);
                     }
                 }
             }
@@ -15806,9 +15862,10 @@ struct Model::Impl {
                 if (clen_max > 0) {
                     const long long ss = (long long) o.max_context + 64;
                     // every row selects all its compressed keys: topk writes 0..n-1 without reading the scores, so
-                    // the query projection and the scoring stay out (the candidate paths still need them)
-                    const bool all_keys = all_fit && !l.cand_src && !any_restrict;
+                    // the query projection and the scoring stay out if no candidate ranking is needed
+                    const bool all_keys = all_fit && !any_restrict && (!l.cand_src || clen_max <= index_identity_limit(l));
                     if (all_keys) {
+                        if (l.cand_src) identity_candidates(lim, T, d.bm, d.cand, s);
                         topk(d.scores, ss, T, lim, nullptr, 0, 1, d.topk, (int) topk_stride(), s);
                     } else {
                         if (!mv(d, {job(l.i_wq_b, d.qr, d.iq, T, g.q_lora, (size_t) g.ix_heads * g.ix_hd)}, err)) return false;
@@ -15837,7 +15894,8 @@ struct Model::Impl {
                                 cand_blocks(d.scores, ss, T, cr, g.cand_blk, d.bm, (long long) bm_stride(), d.cand,
                                             (int) cand_stride(), s);
                             }
-                            topk(d.scores, ss, T, lim, nullptr, 0, 1, d.topk, (int) topk_stride(), s);
+                            decode_topk(d.scores, ss, T, lim, nullptr, 0, 1, d.topk, (int) topk_stride(),
+                                        d.bm, kWin * bm_stride(), s);
                         } else {   // (mixed: the restricted rows over their candidates, the rest over all their keys)
                             Rows is_lim, tk_lim;
                             is_lim.use_cand_mask = 1;
@@ -15862,8 +15920,8 @@ struct Model::Impl {
                             }
                             index_score_multi(d.iq, d.iw, ikp, g.ix_heads, g.ix_hd, T, nmax, d.cand, (int) cand_stride(),
                                               g.cand_blk, is_lim, d.scores, ss, s);
-                            topk(d.scores, ss, T, tk_lim, d.cand, (int) cand_stride(), g.cand_blk, d.topk,
-                                 (int) topk_stride(), s);
+                            decode_topk(d.scores, ss, T, tk_lim, d.cand, (int) cand_stride(), g.cand_blk, d.topk,
+                                        (int) topk_stride(), d.bm, kWin * bm_stride(), s);
                         }
                     }
                 }

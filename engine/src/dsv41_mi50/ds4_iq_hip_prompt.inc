@@ -10,6 +10,14 @@ static int prompt_mode() {
     return flags;   // 1: IQ2 gate/up, 2: Q3_K down, 3: both
 }
 
+static int prompt14_mode() {
+    static const int flags = [] {
+        const char* v = std::getenv("DS4_MI50_PROMPT14");
+        return v && v[0] >= '1' && v[0] <= '3' && !v[1] ? v[0] - '0' : 0;
+    }();
+    return flags;   // 1: 24-row FP32 tiles, 2: light sets, 3: both
+}
+
 __device__ __forceinline__ void prompt_q3(Weight* b, int ib, Sub& s) {
     // Both halves of a 32-value sub-block reside in the same lane for
     // prompt Q8, unlike the MI50 decode kernel. Extract their scales together.
@@ -36,28 +44,60 @@ __device__ __forceinline__ void prompt_q3(Weight* b, int ib, Sub& s) {
     s.d = __half2float(__ushort_as_half(dbits));
 }
 
-template <int T, bool GU, int NE>
-__global__ void __launch_bounds__(kThreads) prompt_light(const SetArgs a, const int8_t* __restrict__ xq,
-                                                         const float* __restrict__ xd) {
+enum class PromptQ8 { Direct, Interleaved, Planar };
+
+template <int T, bool GU, int NE, int NT = kThreads, bool Select = false, PromptQ8 Layout = PromptQ8::Direct>
+__global__ void __launch_bounds__(NT) prompt_light(const SetArgs a, const int8_t* __restrict__ xq,
+                                                  const float* __restrict__ xd) {
+    static_assert(NT >= 128 && NT % 64 == 0 && NE % 2 == 0);
+    static_assert((GU ? kFf : kDim) % (NT / 32) == 0);
     constexpr int K = GU ? kDim : kFf, nsb = K / 32;
+    constexpr bool Stage = Layout != PromptQ8::Direct, Planar = Layout == PromptQ8::Planar;
+    constexpr int step = Planar ? 1 : 2, upper = Planar ? NE * nsb : 1;
     const int e = blockIdx.y, start = a.bounds[e], count = a.bounds[e + 1] - start;
     if (count <= 0 || count > kLightRows) return;
     __shared__ __align__(16) uint32_t tab[GU ? Ty<T>::TAB : 1];
     __shared__ uint2 signs[GU ? 128 : 1];
     if constexpr (GU) {
-        load_tab<T>(tab);
+        if constexpr (Select) {
+            const uint2* src = (const uint2*) (T == kIQ2_XXS ? iq2xxs_grid : iq2xs_grid);
+            for (int p = threadIdx.x; p < Ty<T>::TAB / 2; p += NT) ((uint2*) tab)[p] = src[p];
+        } else load_tab<T>(tab);
         if (threadIdx.x < 128) {
             const uint32_t bits = ksigns8(threadIdx.x);
             signs[threadIdx.x] = make_uint2(byte_mask(bits), byte_mask(bits >> 4));
         }
         __syncthreads();
     }
-    const int row = blockIdx.x * kRows + (threadIdx.x >> 5);
+    const int row = blockIdx.x * (NT / 32) + (threadIdx.x >> 5);
     const int lane = threadIdx.x & 31, ib = lane & 7;
     const uint8_t* w = a.blobs ? a.blobs[e] : a.wbase + (size_t) e * a.stride;
     Weight* blob = (Weight*) w + (size_t) row * row_bytes_t<T>(K);
     for (int base = 0; base < count; base += NE) {
         const int n = min(NE, count - base), q0 = e * kLightRows + base;
+        // Q3_K: the same n input rows feed all 16 logical warps. Share
+        // their exact Q8 bytes and scales, and drain before the next pass.
+        __shared__ int4 activation[Stage ? NE * nsb * 2 : 1];
+        __shared__ float scale[Stage ? NE * nsb : 1];
+        if constexpr (Stage) {
+            if (base > 0) __syncthreads();
+            if constexpr (Planar) {
+                // Consecutive lanes read consecutive vectors within each half
+                // of a Q8 sub-block. Keep the plane stride fixed on odd tails.
+                for (int j = threadIdx.x; j < n * nsb; j += NT) {
+                    const int offset = 2 * (q0 * nsb + j);
+                    activation[j] = ((const int4*) xq)[offset];
+                    activation[upper + j] = ((const int4*) xq)[offset + 1];
+                    scale[j] = xd[q0 * nsb + j];
+                }
+            } else {
+                for (int j = threadIdx.x; j < n * nsb * 2; j += NT)
+                    activation[j] = ((const int4*) xq)[q0 * nsb * 2 + j];
+                for (int j = threadIdx.x; j < n * nsb; j += NT)
+                    scale[j] = xd[q0 * nsb + j];
+            }
+            __syncthreads();
+        }
         float ag[NE] = {}, au[NE] = {};
 #pragma unroll 1
         for (int kb = lane; kb < nsb; kb += 32) {
@@ -72,8 +112,8 @@ __global__ void __launch_bounds__(kThreads) prompt_light(const SetArgs a, const 
 #if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
                 __builtin_amdgcn_sched_barrier(0);
 #endif
-                unpack_iq2<T>(qg, dg, scg, (const uint2*) tab, signs, sg);
-                unpack_iq2<T>(qu, du, scu, (const uint2*) tab, signs, su);
+                unpack_iq2<T, Select>(qg, dg, scg, (const uint2*) tab, signs, sg);
+                unpack_iq2<T, Select>(qu, du, scu, (const uint2*) tab, signs, su);
             } else {
                 prompt_q3(b + a.tr[2], ib, sg);
             }
@@ -82,10 +122,11 @@ __global__ void __launch_bounds__(kThreads) prompt_light(const SetArgs a, const 
 #pragma unroll
             for (int i = 0; i < NE; i += 2) {
                 if (i >= n) break;
-                const int p = (q0 + i) * nsb + kb, q = i + 1 < n ? p + nsb : p;
-                const int4* x = (const int4*) xq;
-                const int4 l0 = x[2 * p], h0 = x[2 * p + 1], l1 = x[2 * q], h1 = x[2 * q + 1];
-                const float d0 = xd[p], d1 = xd[q];
+                const int p = ((Stage ? 0 : q0) + i) * nsb + kb, q = i + 1 < n ? p + nsb : p;
+                const int4* x = Stage ? activation : (const int4*) xq;
+                const float* d = Stage ? scale : xd;
+                const int4 l0 = x[step * p], h0 = x[step * p + upper], l1 = x[step * q], h1 = x[step * q + upper];
+                const float d0 = d[p], d1 = d[q];
 #if defined(__gfx906__) && __has_builtin(__builtin_amdgcn_sched_barrier)
                 __builtin_amdgcn_sched_barrier(0);
 #endif
@@ -125,7 +166,7 @@ template <int T, bool GU, int RM>
 __global__ void __launch_bounds__(kThreads) prompt_tile(const SetArgs a) {
     constexpr int K = GU ? kDim : kFf, NT = 2;
     constexpr int NX = BN / NT, RT = RM / (kThreads / NX);
-    static_assert(BN == 64 && (RM == 32 || RM == 64) && kThreads == 256);
+    static_assert(BN == 64 && (RM == 24 || RM == 32 || RM == 64) && kThreads == 256);
     __shared__ __align__(16) uint32_t tab[GU ? Ty<T>::TAB : 1];
     __shared__ float wg[32][BN + 1], wu[GU ? 32 : 1][BN + 1];
     __shared__ __align__(16) float xs[RM][36];
@@ -139,13 +180,13 @@ __global__ void __launch_bounds__(kThreads) prompt_tile(const SetArgs a) {
     const uint8_t* w = blob + (size_t) (col0 + wc) * row_bytes_t<T>(K);
     // Each group of eight lanes copies one 32-element input row. Resolve
     // the gather indices once instead of looking them up at each K step.
-    constexpr int copies = RM / 32;
+    constexpr int copies = (RM + 31) / 32;
     int src[copies];
 #pragma unroll
     for (int i = 0; i < copies; ++i) {
         const int r = (tid >> 3) + i * 32;
         const int row = row0 + min(r, nr - 1);
-        src[i] = GU ? a.idx[row] : row;
+        src[i] = RM == 24 && r >= nr ? -1 : (GU ? a.idx[row] : row);
     }
     if constexpr (GU) {
         load_tab<T>(tab);
@@ -169,7 +210,10 @@ __global__ void __launch_bounds__(kThreads) prompt_tile(const SetArgs a) {
                                        __half2float(__ushort_as_half(h.z)), __half2float(__ushort_as_half(h.w)));
                 }
             }
-            __builtin_memcpy(&xs[(tid >> 3) + i * 32][xcol], &vals, sizeof(vals));
+            const int r = (tid >> 3) + i * 32;
+            // In a 24-row tile the last wave still decodes weights, but
+            // only the first three waves have an input row in shared memory.
+            if (RM != 24 || r < RM) __builtin_memcpy(&xs[r][xcol], &vals, sizeof(vals));
         }
         float g[8], u[8];
         deq8<T>(w + a.tr[GU ? 0 : 2], kb, sub, tab, g);
