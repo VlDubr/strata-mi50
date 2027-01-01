@@ -104,6 +104,21 @@ void exercise(bool save16, long long owner) {
 
 int main() {
     using namespace strata::ds4::save16;
+    assert(!dirty_budget(nullptr) && !dirty_budget("") && !dirty_budget("0") && !dirty_budget("-1"));
+    assert(!dirty_budget("32MB") && !dirty_budget("17592186044416") && !dirty_budget("18446744073709551616"));
+    assert(dirty_budget("3072") == (uint64_t{3} << 30));
+    struct Row { bool data; uint64_t bytes, used; };
+    std::vector<Row> rows{{false, 128, 0}, {true, 20, 2}, {true, 10, 1}, {true, 70, 3}};
+    assert(pressure(rows, 3, 100).victim == SIZE_MAX);
+    assert(pressure(rows, 3, 0).victim == SIZE_MAX);
+    assert(pressure(rows, 2, 0).victim == 2 && pressure(rows, 2, 0).last);
+    assert(pressure(rows, 128, 90).victim == 2 && pressure(rows, 128, 90).last);
+    assert(pressure(rows, 128, 89).victim == 2 && !pressure(rows, 128, 89).last);
+    assert(pressure(rows, 128, 64).victim == 3 && !pressure(rows, 128, 64).last);
+    rows.erase(rows.begin() + 2);
+    assert(pressure(rows, 128, 89).victim == 1 && pressure(rows, 128, 89).last);
+    rows[1].data = false;
+    assert(pressure(rows, 128, 89).victim == SIZE_MAX);
     assert(replay(true, true, 3401, 3401, 3400));
     assert(!replay(false, true, 3401, 3401, 3400));
     assert(!replay(true, false, 3401, 3401, 3400));

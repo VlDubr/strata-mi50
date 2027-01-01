@@ -18547,16 +18547,29 @@ struct Model::Impl {
                cudaStreamSynchronize(d.st) == cudaSuccess;
     }
 
-    void save_profile() const {
+    // Only the engine thread writes a profile, with the CPU lane quiescent.
+    // Keep counting in RAM between idle writes. A failed write never postpones
+    // the next attempt, and the final call from serve bypasses the interval.
+    mutable double profile_due_ms = 0;
+    void save_profile(bool force) const {
         if (o.profile.empty() || o.profile_readonly) return;   // (--profile-readonly: a test keeps the file it read)
+        static const long interval = [] {
+            const char* text = std::getenv("DS4_MI50_PROFILE_SECONDS");
+            if (!text || !*text) return 0L;
+            char* end = nullptr;
+            const long n = std::strtol(text, &end, 10);
+            return *end == 0 && n > 0 && n <= 3600 ? n : 0L;
+        }();
+        if (interval && !force && now_ms() < profile_due_ms) return;
         const std::string tmp = o.profile + ".tmp";
         std::FILE* f = std::fopen(tmp.c_str(), "wb");
         if (f == nullptr) return;
         const bool ok = std::fwrite(prof.data(), 4, prof.size(), f) == prof.size();
-        std::fclose(f);
+        const bool closed = std::fclose(f) == 0;
         // (the old profile replaced: std::rename does not replace an existing file on Windows, so there the profile
         // never moved on and only .tmp files were left)
-        if (!ok || !os::replace_file(tmp, o.profile)) std::remove(tmp.c_str());
+        if (!ok || !closed || !os::replace_file(tmp, o.profile)) std::remove(tmp.c_str());
+        else if (interval) profile_due_ms = now_ms() + 1000.0 * interval;
     }
 
     std::vector<std::string> info_lines() const {
@@ -18883,7 +18896,7 @@ bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::str
 std::string Model::slot_identity() const { return p_->slot_identity(); }
 void Model::settle_idle(const std::atomic<bool>& cancel) { p_->cache_settle_idle(cancel); }
 bool Model::router_nonfinite() { return p_->router_nonfinite(); }
-void Model::save_profile() const { p_->save_profile(); }
+void Model::save_profile(bool force) const { p_->save_profile(force); }
 const Stats& Model::stats() const {
     Stats& st = p_->st;
     if (p_->store) {   // (the store keeps its own counters: copied in when asked)

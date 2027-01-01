@@ -95,7 +95,7 @@ struct Model {
     int max_context() const { return feed_unit(); }
     bool marks_inside(int, const std::vector<int64_t>&) const { return true; }
     void begin_request() {}
-    void save_profile() {}
+    void save_profile(bool = true) {}
     void set_penalties(int, float, float, float) {}
     void set_images(std::initializer_list<int>) {}
     bool restore(int64_t) { return false; }

@@ -996,6 +996,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     const bool save16 = false;
 #endif
     strata::ds4::save16::Spill spill;
+    const uint64_t dirty_budget = strata::ds4::save16::dirty_budget(std::getenv("DS4_MI50_SLOT_DIRTY_MIB"));
     // the conversation in the model into a slot (the state is lost otherwise: another one takes the model)
     const auto slot_put = [&](const char* why, long long async_owner = -1) {
         if (slot_max <= 0) return;
@@ -1019,16 +1020,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         slots.push_back({t, "", bytes, ++slot_clock, nullptr, m.check_positions(), {}});
         slots.back().data = buf;
         while (true) {   // past the cap: the least recently used conversation in RAM to the folder, or gone
-            int ram = 0, disk = 0;
-            slot_count(ram, disk);
-            if (ram <= slot_max) break;
-            size_t lru = SIZE_MAX;
-            for (size_t i = 0; i < slots.size(); ++i)
-                if (slots[i].data && (lru == SIZE_MAX || slots[i].used < slots[lru].used)) lru = i;
+            const auto need = strata::ds4::save16::pressure(slots, slot_max, dirty_budget);
+            const size_t lru = need.victim;
             if (lru == SIZE_MAX) break;
             // Same peak as a synchronous spill: at most one slot over the
             // cap. The worker owns the list now, including all its indices.
-            if (save16 && ram - 1 == slot_max && spill.start(async_owner, lru, slot_write_file)) {
+            if (save16 && need.last && spill.start(async_owner, lru, slot_write_file)) {
                 char msg[192];
                 std::snprintf(msg, sizeof msg, "saved a %zu-token conversation (%s in RAM in %.3f s), SSD spill pending",
                               t.size(), gb(bytes).c_str(),
@@ -2041,7 +2038,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             reset_or_die();
             held.clear();
         }
-        m.save_profile();
+        m.save_profile(false);
     }
     // ---- SEVERAL CONVERSATIONS AT ONCE (--parallel <n>: READY ... multi=<n>).  GEN lines carry rid=<id>, and every
     // line a request causes carries it after its keyword (T <rid> <id>, PP <rid> ..., DONE <rid> ..., ERR <rid> ...);
@@ -3012,7 +3009,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 return;
             }
             if (waiting.empty()) {
-                m.save_profile();
+                m.save_profile(false);
                 settle_start();   // (nothing in flight: this is the idle)
             }
         };

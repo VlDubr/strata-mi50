@@ -326,7 +326,8 @@ public:
     /// True when the tower holds no graphics memory between picture turns.
     bool vision_lazy() const;
 
-    void save_profile() const;
+    // Serving can coalesce idle saves. Explicit saves and shutdown always flush.
+    void save_profile(bool force = true) const;
     const Stats& stats() const;
     std::string describe() const;
     /// INFO / VRAM lines for the server's Monitor.
