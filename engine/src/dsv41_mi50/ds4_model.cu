@@ -15,6 +15,7 @@
 #include "ds4_marks.hpp"
 #include "ds4_index_slab.hpp"
 #include "ds4_egemm17.hpp"
+#include "ds4_compact17.hpp"
 #include "ds4_ring_link.hpp"
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
 #include "ds4_model.hpp"
@@ -773,6 +774,7 @@ struct Chunk {
     // Dev::tail) or their own (laid out once at the largest chunk)
     bool borrow = false;
     uint8_t* own = nullptr;
+    size_t own_bytes = 0;
     float *h = nullptr, *x = nullptr, *acc = nullptr, *qr = nullptr, *kvr = nullptr, *ckr = nullptr, *cgr = nullptr,
           *latent = nullptr, *ikr = nullptr, *q = nullptr, *o = nullptr, *oa = nullptr, *iq = nullptr, *iw = nullptr,
           *scores = nullptr, *bm = nullptr, *mix = nullptr, *a_pre = nullptr, *a_post = nullptr, *a_comb = nullptr,
@@ -1901,6 +1903,8 @@ struct Model::Impl {
     // a run of chunks borrowing the lending devices' tails (borrow_begin / borrow_end): whether one does now, the
     // pinned staging that reads the experts back after it (rf_bytes each), what that read back in all
     bool lent = false;
+    bool vision_chunk_ok = false, vision_chunk_lent = false;
+    size_t vision_chunk_bytes = 0;
     std::vector<uint8_t*> rf_stage;
     size_t rf_bytes = 0;
     int64_t lent_experts = 0;
@@ -3311,7 +3315,9 @@ struct Model::Impl {
         // Compact mode must run the *entire* normal 768 load through expert
         // placement first, including its mapped hand-off and source buffers.
         const char* compact = std::getenv("DS4_MI50_COMPACT16");
-        const bool defer_long16 = long_chunk16 == 3072 && compact && !std::strcmp(compact, "1");
+        const char* compact17 = std::getenv("DS4_MI50_COMPACT17");
+        const bool defer_long16 = (long_chunk16 == 3072 && compact && !std::strcmp(compact, "1")) ||
+                                  (long_chunk16 > 0 && compact17 && !std::strcmp(compact17, "1"));
         if (defer_long16) long_chunk16 = 0;
         // the split: each layer's dense weights + its experts, the head on the last GPU
         for (Layer& l : L) {
@@ -4189,7 +4195,14 @@ struct Model::Impl {
                 if (all_flow && std::getenv("DS4_CHUNK_MIN") == nullptr) chunk_min = kFlowChunkMin;
                 if (all_flow && !init_prompt_shadow(err)) return false;
             }
-            if (defer_long16 && !compact_chunks16())
+            if (defer_long16 && strata::ds4::compact17_enabled()) {
+                if (!compact_chunks17(requested_long_chunk16(dc))) {
+                    if (compact && !std::strcmp(compact, "1") && compact_chunks16())
+                        std::fprintf(stderr, "ds4: MI50 compact17 unavailable, using compact16\n");
+                    else
+                        std::fprintf(stderr, "ds4: MI50 compact17 unavailable, keeping chunks of %d\n", chunk);
+                }
+            } else if (defer_long16 && !compact_chunks16())
                 std::fprintf(stderr, "ds4: MI50 compact16 unavailable, keeping chunks of %d\n", chunk);
             if (long_chunk16) {
                 if (L.front().prompt_slots == 0) {
@@ -4678,7 +4691,14 @@ struct Model::Impl {
         const char* value = std::getenv("DS4_MI50_LONG_CHUNK16");
         const char* reuse = std::getenv("DS4_PROMPT_REUSE");
         const char* flow = std::getenv("DS4_FLOW");
-        if (!value || std::strcmp(value, "3072") || dc || chunk != 768 || o.prefill_chunk != 768 ||
+        const char* compact17 = std::getenv("DS4_MI50_COMPACT17");
+        const bool c17 = compact17 && !std::strcmp(compact17, "1");
+        int rows = 0;
+        if (value && !std::strcmp(value, "3072")) rows = 3072;
+        else if (c17 && value && !std::strcmp(value, "3584")) rows = 3584;
+        else if (c17 && value && !std::strcmp(value, "3840")) rows = 3840;
+        else if (c17 && value && !std::strcmp(value, "4096")) rows = 4096;
+        if (!rows || dc || chunk != 768 || o.prefill_chunk != 768 ||
             !reuse || std::atoi(reuse) <= 0 || one_gpu_or("DS4_BORROW") || (flow && !std::atoi(flow)) ||
             !pk.gguf || g.glm5 || g.dim != 5120 || g.nl != 40 || g.n_mtp || g.ff != 2304 || g.n_exp != 384 ||
             o.expert_cache || o.mmap_experts > 0 || devs.size() != 4 || groups.size() != 4) return 0;
@@ -4688,7 +4708,7 @@ struct Model::Impl {
                 std::strncmp(prop.gcnArchName, "gfx906", 6) ||
                 (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return 0;
         }
-        return 3072;
+        return rows;
 #else
         (void) dc;
         return 0;
@@ -4779,7 +4799,9 @@ struct Model::Impl {
             c.borrow = lend && stride > 0;
             {   // (its own room, laid out once: all of it, or a lending device's buffers of a fixed size)
                 const int part = c.borrow ? 1 : 3;
-                if (!dalloc(d, c.own, lay_chunk(c, c.C, nullptr, part), err)) return false;
+                const size_t own_b = lay_chunk(c, c.C, nullptr, part);
+                if (!dalloc(d, c.own, own_b, err)) return false;
+                c.own_bytes = own_b;
                 lay_chunk(c, c.C, c.own, part);
             }
             if (!halloc(c.bounds_pin, 2048, err)) return false;
@@ -4822,6 +4844,178 @@ struct Model::Impl {
             if (hands && !hmap(c.hand_ack, (size_t) 2 * 8 * 32, err)) return false;
         }
         return true;
+    }
+
+    // Opt-in MI50 compact17 workspace repacking (DS4_MI50_COMPACT17=1).
+    // Runs only at load after expert placement and before workers or warm-up.
+    // Leaves the 768 allocation and all live pointers intact unless every card
+    // fits within its headroom floor.
+    bool compact_chunks17(int rows) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        constexpr size_t mib = 1u << 20;
+        if ((rows != 3072 && rows != 3584 && rows != 3840 && rows != 4096) ||
+            (size_t) rows * (size_t) kPicks > strata::ds4::kCompact17LightMapMax ||
+            chunk != 768 || long_chunk16 || devs.size() != 4 || chunks.size() != 4 || groups.size() != 4 ||
+            L.empty() || !L.front().prompt_slots || g.dim != 5120 || g.hc != 4 || g.hd != 512 ||
+            g.q_lora != 1280 || g.o_lora != 1024 || g.ix_heads != 32 || g.ix_hd != 128 ||
+            g.win <= 0 || g.win > 4096 || topk_stride() > 2048 || cand_stride() > 2048 ||
+            o.max_context <= 0 || o.max_context > 262144) return false;
+        const char* piece = std::getenv("DS4_FAT_PIECE");
+        if (piece && std::atoi(piece) > 1024) return false;
+
+        std::array<strata::ds4::Compact17Geom, 4> geom{};
+        std::array<strata::ds4::Compact17Plan, 4> plan{};
+        std::array<strata::ds4::Compact17Blocks, 4> blocks{};
+        std::array<uint8_t*, 4> extra{};
+        std::array<size_t, 4> have{}, keep{}, available{};
+        std::array<bool, 4> vision_lend_ok{};
+        auto room = [&](size_t i, size_t need) {
+            size_t total = 0;
+            if (cudaSetDevice(devs[i].id) != cudaSuccess || cudaMemGetInfo(&available[i], &total) != cudaSuccess) {
+                cudaGetLastError();
+                return false;
+            }
+            if (need <= SIZE_MAX - keep[i] && available[i] >= keep[i] + need) return true;
+            std::fprintf(stderr, "ds4: CUDA%d compact17 (%d rows): %zu bytes free, need %zu plus %zu for later allocations\n",
+                         devs[i].id, rows, available[i], need, keep[i]);
+            return false;
+        };
+        for (size_t i = 0; i < plan.size(); ++i) {
+            if (!chunks[i] || groups[i].mem.size() != 1) return false;
+            Chunk& c = *chunks[i];
+            if (!c.flow || c.borrow || !c.own || c.C != chunk || c.A != 768 || c.HQ != 32768 ||
+                c.OG != 8 || c.FF != 2304) return false;
+            have[i] = lay_chunk(c, chunk, nullptr);
+            if (c.own_bytes && c.own_bytes < have[i]) return false;
+
+            bool need_cand = true;
+            if (trim_chunk_cand && g.cand_src > 0 && L.size() >= (size_t) g.nl) {
+                bool any_layer = false, uses_or_past = false;
+                for (const Layer& l : L) {
+                    if (l.mtp) continue;
+                    for (int m = 0; m < l.nm; ++m)
+                        if (member(l, m).dev == (int) i) {
+                            any_layer = true;
+                            if (l.il >= g.cand_src || l.cand_src || l.uses_cand) uses_or_past = true;
+                        }
+                }
+                if (any_layer && !uses_or_past) need_cand = false;
+            }
+
+            strata::ds4::Compact17Geom gm{};
+            gm.C = rows;
+            gm.dim = g.dim;
+            gm.hc = g.hc;
+            gm.hd = g.hd;
+            gm.q_lora = g.q_lora;
+            gm.o_lora = g.o_lora;
+            gm.ix_heads = g.ix_heads;
+            gm.ix_hd = g.ix_hd;
+            gm.win = g.win;
+            gm.A = c.A;
+            gm.AI = c.AI;
+            gm.HQ = c.HQ;
+            gm.OG = c.OG;
+            gm.FF = c.FF;
+            gm.w16_elems = c.w16_elems;
+            gm.max_context = (size_t) o.max_context;
+            gm.topk_stride = topk_stride();
+            gm.cand_stride = cand_stride();
+            gm.bm_stride = bm_stride();
+            gm.eg_ngram = pk.eg_ngram;
+            gm.eg_heads = pk.eg_heads;
+            gm.eg_hd = pk.eg_hd;
+            gm.picks = kPicks;
+            gm.h16_pad = (int) kH16Pad;
+            gm.has_first = c.has_first;
+            gm.has_eg = c.has_eg;
+            gm.need_cand = need_cand;
+            geom[i] = gm;
+            plan[i] = strata::ds4::compact17_plan(gm, have[i]);
+            if (!plan[i].fits) return false;
+
+            const bool lazy_vis = vt.lazy() && vt.device() == devs[i].id;
+            vision_lend_ok[i] = lazy_vis && i == 0 && !c.borrow && c.own != nullptr &&
+                                (c.own_bytes ? c.own_bytes : have[i]) >=
+                                    vt.device_bytes() + strata::ds4::kCompact17VisionArenaPad;
+            keep[i] = strata::ds4::compact17_keep_bytes(strata::ds4::kCompact17BaseFloor, lazy_vis,
+                                                        vt.device_bytes(), (size_t) VisionTower::kLazyMargin * mib,
+                                                        vision_lend_ok[i]);
+            if (!room(i, plan[i].extra_bytes)) return false;
+        }
+
+        const size_t nh = host_allocs.size();
+        std::string err;
+        std::vector<std::function<void()>> publish;
+        auto grow = [&](auto*& dst, size_t n, bool mapped) {
+            auto* next = dst;
+            auto it = std::find(host_allocs.begin(), host_allocs.begin() + nh, dst);
+            if (!dst || it == host_allocs.begin() + nh) return false;
+            const size_t index = (size_t) (it - host_allocs.begin());
+            if (!(mapped ? hmap(next, n, err) : halloc(next, n, err))) return false;
+            publish.emplace_back([this, index, slot = &dst, next] {
+                cudaFreeHost(*slot);
+                host_allocs[index] = next;
+                *slot = next;
+            });
+            return true;
+        };
+        auto cancel = [&] {
+            for (size_t i = 0; i < plan.size(); ++i) {
+                if (!extra[i]) continue;
+                Dev& d = devs[i];
+                cudaSetDevice(d.id);
+                cudaFree(d.allocs.back());
+                d.allocs.pop_back();
+                d.scratch -= plan[i].extra_bytes;
+            }
+            while (host_allocs.size() > nh) {
+                cudaFreeHost(host_allocs.back());
+                host_allocs.pop_back();
+            }
+            cudaGetLastError();
+            long_chunk16 = 0;
+            if (!err.empty()) std::fprintf(stderr, "ds4: compact17: %s\n", err.c_str());
+            return false;
+        };
+        long_chunk16 = rows;
+        const size_t eg = (size_t) (pk.eg_ngram - 1) * pk.eg_heads * (pk.eg_hd + pk.eg_hd / 32);
+        for (Src& sr : srcs)
+            if (sr.remote)
+                for (auto& slot : sr.x_stage)
+                    if (!grow(slot, x_cap() * (ckv_rb() + ik_rb()), true)) return cancel();
+        for (size_t i = 0; i < plan.size(); ++i) {
+            Chunk& c = *chunks[i];
+            for (int sl = 0; sl < 2; ++sl)
+                if (!grow(c.hand[sl], chunk_hand_bytes(), true) ||
+                    (c.has_first && !grow(c.emb_host[sl], (size_t) rows * g.dim, false)) ||
+                    (c.has_eg && !grow(c.eg_host[sl], (size_t) rows * pk.eg_layers * eg, false)))
+                    return cancel();
+            if (plan[i].extra_bytes > 0 && !dalloc(devs[i], extra[i], plan[i].extra_bytes, err))
+                return cancel();
+            if (!strata::ds4::compact17_place(blocks[i], plan[i], c.own, extra[i])) return cancel();
+        }
+        for (size_t i = 0; i < plan.size(); ++i)
+            if (!room(i, 0)) return cancel();
+        for (auto& commit : publish) commit();
+        host_allocs.resize(nh);
+        for (size_t i = 0; i < plan.size(); ++i) {
+            Chunk& c = *chunks[i];
+            if (!c.own_bytes) c.own_bytes = have[i];
+            c.C = rows;
+            strata::ds4::compact17_apply(c, geom[i], plan[i], blocks[i]);
+            std::fprintf(stderr, "ds4: CUDA%d compact17 (%d rows): %zu/%zu bytes in the original chunk, %zu extra after "
+                                 "expert placement, %zu free (floor %zu)%s%s\n",
+                         devs[i].id, rows, plan[i].own_used, have[i], plan[i].extra_bytes, available[i], keep[i],
+                         geom[i].need_cand ? "" : ", cand omitted",
+                         vision_lend_ok[i] ? ", vision chunk-lend" : "");
+        }
+        vision_chunk_ok = vision_lend_ok[0];
+        return true;
+#else
+        (void) rows;
+        return false;
+#endif
     }
 
     // y[r][c] = x16[r] . W[:, c] (+ beta y) for r < rows: W reconstructed to FP16 in whole 128-column blocks, then the product.
@@ -9215,7 +9409,7 @@ struct Model::Impl {
         if (!vt.load(vg, d.id, read, err, lazy_reserve)) return false;
         if (vt.lazy())
             vt.set_lender([this](size_t bytes, uint8_t*& base, std::string& e) { return vision_lend(bytes, base, e); },
-                          [this] { borrow_end(); });
+                          [this] { vision_give_back(); });
         img_tok = tok;
         CK(cudaSetDevice(d.id));
         CK(cudaMemGetInfo(&d.free0, &d.total));   // (the split sees what the tower left)
@@ -14523,36 +14717,81 @@ struct Model::Impl {
         }
         return true;
     }
-    // the picture tower's room when the card has none free for it: the same lend as a prompt's, for `bytes` at the end of device 0's tail
-    // region (its layers' last slots there stop being VRAM experts until borrow_end reads them back).  Nothing runs while it is out:
-    // the pictures are encoded before the prompt is fed.
+    // the picture tower's room when the card has none free for it: either the tail of device 0's lendable expert room
+    // (borrow mode) or device 0's idle Chunk::own workspace (non-borrow mode, e.g. compact17 on 4x MI50).  Nothing runs
+    // on Chunk::own while it is out: pictures are encoded before a prompt is fed, and prompt entry releases any loan.
     bool vision_lend(size_t bytes, uint8_t*& base, std::string& err) {
-        if (lent) {
+        if (lent || vision_chunk_lent) {
             err = "the experts' room is already lent";
             return false;
         }
         Dev& d = devs[0];
-        if (d.tail == nullptr || d.tail_bytes < bytes + 256) {
-            err = "device 0 has no lendable expert room of " + std::to_string(bytes >> 20) + " MiB (" +
-                  std::to_string(d.tail_bytes >> 20) + " MiB set aside)";
-            return false;
+        if (d.tail != nullptr && d.tail_bytes >= bytes + 256) {
+            cache_drain();
+            if (ln_one || ln_land || rc_in_tail()) rc_drain();
+            cudaSetDevice(d.id);
+            CK(cudaStreamSynchronize(d.st));
+            const size_t b0 = (d.tail_bytes - bytes) & ~(size_t) 255;
+            for (Layer& l : L) {
+                if (l.dev != 0 || l.mtp || l.n_main >= l.n_slots) continue;
+                const size_t off = (size_t) (l.xbase - d.tail), u = align256(unit(l));
+                int keep = 0;   // (the slots wholly before the lent room)
+                while (l.n_main + keep < l.n_slots && off + (size_t) keep * d.tail_step + u <= b0) ++keep;
+                l.pv_n = l.n_main + keep;
+            }
+            lent = true;
+            base = d.tail + b0;
+            if (o.verbose) std::fprintf(stderr, "ds4: the picture tower takes %.0f MiB of device 0's expert slots for this picture turn\n", bytes / 1048576.0);
+            return true;
         }
-        cache_drain();
-        if (ln_one || ln_land || rc_in_tail()) rc_drain();
-        cudaSetDevice(d.id);
-        CK(cudaStreamSynchronize(d.st));
-        const size_t b0 = (d.tail_bytes - bytes) & ~(size_t) 255;
-        for (Layer& l : L) {
-            if (l.dev != 0 || l.mtp || l.n_main >= l.n_slots) continue;
-            const size_t off = (size_t) (l.xbase - d.tail), u = align256(unit(l));
-            int keep = 0;   // (the slots wholly before the lent room)
-            while (l.n_main + keep < l.n_slots && off + (size_t) keep * d.tail_step + u <= b0) ++keep;
-            l.pv_n = l.n_main + keep;
+        if (vision_chunk_ok && !chunks.empty() && chunks[0] != nullptr && !chunks[0]->borrow && chunks[0]->own != nullptr &&
+            chunks[0]->own_bytes >= bytes) {
+            auto busy = [&] {
+                if (pipe_active) return true;
+                for (const auto& w : workers) if (w && !w->idle()) return true;
+                for (const auto& w : prompt_workers) if (w && !w->idle()) return true;
+                return false;
+            };
+            if (busy()) {
+                err = "device 0's prompt workspace is active";
+                return false;
+            }
+            flow_used.store(true);
+            std::lock_guard<std::mutex> warm_lk(warm_mu);
+            if (busy()) {
+                err = "device 0's prompt workspace is active";
+                return false;
+            }
+            cudaSetDevice(d.id);
+            CK(cudaStreamSynchronize(d.st));
+            if (chunks[0]->cs != nullptr) CK(cudaStreamSynchronize(chunks[0]->cs));
+            vision_chunk_lent = true;
+            vision_chunk_bytes = align256(bytes);
+            base = chunks[0]->own;
+            if (o.verbose)
+                std::fprintf(stderr, "ds4: the picture tower borrows %.0f MiB of device 0's idle prompt workspace for this picture turn\n",
+                             bytes / 1048576.0);
+            return true;
         }
-        lent = true;
-        base = d.tail + b0;
-        if (o.verbose) std::fprintf(stderr, "ds4: the picture tower takes %.0f MiB of device 0's expert slots for this picture turn\n", bytes / 1048576.0);
-        return true;
+        err = "device 0 has no lendable expert room of " + std::to_string(bytes >> 20) + " MiB (" +
+              std::to_string(d.tail_bytes >> 20) + " MiB set aside)";
+        return false;
+    }
+    void vision_give_back() {
+        if (vision_chunk_lent) {
+            if (!devs.empty() && !chunks.empty() && chunks[0] != nullptr && chunks[0]->own != nullptr) {
+                cudaSetDevice(devs[0].id);
+                const size_t n = std::min(vision_chunk_bytes, chunks[0]->own_bytes);
+                if (n > 0) {
+                    (void) cudaMemsetAsync(chunks[0]->own, 0, n, devs[0].st);
+                    (void) cudaStreamSynchronize(devs[0].st);
+                }
+            }
+            vision_chunk_lent = false;
+            vision_chunk_bytes = 0;
+            return;
+        }
+        borrow_end();
     }
     // after the run (every device done with its buffers): the experts under them read back into their slots, in file
     // order by a few threads - one that cannot be read leaves VRAM for the CPU lane (the decode finds every other one
@@ -14706,6 +14945,7 @@ struct Model::Impl {
     void warm_end() {
         warm_stop.store(true);
         if (warm_th.joinable()) warm_th.join();
+        if (vision_chunk_lent) vt.release_device();
     }
 
     // the first layer of a long prompt's second half (forward_chunks' two passes), or -1: the first with compress ratio 1
