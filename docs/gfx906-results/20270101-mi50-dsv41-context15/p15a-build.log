@@ -1,0 +1,7 @@
+[0/2] Re-checking globbed directories...
+[1/4] Building CXX object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_main.cpp.o
+[2/4] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_kernels.cu.o
+[3/4] Building HIP object CMakeFiles/strata-dsv41.dir/src/dsv41_mi50/ds4_model.cu.o
+[4/4] Linking HIP executable strata-dsv41
+source echo '0778f2696e5eaa946d79b0af37fd359e7719cf5a17d2c3c00c286dbcfa5bb0e0  p15a-src.tar.gz'|sha256sum -c
+f5cc25d65237e1050288d5cea0fedbc10ff47913b0fceaf6b7b19da1ed0901b9  b-p15a/strata-dsv41

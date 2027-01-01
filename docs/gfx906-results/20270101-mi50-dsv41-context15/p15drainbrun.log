@@ -1,0 +1,9 @@
+[[0, 925, 53, 55, 55], [0, 925, 47, 49, 46], [0, 925, 50, 53, 54], [0, 925, 41, 43, 44]] 56850 80850
+p15drain.tar.gz: OK
+threads=16 ready=0 n=369 cpu_us=342.023->341.823 reply_us=0.000->0.000 profile+rows exact
+threads=16 ready=3 n=369 cpu_us=341.632->340.842 reply_us=341.592->39.643 profile+rows exact
+threads=16 ready=0 n=369 cpu_us=339.488->345.670 reply_us=0.000->0.000 profile+rows exact
+threads=16 ready=3 n=369 cpu_us=344.428->341.482 reply_us=344.388->37.409 profile+rows exact
+threads=16 ready=0 n=369 cpu_us=281.521->283.505 reply_us=0.000->0.000 profile+rows exact
+threads=16 ready=3 n=369 cpu_us=282.012->280.570 reply_us=281.972->35.386 profile+rows exact
+rc=0

@@ -58,7 +58,10 @@ class ContextTest(unittest.TestCase):
                     write(key, n, [sample([n], OUTPUT, n - prev + (32 if index else 512))] +
                           [sample([n], OUTPUT, 1)] * 3)
                 write(key, "concurrent", [sample(MEASURE, OUTPUT, 1)] * 6)
-            result = list(compare_long(a, b))
+            with self.assertRaises((ValueError, RuntimeError)):
+                list(compare_long(a, b))
+            self.assertEqual(sum(r["matched"] for r in compare_long(a, a)), 33)
+            result = list(compare_long(a, b, 32))
             self.assertEqual(sum(r["matched"] for r in result), 33)
             self.assertEqual(result[-2]["fresh"], [8600, 8120])
             for bad in ("prompt_n", "cache_n", "predicted_n", "input_hash", "order", "incomplete"):
@@ -74,7 +77,7 @@ class ContextTest(unittest.TestCase):
                         rows[5]["rows"][1]["timings"][bad] += 1
                     write(b, "concurrent", rows)
                     with self.assertRaises((ValueError, RuntimeError)):
-                        list(compare_long(a, b))
+                        list(compare_long(a, b, 32))
 
 
 if __name__ == "__main__":

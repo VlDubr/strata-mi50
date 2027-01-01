@@ -1,0 +1,7 @@
+[[0, 925, 60, 62, 61], [0, 925, 56, 58, 55], [0, 925, 61, 63, 64], [0, 925, 49, 51, 51]] 56850 78850
+p15cput.tar.gz: OK
+iq15 type=16 nt=1 threads=16 groups=10 reps=25 split=302.452 us tail=300.039 us local-tail=300.322 us pf=304.431 us fine=322.188 us local=311.716 us bit-identical
+iq15 type=16 nt=2 threads=16 groups=10 reps=25 split=318.767 us tail=313.455 us local-tail=313.478 us pf=313.916 us fine=337.550 us local=328.572 us bit-identical
+iq15 type=17 nt=1 threads=16 groups=9 reps=25 split=301.675 us tail=301.857 us local-tail=303.316 us pf=305.973 us fine=326.964 us local=313.278 us bit-identical
+iq15 type=17 nt=2 threads=16 groups=9 reps=25 split=331.190 us tail=320.802 us local-tail=319.930 us pf=325.524 us fine=343.795 us local=332.817 us bit-identical
+rc=0

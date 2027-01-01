@@ -53,7 +53,8 @@ def match(pair):
     return matched
 
 
-def compare_long(control, candidate):
+def compare_long(control, candidate, candidate_tail=512):
+    require(candidate_tail in (32, 512), "unsupported tail")
     prefixes = (control, candidate)
     for size in MEASURE:
         i = DEPTHS.index(size)
@@ -67,7 +68,7 @@ def compare_long(control, candidate):
                         "unexpected request order")
                 require(all(g["prompt_tokens"] == 1 for g in side[1:]), "not a cached replay")
                 require(len({x["input_hash"] for x in rows[j]}) == 1, "changed prompt")
-                tail = 32 if j and main else 512
+                tail = candidate_tail if j and main else 512
                 require(side[0]["prompt_tokens"] == n - prev + tail, f"unexpected tail at {n}")
             result = dict(size=n, case="append" if main else "equal", matched=match(groups), checked=len(groups[0]),
                           fresh=[g[0]["prompt_tokens"] for g in groups],
@@ -94,6 +95,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("control", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--candidate-tail", choices=(32, 512), type=int, default=512)
     args = parser.parse_args()
-    for row in compare_long(args.control, args.candidate):
+    for row in compare_long(args.control, args.candidate, args.candidate_tail):
         print(json.dumps(row))

@@ -1,0 +1,7 @@
+[[0, 925, 40, 42, 43], [0, 925, 35, 36, 35], [0, 925, 36, 39, 42], [0, 925, 33, 35, 36]] 54850 76850
+p15newtok.py: OK
+sha256:334f66792ecc873ba47e71cc4fc490d2c78a83f30f6a009eb22158629ce1f3d2
+f5cc25d65237e1050288d5cea0fedbc10ff47913b0fceaf6b7b19da1ed0901b9  /opt/strata/engine/strata-dsv41
+1c60108f2367a8dae5c4a43b790ed95a9622c04b6f4cf17d07db597fafdb91ba  /opt/strata/terminal/tools/strata_tokenizer.py
+loaded resume marks True
+rc=0

@@ -1,5 +1,6 @@
-# Rebuild only the MI50 pack engine. Keep the existing API, tokenizer, paths
-# and authentication in BASE. Build from the repository root.
+# Rebuild the MI50 pack engine and include the incremental prompt encoder.
+# Keep the API, model vocabulary, paths and authentication from BASE.
+# Build from the repository root.
 ARG BASE=strata-gfx906:0.2.34-mi50-dsv41
 FROM ${BASE} AS build
 ARG BUILD_JOBS=12
@@ -19,3 +20,4 @@ RUN cmake -S /src/engine -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 
 FROM ${BASE}
 COPY --from=build /build/strata-dsv41 /opt/strata/engine/strata-dsv41
+COPY terminal/tools/strata_tokenizer.py /opt/strata/terminal/tools/strata_tokenizer.py

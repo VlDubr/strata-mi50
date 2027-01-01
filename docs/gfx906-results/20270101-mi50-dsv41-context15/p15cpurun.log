@@ -1,0 +1,7 @@
+[[0, 925, 57, 59, 59], [0, 925, 54, 55, 52], [0, 925, 56, 59, 60], [0, 925, 51, 53, 54]] 49850 71850
+p15cpu.tar.gz: OK
+iq15 type=16 nt=1 threads=16 groups=10 reps=37 split=330.193 us parts3=328.896 us parts9=328.115 us bit-identical
+iq15 type=16 nt=2 threads=16 groups=10 reps=37 split=358.980 us parts3=355.973 us parts9=357.765 us bit-identical
+iq15 type=17 nt=1 threads=16 groups=9 reps=37 split=335.102 us parts3=337.286 us parts9=335.797 us bit-identical
+iq15 type=17 nt=2 threads=16 groups=9 reps=37 split=348.404 us parts3=343.239 us parts9=341.048 us bit-identical
+rc=0

@@ -1,0 +1,57 @@
+ds4 drain15 resident replies=1
+ds4 drain15 resident replies=128
+ds4 drain15 resident replies=1024
+ds4 index15 check phase=decode pos=114688 R=2 T=1 keys=57344 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=114688 R=1 T=1 keys=114688 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=114688 R=1 T=1 keys=16384 cand=1 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=114177 R=2 T=256 keys=57088 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=114177 R=1 T=192 keys=114177 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=114177 R=1 T=256 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 flow15 sample=1 device=0 start=114176 chunks=12 H2D=12735774720 hits=2058 fills=340
+ds4 ring fences, CUDA0: free_wait 802/2846, fill_record 432/2854, free_record 804/2854 (issued/per-slot), fill_wait 432/804 active batches
+ds4 flow15 sample=1 device=1 start=114176 chunks=12 H2D=30517678080 hits=2297 fills=495
+ds4 ring fences, CUDA1: free_wait 1206/4452, fill_record 996/4460, free_record 1208/4460 (issued/per-slot), fill_wait 996/1208 active batches
+ds4 flow15 sample=1 device=2 start=114176 chunks=12 H2D=33365698560 hits=2115 fills=513
+ds4 ring fences, CUDA2: free_wait 1200/4443, fill_record 1039/4451, free_record 1202/4451 (issued/per-slot), fill_wait 1039/1202 active batches
+ds4 flow15 sample=1 device=3 start=114176 chunks=12 H2D=19919278080 hits=1885 fills=447
+ds4 ring fences, CUDA3: free_wait 881/3168, fill_record 678/3176, free_record 883/3176 (issued/per-slot), fill_wait 678/883 active batches
+ds4 flow15 sample=2 device=0 start=122848 chunks=11 H2D=12234700800 hits=1849 fills=320
+ds4 ring fences, CUDA0: free_wait 732/2612, fill_record 412/2620, free_record 734/2620 (issued/per-slot), fill_wait 412/734 active batches
+ds4 flow15 sample=2 device=1 start=122848 chunks=11 H2D=28755578880 hits=2103 fills=447
+ds4 ring fences, CUDA1: free_wait 1119/4154, fill_record 936/4162, free_record 1121/4162 (issued/per-slot), fill_wait 933/1121 active batches
+ds4 flow15 sample=2 device=2 start=122848 chunks=11 H2D=30708080640 hits=1931 fills=467
+ds4 ring fences, CUDA2: free_wait 1094/4076, fill_record 964/4084, free_record 1096/4084 (issued/per-slot), fill_wait 964/1096 active batches
+ds4 flow15 sample=2 device=3 start=122848 chunks=11 H2D=18330255360 hits=1748 fills=423
+ds4 ring fences, CUDA3: free_wait 819/2917, fill_record 641/2925, free_record 821/2925 (issued/per-slot), fill_wait 641/821 active batches
+ds4 flow15 sample=3 device=0 start=179712 chunks=12 H2D=12870973440 hits=2110 fills=329
+ds4 ring fences, CUDA0: free_wait 823/2920, fill_record 445/2928, free_record 825/2928 (issued/per-slot), fill_wait 445/825 active batches
+ds4 flow15 sample=3 device=1 start=179712 chunks=12 H2D=32369817600 hits=2304 fills=488
+ds4 ring fences, CUDA1: free_wait 1248/4627, fill_record 1061/4635, free_record 1250/4635 (issued/per-slot), fill_wait 1061/1250 active batches
+ds4 flow15 sample=3 device=2 start=179712 chunks=12 H2D=33646233600 hits=2159 fills=490
+ds4 ring fences, CUDA2: free_wait 1222/4530, fill_record 1069/4538, free_record 1224/4538 (issued/per-slot), fill_wait 1069/1224 active batches
+ds4 flow15 sample=3 device=3 start=179712 chunks=12 H2D=20097607680 hits=1893 fills=413
+ds4 ring fences, CUDA3: free_wait 898/3225, fill_record 687/3233, free_record 900/3233 (issued/per-slot), fill_wait 687/900 active batches
+ds4 flow15 sample=4 device=0 start=188384 chunks=11 H2D=13067182080 hits=1844 fills=328
+ds4 ring fences, CUDA0: free_wait 742/2672, fill_record 453/2680, free_record 744/2680 (issued/per-slot), fill_wait 453/744 active batches
+ds4 flow15 sample=4 device=1 start=188384 chunks=11 H2D=30847887360 hits=2062 fills=456
+ds4 ring fences, CUDA1: free_wait 1150/4287, fill_record 988/4295, free_record 1152/4295 (issued/per-slot), fill_wait 986/1152 active batches
+ds4 flow15 sample=4 device=2 start=188384 chunks=11 H2D=32299868160 hits=1921 fills=469
+ds4 ring fences, CUDA2: free_wait 1131/4200, fill_record 1018/4208, free_record 1133/4208 (issued/per-slot), fill_wait 1018/1133 active batches
+ds4 flow15 sample=4 device=3 start=188384 chunks=11 H2D=18854830080 hits=1703 fills=436
+ds4 ring fences, CUDA3: free_wait 807/2903, fill_record 619/2911, free_record 809/2911 (issued/per-slot), fill_wait 619/809 active batches
+ds4 flow15 sample=5 device=0 start=245248 chunks=12 H2D=13682718720 hits=2057 fills=346
+ds4 ring fences, CUDA0: free_wait 829/2922, fill_record 475/2930, free_record 831/2930 (issued/per-slot), fill_wait 475/831 active batches
+ds4 flow15 sample=5 device=1 start=245248 chunks=12 H2D=32893286400 hits=2266 fills=478
+ds4 ring fences, CUDA1: free_wait 1248/4647, fill_record 1066/4655, free_record 1250/4655 (issued/per-slot), fill_wait 1066/1250 active batches
+ds4 flow15 sample=5 device=2 start=245248 chunks=12 H2D=33132533760 hits=2160 fills=503
+ds4 ring fences, CUDA2: free_wait 1196/4472, fill_record 1046/4480, free_record 1198/4480 (issued/per-slot), fill_wait 1046/1198 active batches
+ds4 flow15 sample=5 device=3 start=245248 chunks=12 H2D=20461271040 hits=1910 fills=437
+ds4 ring fences, CUDA3: free_wait 891/3252, fill_record 692/3260, free_record 893/3260 (issued/per-slot), fill_wait 692/893 active batches
+ds4 flow15 sample=6 device=0 start=253920 chunks=11 H2D=13209200640 hits=1829 fills=343
+ds4 ring fences, CUDA0: free_wait 752/2655, fill_record 450/2663, free_record 754/2663 (issued/per-slot), fill_wait 450/754 active batches
+ds4 flow15 sample=6 device=1 start=253920 chunks=11 H2D=30794987520 hits=2074 fills=448
+ds4 ring fences, CUDA1: free_wait 1164/4301, fill_record 1005/4309, free_record 1166/4309 (issued/per-slot), fill_wait 996/1166 active batches
+ds4 flow15 sample=6 device=2 start=253920 chunks=11 H2D=31938785280 hits=1910 fills=492
+ds4 ring fences, CUDA2: free_wait 1116/4136, fill_record 986/4144, free_record 1118/4144 (issued/per-slot), fill_wait 986/1118 active batches
+ds4 flow15 sample=6 device=3 start=253920 chunks=11 H2D=19786199040 hits=1760 fills=400
+ds4 ring fences, CUDA3: free_wait 853/3078, fill_record 680/3086, free_record 855/3086 (issued/per-slot), fill_wait 680/855 active batches
