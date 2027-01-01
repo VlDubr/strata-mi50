@@ -1,0 +1,21 @@
+ds4 drain15 resident replies=1
+ds4 drain15 resident replies=128
+ds4 drain15 resident replies=1024
+ds4 index15 check phase=prefill pos=98433 R=2 T=256 keys=49216 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98401 R=1 T=224 keys=98401 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98433 R=1 T=256 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=1 device=0 chunks=171 bounds=1710/10984 slots=10/1710 light=428284/7813680
+ds4 meta16 sample=1 device=1 chunks=171 bounds=1710/15594 slots=11/1710 light=811807/8189408
+ds4 meta16 sample=1 device=2 chunks=171 bounds=1710/16645 slots=10/1710 light=798310/8097856
+ds4 meta16 sample=1 device=3 chunks=171 bounds=1710/12321 slots=10/1710 light=682326/7829360
+ds4 index15 check phase=decode pos=131072 R=2 T=1 keys=65536 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=131073 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=2 device=0 chunks=256 bounds=2560/17085 slots=10/2560 light=687031/11784800
+ds4 meta16 sample=2 device=1 chunks=256 bounds=2560/24610 slots=11/2560 light=1238249/12361440
+ds4 meta16 sample=2 device=2 chunks=256 bounds=2560/24786 slots=10/2560 light=1165201/12105424
+ds4 meta16 sample=2 device=3 chunks=256 bounds=2560/18381 slots=10/2560 light=1000887/11715824
+ds4 meta16 sample=3 device=0 chunks=342 bounds=3420/22615 slots=10/3420 light=896618/15684352
+ds4 meta16 sample=3 device=1 chunks=342 bounds=3420/33570 slots=11/3420 light=1681307/16550576
+ds4 meta16 sample=3 device=2 chunks=342 bounds=3420/34429 slots=10/3420 light=1585797/16279920
+ds4 meta16 sample=3 device=3 chunks=342 bounds=3420/25367 slots=10/3420 light=1358179/15716768

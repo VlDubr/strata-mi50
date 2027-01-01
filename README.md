@@ -38,7 +38,7 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 | --- | --- | ---: | ---: | --- |
 | [Qwen3.8-Flash-Next](#performance) | `UD-Q5_K_XL` | 86.4 tok/s | 112.8–124.8 tok/s · N=10 | 262,144 tokens per conversation |
 | [GLM-5.3-Flash](#glm-53-flash) | `UD-Q4_K_XL` | 36 tok/s | 37 tok/s · N=4 | 131,072 tokens · vision and tools |
-| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 40.57 tok/s | **213.79 tok/s · N=8** | 128-token HTTP test · vision and SSD KV cache |
+| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 40.28 tok/s | **212.79 tok/s · N=8** | 128-token HTTP test · vision and SSD KV cache |
 
 > [!NOTE]
 > Each row uses its own workload and release. N counts concurrent requests. All measurements used MI50 32 GB cards. Support for gfx906 is experimental and MI60 remains untested.
@@ -54,6 +54,33 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 ## DeepSeek-V4.1-Flash
 
 **IQ2_XS · 2027-01-01 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47 API**
+
+### Uncached requests at 128K to 256K
+
+Both builds read every token of each request. The input and answer
+hashes matched at all three depths. The table includes thermal pauses
+and uses the same temporary 105 W limit on each board. One measurement
+per build and depth gives the following results.
+
+| New tokens | First content on perf15b, s | First content on perf16a, s | Real prefill on perf16a, tok/s |
+|---:|---:|---:|---:|
+| 131,072 | 346.89 | 361.21 | 363.23 |
+| 196,608 | 523.02 | 522.49 | 376.68 |
+| 262,040 | 732.20 | 733.10 | 357.79 |
+
+The new engine sent 88% fewer batches of expert boundary metadata.
+At fixed power, total client wait across the three requests grew
+by 0.92%. A 15.11 s NVMe cooling pause affected the 128K run.
+On the short HTTP benchmark at normal board limits, two series of
+five groups each gave a pooled median of **40.28 tok/s** for one client
+and **212.79 tok/s** combined for eight.
+
+A separate fresh 3,401-token input reached **339.27 tok/s real prefill**.
+The immediate repeat reached **72,983 tok/s effective warm acceptance**
+with 3,400 cached tokens. This second rate counts cache hits. See the
+[full measurements and reproduction steps](docs/gfx906-results/20270101-mi50-dsv41-cold16/README.md).
+
+### Continuing an existing conversation on perf15b
 
 On DeepSeek-V4.1-Flash 1214, extending an existing conversation to
 262,040 input tokens took **22.56 s** to first content. The previous
@@ -525,6 +552,7 @@ Upstream's other engine switches and their gfx906 status:
 | Document | What is in it |
 | --- | --- |
 | [docs/GFX906.md](docs/GFX906.md) | The fork's log: every upstream merge and its conflicts, every measurement, every decision |
+| [DeepSeek V4.1 Flash IQ2_XS cold requests](docs/gfx906-results/20270101-mi50-dsv41-cold16/README.md) | 2027-01-01 · 128K–256K with zero tokens reused, GPU telemetry and comparison with the first HTTP benchmark |
 | [DeepSeek V4.1 Flash IQ2_XS measurements](docs/gfx906-results/20270101-mi50-dsv41-context15/README.md) | 2027-01-01 · extensions to 262,040 input tokens, expert scheduling and concurrent replays on four MI50s |
 | [docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/](docs/gfx906-results/20261210-mi50x4-v0229-mflashkv-dsv41/README.md) | v0.2.29 4× MI50 results: MFlashKV `file:` `O_DIRECT` A/B + DeepSeek-V4.1 `IQ2_XXS` tuning & live E2E |
 | [docs/GLM5.md](docs/GLM5.md) | GLM-5.3-Flash: design, deployment, tests, where the decode time goes |

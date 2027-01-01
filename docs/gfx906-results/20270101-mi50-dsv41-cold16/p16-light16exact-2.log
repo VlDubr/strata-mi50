@@ -1,0 +1,10 @@
+light16 gate n=8 rows=17/128 old=8.71us compact=3.91us exact
+light16 gate n=4 rows=0/64 old=4.89us compact=0.07us exact
+light16 gate n=8 rows=94/128 old=10.49us compact=9.89us exact
+light16 gate n=65 rows=330/1040 old=63.89us compact=29.34us exact
+light16 gate n=48 rows=768/768 old=63.32us compact=63.60us exact
+light16 down n=8 rows=17/128 old=4.57us compact=3.17us exact
+light16 down n=4 rows=0/64 old=2.86us compact=0.06us exact
+light16 down n=8 rows=94/128 old=6.18us compact=5.96us exact
+light16 down n=65 rows=330/1040 old=28.93us compact=14.09us exact
+light16 down n=48 rows=768/768 old=30.69us compact=30.75us exact

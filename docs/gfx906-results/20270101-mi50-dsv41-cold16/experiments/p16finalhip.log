@@ -1,0 +1,15 @@
+18857b8303c3bf4478914a90202bdcfef269bab667e8ea7960d888d369893cf2  index16final.cu
+99f4d802ed0a0f3161a5636557a1b8bc2ad4d0509e26dd24f73810bdaa5f0826  b-p15/index16final
+16:09:14 index16final 1 [243, 286, 279, 262] [[0, 925, 55, 57, 58], [0, 925, 47, 49, 46], [0, 925, 51, 53, 56], [0, 925, 42, 44, 45]]
+ds4 index15 check phase=decode pos=131072 R=2 T=2 keys=65536 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131072 R=1 T=2 keys=131072 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131072 R=1 T=2 keys=16384 cand=1 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=131069 R=2 T=4 keys=65534 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=131069 R=1 T=4 keys=131069 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=131069 R=1 T=4 keys=16384 cand=1 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+16:09:18 GPU peak [55, 71, 58]
+16:09:19 done index16final 1 [[0, 925, 54, 56, 57], [0, 925, 48, 49, 47], [0, 925, 50, 52, 55], [0, 925, 42, 43, 44]]
+16:09:20 index16final 2 [243, 286, 279, 262] [[0, 925, 54, 56, 57], [0, 925, 47, 49, 47], [0, 925, 49, 52, 55], [0, 925, 41, 43, 44]]
+16:09:24 GPU peak [55, 71, 57]
+16:09:24 done index16final 2 [[0, 925, 54, 55, 56], [0, 925, 46, 48, 46], [0, 925, 50, 53, 54], [0, 925, 41, 43, 43]]
+rc=0
