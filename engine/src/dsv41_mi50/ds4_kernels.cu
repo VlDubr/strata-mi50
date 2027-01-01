@@ -1873,7 +1873,7 @@ __device__ __forceinline__ void publish_request(Req* req, int T, unsigned seq, i
 
 // InlineRows == 0 keeps the original one-block-per-token launch.
 // For one or two rows a single block can also publish the mailbox.
-template<int InlineRows>
+template<int InlineRows, bool Lead = false, class Copy = float>
 __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restrict__ logits,
                                                             const float* __restrict__ bias, int n, int k,
                                                             float route_scale, const unsigned long long* __restrict__ vram,
@@ -1922,11 +1922,23 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
         }
         if (lane == 0) bv[wp] = best, bi[wp] = bix;
         __syncthreads();
-        if (tid == 0) {
-            float b = -FLT_MAX;
-            int ix = 0x7fffffff;
+        // The first logical warp combines the row's 8 or 16 winners.
+        float b = -FLT_MAX;
+        int ix = 0x7fffffff;
+        if constexpr (Lead) {
+            if (tid < 32) {
+                if (tid < nt / 32) b = bv[tid], ix = bi[tid];
+                for (int o = 16; o > 0; o >>= 1) {
+                    const float ob = __shfl_xor_sync(0xffffffffu, b, o);
+                    const int oi = __shfl_xor_sync(0xffffffffu, ix, o);
+                    if (ob > b || (ob == b && oi < ix)) b = ob, ix = oi;
+                }
+            }
+        } else if (tid == 0) {
             for (int q = 0; q < nt / 32; ++q)
                 if (bv[q] > b || (bv[q] == b && bi[q] < ix)) b = bv[q], ix = bi[q];
+        }
+        if (tid == 0) {
             if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)
             pick[r] = ix;
             bs[ix] = -FLT_MAX;
@@ -1954,8 +1966,19 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
     // the token's FFN input to the host only where the CPU lane reads it (a pick of its on the CPU lane): each row
     // 20 KB over PCIe, where most windows have none
     __syncthreads();
-    if (req != nullptr && sm.on_cpu)
-        for (int i = tid; i < dim; i += nt) req->x[t][i] = x[(size_t) t * dim + i];
+    if (req != nullptr && sm.on_cpu) {
+        const float* src = x + (size_t) t * dim;
+        float* dst = req->x[t];
+        constexpr int width = sizeof(Copy) / sizeof(float);
+        int nv = 0;
+        if constexpr (width > 1) {
+            if ((((uintptr_t) src | (uintptr_t) dst) & (sizeof(Copy) - 1)) == 0) {
+                nv = dim & ~(width - 1);
+                for (int i = tid; i < nv / width; i += nt) ((Copy*) dst)[i] = ((const Copy*) src)[i];
+            }
+        }
+        for (int i = nv + tid; i < dim; i += nt) dst[i] = src[i];
+    }
     if constexpr (InlineRows) {
         // A GPU-only row writes just the ids and weights in its first lane.
         // Every writer must flush before lane zero publishes the sequence.
@@ -2558,7 +2581,7 @@ attnsplit::AttnSplitScratch split_scratch(cudaStream_t s, int heads) {
 void route_publish(const float* logits, const float* bias, int n, int k, int T, float route_scale,
                    const unsigned long long* vram, const float* x, int dim, int* idx, float* w,
                    unsigned long long* plan_ptr, Req* req, unsigned seq, cudaStream_t s, const float* bias_vl,
-                   unsigned vl, int na0, int na1, int sigmoid, const float* bias_bos, unsigned bos, bool fuse_publish) {
+                   unsigned vl, int na0, int na1, int sigmoid, const float* bias_bos, unsigned bos, int fuse_publish) {
 #if defined(STRATA_METAL)
     // selection only: the prefetch schedule (req) is published by the CUDA kernel, and is turned on separately here
     if ((bias_bos == nullptr || bos == 0u) &&
@@ -2574,8 +2597,11 @@ void route_publish(const float* logits, const float* bias, int n, int k, int T, 
         return;
     }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    if (fuse_publish && req && seq && !sigmoid && n == 384 && k > 0 && k <= kPicks && (T == 1 || T == 2)) {
-        const auto kernel = T == 1 ? route_publish_kernel<1> : route_publish_kernel<2>;
+    if ((fuse_publish == 1 || fuse_publish == 2) && req && seq && !sigmoid && n == 384 &&
+        k > 0 && k <= kPicks && (T == 1 || T == 2)) {
+        const auto kernel = fuse_publish == 2
+            ? (T == 1 ? route_publish_kernel<1, true, float4> : route_publish_kernel<2, true, float4>)
+            : (T == 1 ? route_publish_kernel<1> : route_publish_kernel<2>);
         strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
                           vl != 0 ? bias_vl : nullptr, vl, sigmoid, bos != 0 ? bias_bos : nullptr, bos, seq, na0, na1);
         return;

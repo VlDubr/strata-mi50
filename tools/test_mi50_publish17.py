@@ -16,8 +16,10 @@ import unittest
 
 if __package__:
     from . import mi50_publish17 as publisher
+    from .test_mi50_publish import CPU
 else:
     import mi50_publish17 as publisher
+    from test_mi50_publish import CPU
 
 CXX = os.environ.get("CXX", "c++" if shutil.which("c++") else "g++")
 
@@ -35,134 +37,14 @@ def host_program():
         req,
         extract(src, "__device__ __forceinline__ int route_fallback_pick"),
         extract(src, "__device__ __forceinline__ void publish_request"),
-        extract(src, "template<int InlineRows>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
-        extract(src, "template<int InlineRows>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("),
         extract(src, "__global__ void publish_kernel("),
         extract(src, "void route_publish(const float* logits"),
         extract(src, "void route_publish_wide(const float* logits"),
         CHECK,
     ))
 
-
-CPU = r"""
-#include <cassert>
-#include <cstdlib>
-#include <cstdint>
-#include <cstdio>
-#include <cfloat>
-#include <cmath>
-#include <cstring>
-#include <functional>
-#include <ucontext.h>
-
-#define STRATA_USE_HIP 1
-#define STRATA_EXPERIMENTAL_GFX906 1
-#define __global__
-#define __device__
-#define __forceinline__ inline
-#define __launch_bounds__(...)
-#define __shared__ static
-using cudaStream_t = void*;
-struct alignas(8) float2 { float x, y; };
-struct alignas(16) float4 { float x, y, z, w; };
-struct Index { int x; } blockIdx, threadIdx, blockDim;
-constexpr int kWin = 16, kPicks = 8, kMaxDim = 8192, kAhead = 24, kSigVals = 9;
-static int g_router_bad;
-static constexpr int kMaxThreads = 1024;
-static ucontext_t scheduler, lane[kMaxThreads];
-static char stacks[kMaxThreads][32768];
-static int fences[kMaxThreads], launches, done;
-static int launch_blocks[4], launch_threads[4];
-static std::function<void()> run;
-// 0 runnable, 1 block barrier, 2 warp barrier (shfl), 3 finished.
-static int wait_state[kMaxThreads];
-static int phases;
-static void yield_warp() {
-    wait_state[threadIdx.x] = 2;
-    swapcontext(&lane[threadIdx.x], &scheduler);
-}
-static void __syncthreads() {
-    wait_state[threadIdx.x] = 1;
-    swapcontext(&lane[threadIdx.x], &scheduler);
-}
-static void __threadfence_system() { ++fences[threadIdx.x]; }
-template<class T> T __shfl_xor_sync(unsigned, T x, int offset) {
-    static T value[kMaxThreads];
-    value[threadIdx.x] = x;
-    yield_warp();
-    T other = value[threadIdx.x ^ offset];
-    yield_warp();
-    return other;
-}
-static void entry() {
-    run();
-    wait_state[threadIdx.x] = 3;
-}
-template<class F, class... A>
-void strata_ds4_launch(F kernel, int blocks, int threads, int, cudaStream_t, A... args) {
-    assert(threads == 1 || threads == 512 || threads == 1024);
-    assert(blocks >= 1 && blocks <= 2);
-    if (launches < 4) {
-        launch_blocks[launches] = blocks;
-        launch_threads[launches] = threads;
-    }
-    ++launches;
-    run = [=] { kernel(args...); };
-    blockDim.x = threads;
-    for (blockIdx.x = 0; blockIdx.x < blocks; ++blockIdx.x) {
-        for (int i = 0; i < threads; ++i) {
-            wait_state[i] = 0;
-            getcontext(&lane[i]);
-            lane[i].uc_stack.ss_sp = stacks[i];
-            lane[i].uc_stack.ss_size = sizeof(stacks[i]);
-            lane[i].uc_link = &scheduler;
-            makecontext(&lane[i], entry, 0);
-        }
-        done = 0;
-        for (phases = 0;; ++phases) {
-            assert(phases < 4096);
-            for (int step = 0; step < threads; ++step) {
-                const int i = (phases & 1) ? step : threads - 1 - step;
-                if (wait_state[i] != 0) continue;
-                threadIdx.x = i;
-                swapcontext(&scheduler, &lane[i]);
-            }
-            int finished = 0, runnable = 0, block_wait = 0, warp_wait = 0;
-            for (int i = 0; i < threads; ++i) {
-                if (wait_state[i] == 0) ++runnable;
-                else if (wait_state[i] == 1) ++block_wait;
-                else if (wait_state[i] == 2) ++warp_wait;
-                else if (wait_state[i] == 3) ++finished;
-                else std::abort();
-            }
-            if (finished == threads) {
-                done = threads;
-                break;
-            }
-            bool released = false;
-            for (int w = 0; w * 32 < threads; ++w) {
-                const int lanes = threads - w * 32 < 32 ? threads - w * 32 : 32;
-                int waiting = 0;
-                for (int l = 0; l < lanes; ++l)
-                    if (wait_state[w * 32 + l] == 2) ++waiting;
-                if (waiting == lanes) {
-                    for (int l = 0; l < lanes; ++l) wait_state[w * 32 + l] = 0;
-                    released = true;
-                }
-            }
-            if (released) continue;
-            if (runnable == 0 && warp_wait == 0 && block_wait > 0 && block_wait + finished == threads) {
-                for (int i = 0; i < threads; ++i)
-                    if (wait_state[i] == 1) wait_state[i] = 0;
-                continue;
-            }
-            assert(false && "deadlock or divergent warp barrier");
-        }
-        assert(done == threads);
-    }
-}
-void route_publish_sig_kernel(...) { std::abort(); }
-"""
 
 CHECK = r"""
 constexpr int D = 5120, N = 384;
@@ -305,13 +187,8 @@ def sweep_host_program():
         req,
         extract(src, "__device__ __forceinline__ int route_fallback_pick"),
         extract(src, "__device__ __forceinline__ void publish_request"),
-        extract(src, "template<int InlineRows>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
     ]
-    for _, name, _, _ in publisher.SWEEP_VARIANTS:
-        parts.append(extract(
-            src,
-            "template<int InlineRows>\n__global__ void __launch_bounds__(512) %s(" % name,
-        ))
     parts.extend((
         extract(src, "__global__ void publish_kernel("),
         extract(src, "void route_publish(const float* logits"),
@@ -400,10 +277,10 @@ static void prep_nan_mixed() {
 }
 
 static void launch_mode(int mode, int T, int k, unsigned seq, int dim) {
-    if (mode <= 1) {
+    if (mode <= 1 || mode == 5) {
         route_publish(lg, bias, N, k, T, 1.25f, resident, xbuf, dim,
                       results[mode].ids, results[mode].weight, results[mode].plan,
-                      &results[mode].request, seq, nullptr, alt, 2, 2, 1, 0, alt, 1, mode == 1);
+                      &results[mode].request, seq, nullptr, alt, 2, 2, 1, 0, alt, 1, mode == 5 ? 2 : mode);
     } else if (T == 2) {
         route_publish_variant<2>(lg, bias, N, k, 1.25f, resident, xbuf, dim,
                                  results[mode].ids, results[mode].weight, results[mode].plan,
@@ -555,7 +432,7 @@ class Publish17Test(unittest.TestCase):
         self.assertNotIn('#include "', src)
         self.assertNotIn("#include <cuda_runtime.h>", src)
         self.assertIn("#include <hip/hip_runtime.h>", src)
-        wide = extract(src, "template<int InlineRows>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024(")
+        wide = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024(")
         self.assertIn("__launch_bounds__(1024)", wide)
         self.assertIn("nt = 512", wide)
         self.assertIn("if (sm.on_cpu || tid == 0) __threadfence_system();", wide)
@@ -568,7 +445,7 @@ class Publish17Test(unittest.TestCase):
 
     def test_vector_sweep_parity(self):
         program = sweep_host_program()
-        self.assertIn("route_publish_kernel_v4lead", program)
+        self.assertIn("route_publish_kernel<2, true, float4>", program)
         with tempfile.TemporaryDirectory() as d:
             exe = Path(d) / "publish17-sweep-replay"
             flags = ["-fsanitize=undefined", "-fno-sanitize-recover=all"] if os.getenv("UBSAN") else []
@@ -587,34 +464,21 @@ class Publish17Test(unittest.TestCase):
         self.assertIn("__threadfence_system();\n    req->na[0] = na0;", src)
         self.assertIn("*(volatile unsigned*) &req->seq = seq;", src)
         self.assertIn("static_assert(offsetof(Req, x) % 16 == 0", src)
-        for label, name, x_width, leader in publisher.SWEEP_VARIANTS:
-            kernel = extract(
-                src,
-                "template<int InlineRows>\n__global__ void __launch_bounds__(512) %s(" % name,
-            )
-            self.assertIn("nt = 512 / rows;", kernel)
-            self.assertIn("if (sm.on_cpu || tid == 0) __threadfence_system();", kernel)
-            self.assertIn("__syncthreads();\n        if (threadIdx.x == 0) publish_request(req, InlineRows, seq, na0, na1);", kernel)
-            self.assertIn("route_fallback_pick(pick, r, n)", kernel)
-            if x_width == 4:
-                self.assertIn("((float4*) dst)[i] = ((const float4*) src)[i];", kernel)
-                self.assertIn("& 15u", kernel)
-                self.assertIn("for (int i = nv + tid; i < dim; i += nt) dst[i] = src[i];", kernel)
-            elif x_width == 2:
-                self.assertIn("((float2*) dst)[i] = ((const float2*) src)[i];", kernel)
-                self.assertIn("& 7u", kernel)
-                self.assertIn("for (int i = nv + tid; i < dim; i += nt) dst[i] = src[i];", kernel)
-            else:
-                self.assertIn("for (int i = tid; i < dim; i += nt) req->x[t][i] = x[(size_t) t * dim + i];", kernel)
-            if leader:
-                self.assertIn("__shfl_xor_sync(0xffffffffu, b, o)", kernel)
-                self.assertIn("if (tid < 32)", kernel)
-                self.assertNotIn("for (int q = 0; q < nt / 32; ++q)", kernel)
-            else:
-                self.assertIn("for (int q = 0; q < nt / 32; ++q)", kernel)
+        kernel = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>")
+        self.assertIn("nt = 512 / rows;", kernel)
+        self.assertIn("if (sm.on_cpu || tid == 0) __threadfence_system();", kernel)
+        self.assertIn("__syncthreads();\n        if (threadIdx.x == 0) publish_request(req, InlineRows, seq, na0, na1);", kernel)
+        self.assertIn("route_fallback_pick(pick, r, n)", kernel)
+        self.assertIn("((Copy*) dst)[i] = ((const Copy*) src)[i];", kernel)
+        self.assertIn("((uintptr_t) src | (uintptr_t) dst) & (sizeof(Copy) - 1)", kernel)
+        self.assertIn("for (int i = nv + tid; i < dim; i += nt) dst[i] = src[i];", kernel)
+        self.assertIn("__shfl_xor_sync(0xffffffffu, b, o)", kernel)
+        self.assertIn("if (tid < 32)", kernel)
+        self.assertIn("for (int q = 0; q < nt / 32; ++q)", kernel)
+        self.assertIn("mode == 5 ? 2 : mode", src)
         dispatch = extract(src, "template<int InlineRows>\nvoid route_publish_variant(")
-        for _, name, _, _ in publisher.SWEEP_VARIANTS:
-            self.assertIn(name, dispatch)
+        for args in ("false, float4", "false, float2", "true", "true, float2"):
+            self.assertIn("route_publish_kernel<InlineRows, " + args + ">", dispatch)
         self.assertIn("strata_ds4_launch(kernel, 1, 512, 0, s,", dispatch)
         self.assertIn("resident-only", src)
         self.assertIn("cpu-1row", src)
@@ -629,7 +493,7 @@ class Publish17Test(unittest.TestCase):
             self.assertEqual(publisher.main(["--vector-sweep", "--emit", str(sweep_path)]), 0)
             self.assertEqual(default_path.read_text(encoding="utf-8"), publisher.source())
             self.assertEqual(sweep_path.read_text(encoding="utf-8"), publisher.sweep_source())
-            self.assertNotIn("route_publish_kernel_v4", default_path.read_text(encoding="utf-8"))
+            self.assertNotIn("route_publish_variant", default_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

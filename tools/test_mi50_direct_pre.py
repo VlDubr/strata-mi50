@@ -16,6 +16,9 @@ def harness():
     model = (SRC / 'ds4_model.cu').read_text(encoding='utf-8')
     header = (SRC / 'ds4_kernels.cuh').read_text(encoding='utf-8')
     first = header.index('struct Xfer {')
+    flags = model.index('bool direct_pre =')
+    publish = model.index('route_publish(d.glog,')
+    publish_mode = model[publish:model.index(');', publish)].rsplit(',', 1)[1].strip()
     load = model.index('#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)',
                        model.index('devs.resize(ids.size())'))
     xfer = model.index('Xfer hand_xfer(')
@@ -24,7 +27,8 @@ def harness():
     ffn = model.index('float* const next_pre =', attn)
     post = model.index('hc_post(d.moe_out, d.h,', ffn)
     sync = model.index('hc_post(d.moe_out, d.h,', post + 1)
-    return (TEST.replace('@FLAGS@', model[model.index('bool direct_pre ='):].splitlines()[0])
+    return (TEST.replace('@FLAGS@', model[flags:model.index('cudaStream_t st =', flags)])
+            .replace('@PUBLISH_MODE@', publish_mode)
             .replace('@LOAD@', model[load:model.index('CK(cudaStreamCreateWithFlags', load)])
             .replace('@XFER@', header[first:header.index('\n};', first)] + '\n};')
             .replace('@HAND@', model[xfer:model.index('\n    }', xfer)] + '\n    }')
@@ -83,7 +87,7 @@ struct Trial {
 #endif
         assert(d.direct_pre == (ok && !dump_s && (mask & 1)));
         assert(d.direct_multi == (ok && (mask & 2)));
-        assert(d.fuse_publish == (ok && (mask & 4)));
+        assert(d.fuse_publish == (!ok ? 0 : (mask & 64) ? 2 : (mask & 4) ? 1 : 0));
         assert(d.hc_decode == (ok && !dump_s && (mask & 8)));
         assert(d.hc_post_decode == (ok && !dump_s && (mask & 16)));
         assert(packed_replies == (had_replies || (d.hc_post_decode && (mask & 32))));
@@ -105,6 +109,8 @@ struct Trial {
         for (int layer = 0; layer < 9; ++layer) {
             // Cross from a direct writer to a staged one and back.
             Dev& d = cards[layer < 3 ? 0 : layer < 6 ? 2 : 1];
+            const int publish_mode = @PUBLISH_MODE@;
+            assert(publish_mode == (d.fuse_publish == 1 && T > 1 ? 0 : d.fuse_publish));
             if (layer && layer % 3 == 0) transfer(hand_xfer(stage.data(), d, T, false));
             const int s = d.id, mi = 0, p0 = 7;
             constexpr auto dump_l = nullptr;
@@ -202,11 +208,13 @@ class DirectPreTest(unittest.TestCase):
             for defines in ([hip], [target], [hip, target]):
                 subprocess.run([CXX, *flags, *defines, '-x', 'c++', '-', '-o', str(binary)],
                                input=harness(), text=True, check=True)
-                for mask in range(1 << len(names)):
+                for mask in [*range(1 << len(names)), 64, 127]:
                     with self.subTest(defines=defines, mask=mask):
                         env = os.environ.copy()
                         for bit, key in enumerate(names):
-                            if not mask:
+                            if key == 'DS4_MI50_FUSE_PUBLISH' and mask & 64:
+                                env[key] = '2'
+                            elif not mask:
                                 env.pop(key, None)
                             else:
                                 env[key] = '1' if mask & (1 << bit) else ('0', '11', 'on')[bit % 3]

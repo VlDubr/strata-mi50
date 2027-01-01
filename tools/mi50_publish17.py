@@ -21,7 +21,7 @@ route_publish_kernel (same fences, guards and launch shape):
   v4       aligned float4 stores for req->x, scalar tail/fallback
   v2       aligned float2 stores for req->x, scalar tail/fallback
   lead     warp-leader parallel reduction for each winner, serial scan kept
-  v4lead   v4 + lead
+  v4lead   production mode 2 (v4 + lead)
   v2lead   v2 + lead
 It keeps bitwise parity and tail guards (including tie and NaN fallback checks)
 and times matched deterministic resident-only, CPU-one-row and CPU-two-rows
@@ -65,97 +65,13 @@ def function(text, start):
 
 
 def wide_kernel(old_kernel):
-    old_head = "template<int InlineRows>\n__global__ void __launch_bounds__(512) route_publish_kernel("
-    new_head = "template<int InlineRows>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("
+    old_head = "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("
+    new_head = "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("
     old_nt = "constexpr int rows = InlineRows ? InlineRows : 1, nt = 512 / rows;"
     new_nt = "constexpr int rows = InlineRows ? InlineRows : 1, nt = 512;"
     if old_kernel.count(old_head) != 1 or old_kernel.count(old_nt) != 1:
         raise SystemExit("emitter out of date: route_publish_kernel layout changed")
     return old_kernel.replace(old_head, new_head).replace(old_nt, new_nt)
-
-
-X_COPY_OLD = (
-    "    if (req != nullptr && sm.on_cpu)\n"
-    "        for (int i = tid; i < dim; i += nt) req->x[t][i] = x[(size_t) t * dim + i];"
-)
-
-LEADER_SCAN_OLD = (
-    "        if (tid == 0) {\n"
-    "            float b = -FLT_MAX;\n"
-    "            int ix = 0x7fffffff;\n"
-    "            for (int q = 0; q < nt / 32; ++q)\n"
-    "                if (bv[q] > b || (bv[q] == b && bi[q] < ix)) b = bv[q], ix = bi[q];\n"
-    "            if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)\n"
-    "            pick[r] = ix;\n"
-    "            bs[ix] = -FLT_MAX;\n"
-    "        }"
-)
-
-# (printed name, kernel name, x vector width or None, leader reduction)
-SWEEP_VARIANTS = (
-    ("v4", "route_publish_kernel_v4", 4, False),
-    ("v2", "route_publish_kernel_v2", 2, False),
-    ("lead", "route_publish_kernel_lead", None, True),
-    ("v4lead", "route_publish_kernel_v4lead", 4, True),
-    ("v2lead", "route_publish_kernel_v2lead", 2, True),
-)
-
-
-def x_copy_variant(width):
-    if width == 4:
-        align_mask = 15
-    elif width == 2:
-        align_mask = 7
-    else:
-        raise SystemExit("unsupported vector width")
-    return (
-        "    if (req != nullptr && sm.on_cpu) {\n"
-        "        const float* src = x + (size_t) t * dim;\n"
-        "        float* dst = req->x[t];\n"
-        "        const bool aligned = ((((uintptr_t) src) | ((uintptr_t) dst)) & %du) == 0;\n"
-        "        const int nv = dim & ~%d;\n"
-        "        if (aligned && nv > 0) {\n"
-        "            const int nvec = nv / %d;\n"
-        "            for (int i = tid; i < nvec; i += nt) ((float%d*) dst)[i] = ((const float%d*) src)[i];\n"
-        "            for (int i = nv + tid; i < dim; i += nt) dst[i] = src[i];\n"
-        "        } else {\n"
-        "            for (int i = tid; i < dim; i += nt) dst[i] = src[i];\n"
-        "        }\n"
-        "    }"
-    ) % (align_mask, width - 1, width, width, width)
-
-
-def leader_scan_variant():
-    return (
-        "        if (tid < 32) {\n"
-        "            float b = tid < nt / 32 ? bv[tid] : -FLT_MAX;\n"
-        "            int ix = tid < nt / 32 ? bi[tid] : 0x7fffffff;\n"
-        "            for (int o = 16; o > 0; o >>= 1) {\n"
-        "                const float ob = __shfl_xor_sync(0xffffffffu, b, o);\n"
-        "                const int oi = __shfl_xor_sync(0xffffffffu, ix, o);\n"
-        "                if (ob > b || (ob == b && oi < ix)) b = ob, ix = oi;\n"
-        "            }\n"
-        "            if (tid == 0) {\n"
-        "                if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)\n"
-        "                pick[r] = ix;\n"
-        "                bs[ix] = -FLT_MAX;\n"
-        "            }\n"
-        "        }"
-    )
-
-
-def variant_kernel(old_kernel, name, x_width, leader):
-    old_head = "template<int InlineRows>\n__global__ void __launch_bounds__(512) route_publish_kernel("
-    new_head = "template<int InlineRows>\n__global__ void __launch_bounds__(512) %s(" % name
-    one(old_kernel, old_head)
-    text = old_kernel.replace(old_head, new_head)
-    if x_width is not None:
-        one(text, X_COPY_OLD)
-        text = text.replace(X_COPY_OLD, x_copy_variant(x_width))
-    if leader:
-        one(text, LEADER_SCAN_OLD)
-        text = text.replace(LEADER_SCAN_OLD, leader_scan_variant())
-    return text
 
 
 def extract_parts():
@@ -188,7 +104,7 @@ def extract_parts():
     publish_request = function(kernels, "__device__ __forceinline__ void publish_request")
     old_kernel = function(
         kernels,
-        "template<int InlineRows>\n__global__ void __launch_bounds__(512) route_publish_kernel(",
+        "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel(",
     )
     publish_kernel = function(kernels, "__global__ void publish_kernel(")
     one(kernels, "constexpr int kSigVals = 9;")
@@ -264,10 +180,6 @@ def source():
 
 def sweep_source():
     p = extract_parts()
-    variants = "\n\n".join(
-        variant_kernel(p["old_kernel"], kernel_name, x_width, leader)
-        for _, kernel_name, x_width, leader in SWEEP_VARIANTS
-    )
     return (
         PREAMBLE
         + p["shim"]
@@ -284,8 +196,6 @@ def sweep_source():
         + p["publish_request"]
         + "\n\n"
         + p["old_kernel"]
-        + "\n\n"
-        + variants
         + "\n\n"
         + p["publish_kernel"]
         + "\n\n"
@@ -533,10 +443,7 @@ int main(int argc, char** argv) {
 """
 
 
-SWEEP_DISPATCH = r"""// Probe-only dispatch for the publication variants.  Every variant keeps
-// route_publish's fused gfx906 guard, the 1x512 launch shape, the same system
-// fences and sequence publication order; only the x copy and/or the winner
-// reduction differ from the extracted production route_publish_kernel.
+SWEEP_DISPATCH = r"""// Probe variants only. v4lead goes through route_publish with mode 2.
 template<int InlineRows>
 void route_publish_variant(const float* logits, const float* bias, int n, int k, float route_scale,
                            const unsigned long long* vram, const float* x, int dim, int* idx, float* w,
@@ -547,40 +454,14 @@ void route_publish_variant(const float* logits, const float* bias, int n, int k,
         std::abort();
     const float* bvl = vl != 0 ? bias_vl : nullptr;
     const float* bbos = bos != 0 ? bias_bos : nullptr;
-    switch (variant) {
-    case 0: {
-        const auto kernel = route_publish_kernel_v4<InlineRows>;
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                          bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
-        break;
-    }
-    case 1: {
-        const auto kernel = route_publish_kernel_v2<InlineRows>;
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                          bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
-        break;
-    }
-    case 2: {
-        const auto kernel = route_publish_kernel_lead<InlineRows>;
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                          bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
-        break;
-    }
-    case 3: {
-        const auto kernel = route_publish_kernel_v4lead<InlineRows>;
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                          bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
-        break;
-    }
-    case 4: {
-        const auto kernel = route_publish_kernel_v2lead<InlineRows>;
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
-                          bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
-        break;
-    }
-    default:
-        std::abort();
-    }
+    const auto kernel = variant == 0 ? route_publish_kernel<InlineRows, false, float4>
+                      : variant == 1 ? route_publish_kernel<InlineRows, false, float2>
+                      : variant == 2 ? route_publish_kernel<InlineRows, true>
+                      : variant == 4 ? route_publish_kernel<InlineRows, true, float2>
+                                     : nullptr;
+    if (!kernel) std::abort();
+    strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+                      bvl, vl, sigmoid, bbos, bos, seq, na0, na1);
 }
 """
 
@@ -623,10 +504,10 @@ static unsigned bits(float v) {
 }
 
 static void launch_mode(int mode, int rows, int k, unsigned id, int dim) {
-    if (mode <= 1) {
+    if (mode <= 1 || mode == 5) {
         route_publish(g_in->logits, g_in->bias, kExperts, k, rows, 1.25f, g_in->resident, g_in->x, dim,
                       g_out->idx, g_out->w, g_out->plan, g_mapped, id, g_stream, g_in->alternate, 2,
-                      kNa0, kNa1, 0, g_in->alternate, 1, mode == 1);
+                      kNa0, kNa1, 0, g_in->alternate, 1, mode == 5 ? 2 : mode);
     } else if (rows == 2) {
         route_publish_variant<2>(g_in->logits, g_in->bias, kExperts, k, 1.25f, g_in->resident, g_in->x, dim,
                                  g_out->idx, g_out->w, g_out->plan, g_mapped, id, g_stream, g_in->alternate, 2,
