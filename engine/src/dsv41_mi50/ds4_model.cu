@@ -18243,16 +18243,22 @@ struct Model::Impl {
         // Attention has consumed the previous layer's pre on this stream.
         // DeepSeek's FFN reads a_pre. Publish its new pre directly where
         // the next attention, stage transfer or output head will read it.
+        bool gate_ready17 = false;
         float* const next_pre = d.direct_pre && !g.glm5 && !l.mtp ? d.pre : d.f_pre;
 #if defined(STRATA_METAL)
         hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, l.hcf_scale, l.hcf_base, H,
                      g.sinkhorn, g.hc_eps, next_pre, d.f_post, d.f_comb, s);
 #else
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-        if (hc_pair)
-            hc_decode(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, g.sinkhorn, g.hc_eps,
-                      next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm, d.x, s);
-        else
+        if (hc_pair) {
+            if (wp.async && nm == 1 && pk.gguf && !dump_s && l.n_exp == 384)
+                gate_ready17 = try_rt17(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base,
+                                        g.sinkhorn, g.hc_eps, next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm,
+                                        d.x, l.gate_w, l.n_exp, d.glog, s);
+            if (!gate_ready17)
+                hc_decode(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, g.sinkhorn, g.hc_eps,
+                          next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm, d.x, s);
+        } else
 #endif
             hc_mix_split(d.h, l.hcf_fn, H * D, (2 + H) * H, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, H, g.sinkhorn, g.hc_eps,
                          next_pre, d.f_post, d.f_comb, s);
@@ -18267,7 +18273,7 @@ struct Model::Impl {
             // make the same plan) while the device runs the shared expert and the VRAM experts (from the plan the
             // router made), and waits for the answer only before the experts' sum
             if (g.glm5) gate_f32(l.gate_w, d.x, l.n_exp, D, T, d.glog, 1024, s);
-            else gemv_f32(l.gate_w, d.x, l.n_exp, D, T, d.glog, 1024, s);
+            else if (!gate_ready17) gemv_f32(l.gate_w, d.x, l.n_exp, D, T, d.glog, 1024, s);
             const unsigned sq = wp.seq[l.il];
             const int slot = (int) (sq % kRing);
             const bool lead = mi == 0;

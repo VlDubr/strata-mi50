@@ -532,6 +532,24 @@ __global__ void __launch_bounds__(kThreads) gemv_f32_kernel(const float* __restr
 
 #include "ds4_route13.inc"
 
+// The previous launch produced all 24 mixes and the gate input on this stream.
+// Block zero owns the split. Other blocks read x independently of that split.
+template<int T, int NT, int Unroll>
+__global__ void __launch_bounds__(NT) rt17_gate(
+        const float* __restrict__ W, const float* __restrict__ x, float* __restrict__ y,
+        const float* __restrict__ mixes, const float* __restrict__ scale,
+        const float* __restrict__ base, int iters, float hc_eps,
+        float* pre, float* post, float* comb) {
+    static_assert(NT >= 32 * T);
+    if (blockIdx.x == 0) {
+        const int tid = threadIdx.x, t = tid / 32, lane = tid % 32;
+        if (t >= T) return;
+        hc_split_body<true>(mixes + t * 32, t, lane, scale, base, 4, iters, hc_eps, pre, post, comb);
+        return;
+    }
+    mi50_gate_rows<T, NT, Unroll>(blockIdx.x - 1, W, x, y);
+}
+
 static bool mi50_wave64() {
     static thread_local int last = -1;
     static thread_local bool match = false;
@@ -2783,6 +2801,51 @@ void hc_decode(const float* h, const float* fn, int T, float eps, float* mixes, 
                float* comb, const float* prev, const float* norm, float* x, cudaStream_t s) {
     strata_ds4_launch(hc_decode_kernel<true>, dim3(25, T), 1024, 0, s, h, fn, eps, mixes, cnt, scale,
                       base, iters, hc_eps, pre, post, comb, prev, norm, x);
+}
+
+bool try_rt17(const float* h, const float* fn, int T, float eps, float* mixes, unsigned* cnt,
+              const float* scale, const float* base, int iters, float hc_eps, float* pre, float* post,
+              float* comb, const float* prev, const float* norm, float* x,
+              const float* W, int n, float* y, cudaStream_t s) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_RT17");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!enabled || !mi50_decode_router(W, x, n, 5120, T, 1024) ||
+        ((reinterpret_cast<uintptr_t>(h) | reinterpret_cast<uintptr_t>(fn)) & 15)) return false;
+
+    // These are independent allocations in Dev and Layer. Reject overlapping
+    // ranges before either launch, including a partial overlap with the gate.
+    struct Range { const void* p; size_t words; };
+    const size_t t = (size_t) T;
+    const Range ranges[] = {
+        {mixes, 32*t}, {x, 5120*t}, {pre, 8*t}, {post, 8*t}, {comb, 64*t}, {y, 1024*t},
+        {cnt, t}, {prev, 8*t}, {h, 20480*t}, {fn, 24*20480}, {scale, 3}, {base, 24},
+        {norm, 5120}, {W, 384*5120}
+    };
+    constexpr size_t outputs = 7;  // independent scratch above, through cnt
+    for (size_t i = 0; i < sizeof(ranges) / sizeof(*ranges); ++i) {
+        const auto& a = ranges[i];
+        if (!a.p) return false;
+        const auto u = reinterpret_cast<uintptr_t>(a.p);
+        for (size_t j = 0; j < i && j < outputs; ++j) {
+            const auto& b = ranges[j];
+            const auto v = reinterpret_cast<uintptr_t>(b.p);
+            if (u >= v ? u - v < b.words * sizeof(float) : v - u < a.words * sizeof(float)) return false;
+        }
+    }
+
+    // No counter increments in this specialization. cnt stays zero. As in
+    // hc_decode, launch errors propagate through the normal stream checks.
+    strata_ds4_launch(hc_decode_kernel<false>, dim3(25, T), 1024, 0, s, h, fn, eps, mixes, cnt, scale,
+                      base, iters, hc_eps, pre, post, comb, prev, norm, x);
+    if (T == 1)
+        strata_ds4_launch((rt17_gate<1, 128, 2>), 97, 128, 0, s, W, x, y, mixes, scale, base, iters, hc_eps,
+                          pre, post, comb);
+    else
+        strata_ds4_launch((rt17_gate<2, 64, 20>), 193, 64, 0, s, W, x, y, mixes, scale, base, iters, hc_eps,
+                          pre, post, comb);
+    return true;
 }
 #endif
 

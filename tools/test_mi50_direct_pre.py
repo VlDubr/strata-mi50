@@ -24,7 +24,7 @@ def harness():
     xfer = model.index('Xfer hand_xfer(')
     guard = model.index('const bool hc_pair =')
     attn = model.index('if (hc_pair)', guard)
-    ffn = model.index('float* const next_pre =', attn)
+    ffn = model.index('bool gate_ready17 =', attn)
     post = model.index('hc_post(d.moe_out, d.h,', ffn)
     sync = model.index('hc_post(d.moe_out, d.h,', post + 1)
     return (TEST.replace('@FLAGS@', model[flags:model.index('cudaStream_t st =', flags)])
@@ -50,7 +50,7 @@ TEST = r'''
 constexpr int H = 4, D = 16, cap = 16, cudaMemcpyDeviceToDevice = 2, cudaSuccess = 0;
 struct Dev {
     @FLAGS@
-    int id, mix = 0, hccnt = 0, f_post = 0, f_comb = 0, x = 0, moe_out = 0;
+    int id, glog = 0, mix = 0, hccnt = 0, f_post = 0, f_comb = 0, x = 0, moe_out = 0;
     int a_post = 0, a_comb = 0;
     float p[cap*8], ap[cap*8], fp[cap*8], topk[cap*4]{}, cand[cap*4]{};
     float *pre = p, *a_pre = ap, *f_pre = fp;
@@ -118,6 +118,7 @@ struct Trial {
                 int il;
                 bool mtp;
                 int attn_norm = 1, ffn_norm = 2, hcf_fn = 3, hcf_scale = 4, hcf_base = 5;
+                int n_exp = 384, gate_w = 0;
                 int hca_fn = 6, hca_scale = 7, hca_base = 8;
             } l{layer, layer % 3 == 1};
             auto pair_ok = [&](int D, int H) { @GUARD@ return hc_pair; };
@@ -170,6 +171,9 @@ struct Trial {
                 ++copies;
             };
             if (!g.glm5) { @ATTN@ else hc_pre_norm(d.h, d.pre, l.attn_norm, D, H, T, 0, 0, s); }
+            const int nm = 1;
+            const struct { bool async; } wp{async};
+            auto try_rt17 = [](auto...) { return false; };
             @FFN@
             assert(fused == (hc_pair ? 2 : 0));
             if (async) { @ASYNC@ }
