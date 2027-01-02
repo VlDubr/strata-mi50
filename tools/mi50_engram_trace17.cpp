@@ -1,10 +1,14 @@
 // Replay generated 1214 token IDs against the actual compact CLOCK index.
-// No table data is read. A one-byte placeholder stands in for each 144-byte
+// No table data is read. By default one byte stands in for each 144-byte
 // IQ4_NL row. Counts are conditional on serial 3072-token batches, with each
 // layer completing its cache inserts before the other layer starts.
 // g++ -std=c++17 -O3 -Iengine/src/dsv41_mi50 -Iengine/include tools/mi50_engram_trace17.cpp -o /tmp/trace17
 #include "ds4_engram_io.hpp"
 #include "ds4_egwarm17.hpp"
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_egburst17.hpp"
+#define TRACE17_BURST
+#endif
 
 #include <algorithm>
 #include <array>
@@ -78,32 +82,66 @@ struct Trace {
     EgRowCache cache;
     size_t mib;
     bool recent;
+    size_t ceiling = 0, grants = 0;
     std::vector<Key> queue;
     std::unordered_set<Key> pending;
 
-    Trace(size_t mb, bool recent17) : mib(mb), recent(recent17) {
-        need(mib >= 1 && mib <= 4096);
-        cache.init((mib << 20) / 144, 1, true);
-        if (recent) need(cache.recent_start17());
+    Trace(size_t mb, bool recent17, bool burst) : mib(mb), recent(recent17) {
+#ifdef TRACE17_BURST
+        if (burst) {
+            using strata::ds4::EgBurst17;
+            need(mib == 4096 || mib == 6400);
+            ceiling = mib == 4096 ? EgBurst17::limit : EgBurst17::extended;
+        }
+#else
+        need(!burst);
+#endif
+        need(ceiling || (mib >= 1 && mib <= 4096));
+        reset(false);
         queue.reserve(chunk * columns);
         pending.reserve(chunk * columns);
     }
 
     void reset(bool keep) {
-        EgRowCache next;
-        next.init(cache.capacity(), 1, true);
+        // Preserve only the selected keys. Release the old payload before
+        // allocating restored rows. The synthetic byte is always one.
+        std::vector<Key> keys;
         if (keep) {
             const auto slots = cache.warm_slots17(ds4_egwarm17::kMaxRows);
+            keys.reserve(slots.size());
             for (uint32_t slot : slots) {
                 Key key = 0;
                 const uint8_t* src = nullptr;
-                need(cache.warm_row17(slot, key, src));
-                *next.put(key) = *src;
+                need(cache.warm_row17(slot, key, src) && *src == 1);
+                keys.push_back(key);
             }
         }
-        if (recent) need(next.recent_start17());
-        cache = std::move(next);
+        cache = EgRowCache{};
+        grants = 0;
+#ifdef TRACE17_BURST
+        if (ceiling) cache.init(strata::ds4::EgBurst17::base, 144, true);
+        else
+#endif
+            cache.init((mib << 20) / 144, 1, true);
+        need(keys.size() <= cache.capacity());
+        for (Key key : keys) *cache.put(key) = 1;
+        if (recent) need(cache.recent_start17());
     }
+
+#ifdef TRACE17_BURST
+    // Optimistic, synchronous replay. No polling delay, pressure or trims.
+    // A successful step can fill a missing base block without granting rows.
+    void catch_up() {
+        using B = strata::ds4::EgBurst17;
+        size_t steps = 0;
+        while (cache.capacity() < ceiling && B::needs(cache, true)) {
+            const size_t before = cache.capacity();
+            need(++steps <= B::reserve_rows / B::block + 3 && B::grow(cache, true, ceiling));
+            need(cache.capacity() >= before && cache.capacity() <= ceiling);
+            grants += cache.capacity() > before;
+        }
+    }
+#endif
 
     void run(const Index& index, const std::vector<int32_t>& ids, size_t request) {
         size_t hits = 0, duplicates = 0, reads = 0;
@@ -121,15 +159,23 @@ struct Trace {
                     });
                 }
                 reads += queue.size();
-                for (Key key : queue) *cache.put(key) = 1;
+                for (Key key : queue) {
+                    *cache.put(key) = 1;  // fault in the first byte of each physical row
+#ifdef TRACE17_BURST
+                    if (ceiling) catch_up();
+#endif
+                }
             }
         }
         need(hits + duplicates + reads == ids.size() * columns * tables);
         need(cache.size() <= cache.capacity() && cache.size() <= before + reads);
         std::printf("{\"mib\":%zu,\"index\":%zu,\"tokens\":%zu,\"initial\":%zu,\"hits\":%zu,"
-                    "\"duplicates\":%zu,\"misses\":%zu,\"final\":%zu,\"evictions\":%zu}\n",
+                    "\"duplicates\":%zu,\"misses\":%zu,\"final\":%zu,\"evictions\":%zu",
                     mib, request, ids.size(), before, hits, duplicates, reads, cache.size(),
                     before + reads - cache.size());
+        if (ceiling)
+            std::printf(",\"capacity\":%zu,\"grants\":%zu", cache.capacity(), grants);
+        std::puts("}");
         std::fflush(stdout);
     }
 };
@@ -228,10 +274,19 @@ struct Footprint {
 
 int main(int argc, char** argv) try {
     const uint16_t endian = 1;
-    // Optional --footprint17 (instead of capacities) or --recent17 before capacity arguments.
     const bool footprint = argc > 2 && !std::strcmp(argv[2], "--footprint17");
-    const bool recent = !footprint && argc > 2 && !std::strcmp(argv[2], "--recent17");
-    const int first = recent ? 3 : 2;
+    bool recent = false, burst = false;
+    int first = 2;
+    while (!footprint && first < argc) {
+        if (!recent && !std::strcmp(argv[first], "--recent17")) recent = true;
+#ifdef TRACE17_BURST
+        else if (!burst && !std::strcmp(argv[first], "--burst17")) burst = true;
+#endif
+        else break;
+        ++first;
+    }
+    if (burst) need(argc == first + 1 &&
+                    (!std::strcmp(argv[first], "4096") || !std::strcmp(argv[first], "6400")));
     need(*reinterpret_cast<const uint8_t*>(&endian) == 1);
     need(footprint ? argc == 3 : (argc > first && argc <= first + 4));
     FILE* f = std::fopen(argv[1], "rb");
@@ -248,9 +303,9 @@ int main(int argc, char** argv) try {
         for (int i = first; i < argc; ++i) {
             char* end = nullptr;
             const unsigned long mib = std::strtoul(argv[i], &end, 10);
-            need(*argv[i] && !*end && mib > 0 && mib <= 4096 && total + mib <= 8192);
+            need(*argv[i] && !*end && mib > 0 && (burst || mib <= 4096) && total + mib <= 8192);
             total += mib;
-            traces.emplace_back(mib, recent);
+            traces.emplace_back(mib, recent, burst);
         }
     }
     // Little-endian frames. Each nonempty frame contains a length and
