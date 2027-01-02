@@ -115,6 +115,7 @@ void run(int limit, int budget, int expected, int cancel_at = 0, bool during_pre
     const int nn = short_limit ? 3 : 2;
     const bool pair17 = true;  // split only with nine or ten rows and no parked prefill
     const int prefix17 = 0, nseq = 8;
+    const bool follow17 = false;
     Model m{in, during_prefill ? 2 : 0, cancel_at, nn, batch};
     if (ongoing) {
         m.prior[0] = 96;

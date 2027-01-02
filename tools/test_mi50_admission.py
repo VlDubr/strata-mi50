@@ -39,6 +39,7 @@ def harness():
 
 MODEL = r'''
 #include "ds4_evt.hpp"
+#include <cstring>
 #include "ds4_marks.hpp"
 #include "ds4_save16.hpp"
 #include "ds4_pick_rule.hpp"

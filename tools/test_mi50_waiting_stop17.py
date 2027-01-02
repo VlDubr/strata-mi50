@@ -65,6 +65,8 @@ int main() {
     Lines in;
     bool short17 = true, quit = false, staging_lines = false;
     int short_live = 0;
+    long long follow_at17 = -1, busy_n = 0;
+    auto admit_short = [](bool) { std::abort(); };
     long long lines_taken = 0, short_taken = 0;
     std::deque<std::string> waiting;
     std::vector<long long> seq_rid{40, 41, 42, 43, 44, 45, 46, 47};

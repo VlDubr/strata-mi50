@@ -76,7 +76,9 @@ struct Model {
     bool reset_short_seq(int s, std::string&) {
         assert(!entered && slot == s && s >= 8 && s < 10);
         std::printf("RESET %d\n", s);
-        return mode != "reset-fail";
+        if (mode == "reset-fail" || (mode == "reuse-fail" && position[s])) return false;
+        position[s] = 0;
+        return true;
     }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { assert(!entered); slot = s; }

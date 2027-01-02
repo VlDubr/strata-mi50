@@ -43,7 +43,12 @@ DRIVER = r"""
             return (a->seq >= 8 || a->input_left) && !a->done && !a->reading;
         });
     };
-    m.interrupt = [] {};
+    m.interrupt = [&] {
+        if (m.mode == "prefix-stop" && follow_live17 && m.position[8] == 2) {
+            in.stop_rids.push_back(11);
+            ++in.stop_epoch;
+        }
+    };
     // "@<rid> <line>": posted at the end of the turn in which <rid> left.
     // STOP <rid> and QUIT act as the reader's; GEN lines join the queue.
     std::deque<std::pair<long long, std::string>> incoming;
@@ -58,19 +63,17 @@ DRIVER = r"""
         }
     }
     std::vector<long long> left;
-    int ordinary_used = 0;
-    // admit_waiting with the ordinary read left out: FIFO into free full contexts
-    const auto ordinary = [&] {
-        if (!quit) retire_waiting17();
-        if (short_live) return;
-        const int free_rows = (int) std::count(seq_rid.begin(), seq_rid.end(), -1LL);
-        while (!quit && !waiting.empty() && ordinary_used < free_rows) {
-            std::printf("ORDINARY %s\n", waiting.front().c_str());
-            waiting.pop_front();
-            ++ordinary_used;
-        }
+    std::vector<size_t> occupied;
+    // Use production FIFO and STOP logic. Only the ordinary prefill is a stub.
+    const auto admit = [&](const std::string& line) {
+        auto slot = std::find(seq_rid.begin(), seq_rid.end(), -1LL);
+        assert(slot != seq_rid.end() && !short_live && !m.entered && m.seq_bound() < nseq);
+        occupied.push_back((size_t) (slot - seq_rid.begin()));
+        *slot = -2;   // occupied until the end of the simulation
+        std::printf("ORDINARY %s\n", line.c_str());
     };
-    ordinary();
+    @ADMIT_WAITING@
+    admit_waiting();
     admit_short();
     assert(m.slot == 3);
     std::printf("ADMITTED %d\n", short_live);
@@ -80,6 +83,12 @@ DRIVER = r"""
         for (auto& a : acts) before.push_back(a->r.rid);
         round_turn();
         assert(!m.entered);
+        if (m.mode == "same" && short_live == 1 && acts.size() == 9 &&
+            acts.back()->done && !acts.front()->done) {
+            // Terminal full and compact rows in the same finish_done pass.
+            acts.front()->done = true;
+            acts.front()->finish = "cancel";
+        }
         finish_done(false);
         assert(short_live >= 0 && short_live <= 2 && short_granted <= 2);
         for (long long rid : before)
@@ -106,10 +115,19 @@ DRIVER = r"""
                 ++lines_posted;
             }
         }
-        ordinary();
+        if (!waiting.empty()) {
+            const long long before_n = busy_n;
+            if (const char* v = std::getenv("LATE_AGE")) busy_n += std::atoll(v);
+            admit_waiting();
+            busy_n = before_n;
+        }
         admit_short();
     }
     assert(!short_live && !late_open17 && m.seq_bound() < 8);
+    for (size_t i : occupied) {
+        assert(seq_rid[i] == -2);
+        seq_rid[i] = -1;
+    }
     for (long long r : seq_rid) assert(r == -1);
     std::printf("BUSY %lld\n", busy_n);
     for (auto& line : waiting) std::printf("WAIT %s\n", line.c_str());
@@ -119,7 +137,10 @@ DRIVER = r"""
 
 def harness():
     saved = s17.DRIVER
-    s17.DRIVER = DRIVER
+    src = (s17.SOURCE / "ds4_main.cpp").read_text(encoding="utf-8")
+    a = src.index("const auto admit_waiting =")
+    b = src.index("\n        };", a) + len("\n        };")
+    s17.DRIVER = DRIVER.replace("@ADMIT_WAITING@", src[a:b])
     try:
         return s17.harness()
     finally:
@@ -151,11 +172,12 @@ class Late17(unittest.TestCase):
         subprocess.run([s17.CXX, *flags, '-I', str(s17.SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0):
+    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0, age=0):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_', 'LATE_'))}
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS='32', DS4_MI50_SIDE17='1',
                    DS4_CPIPE_K='auto', DS4_PIPE_SAMPLE_BATCH='1', DS4_MI50_PAIR17=str(int(pair)),
                    DS4_MI50_SHORT17=str(int(short)), DS4_MI50_LATE17=str(int(late)), LATE_LONG=str(long))
+        env['LATE_AGE'] = str(age)
         if limits:
             env['LATE_LIMITS'] = limits
         env['DS4_MI50_PREFIX17'] = str(width)
@@ -210,6 +232,114 @@ class Late17(unittest.TestCase):
 
     def ordinary(self):
         return [s[9:] for s in self.lines if s.startswith('ORDINARY ')]
+
+    def follow(self, *lines, **options):
+        args = dict(limits="1:96", long=220, late=2, pair=True, width=2)
+        args.update(options)
+        return self.simulate(*lines, **args)
+
+    def test_turn_96_after_12(self):
+        # The first twelve ordinary tokens have already reached the client.
+        x, y = list(range(5, 89)), list(range(101, 185))
+        self.follow(gen(9, x, 32, 8), "@1 "+gen(11, y, 32, 8), limits="1:84", long=372)
+        self.assertLess(self.at("DONE 9 "), self.at("DONE 1 "))
+        self.assertLess(self.at("DONE 1 "), self.at("PP 11 "))
+        self.assertLess(self.at("DONE 11 "), self.at("DONE 2 "))
+        self.assertEqual(self.ordinary(), [])
+        self.compact(9, 8, 0, x, 32)
+        self.compact(11, 8, 1, y, 32)
+        self.full(1, 84, "length")
+        for i in range(2, 9):
+            self.full(i, 372, "length")
+
+    def test_follow_prefix(self):
+        for width in (2, 4):
+            for size in (1, 2, 3, 5, 83, 84):
+                with self.subTest(width=width, size=size):
+                    ids = list(range(5, 5 + size))
+                    line = gen(11, ids, 32, 8)
+                    self.assertEqual(self.follow(A, "@1 "+line, width=width), [])
+                    self.assertEqual(self.values("RESET"), [8, 8])
+                    self.assertEqual(self.ordinary(), [])
+                    self.compact(9, 8, 0, [2, 3], 20)
+                    self.compact(11, 8, 1, ids, 32)
+                    self.full(1, 96, "length")
+                    for i in range(2, 9):
+                        self.full(i, 220, "length")
+                    start = self.at("DONE 1 ")
+                    tail = self.lines[start:self.at("DONE 11 ")]
+                    pref = [int(x.split()[-1]) for x in tail if x.startswith("PREFIX 7 1 ")]
+                    self.assertEqual(sum(pref), size-1)
+                    self.assertEqual(max(pref, default=0), min(width, size-1) if size <= 3 else width)
+                    self.assertLess(self.at("PP 11 "), self.at("T 11 "))
+                    if size > 1:
+                        groups = [x for x in tail if x.startswith("GROUP ")]
+                        self.assertEqual(groups[:4], ["GROUP 0 2", "GROUP 2 2", "GROUP 4 2", "GROUP 6 1"])
+                    self.assertIn("GROUP 6 2", tail)
+
+    def test_follow_boundaries(self):
+        line = gen(11, [7, 8], 3, 8)
+        for kwargs in (dict(age=112), dict(late=1), dict(late=False), dict(width=0), dict(width=3),
+                       dict(pair=False), dict(short=False), dict(long=140), dict(limits="1:96,2:96")):
+            with self.subTest(**kwargs):
+                self.follow(A, "@1 "+line, **kwargs)
+                self.assertEqual(self.ordinary(), [line])
+                self.assertFalse(self.values("T", 11))
+        for kwargs in (dict(age=111), dict(mode="same")):
+            self.follow(A, "@1 "+line, **kwargs)
+            self.compact(11, 8, 1, [7, 8], 3)
+        self.follow(A, "@1 "+line, mode="reuse-fail")
+        self.assertEqual(self.values("RESET"), [8, 8])
+        self.assertEqual(self.ordinary(), [line])
+        self.assertFalse(self.values("T", 11))
+        self.follow("@1 "+line)
+        self.assertEqual(self.ordinary(), [line])  # ordinary 7 + 0
+        self.follow(A, B, "@1 "+line)
+        self.assertEqual(self.ordinary(), [line])  # both compact admissions consumed
+
+    def test_follow_once_fifo_stop(self):
+        line = gen(11, [7, 8], 3, 8)
+        self.follow(A, "@1 "+line, "@11 "+D)
+        self.compact(11, 8, 1, [7, 8], 3)
+        self.assertEqual(self.ordinary(), [D])
+        for queue in ((line, D), (line, LONG), (LONG, line), (line.replace('GEN ', 'GENI '),),
+                      (gen(11, list(range(96)), 32, 8),), (gen(11, [7], 33, 8),), (gen(11, [7], 3, 8, 'spec=1'),)):
+            wait = self.follow(A, *("@1 "+q for q in queue))
+            self.assertEqual(self.ordinary() + wait, list(queue))
+            self.assertEqual(self.values("RESET"), [8])
+        self.follow(A, "@1 STOP 11", "@1 "+line)
+        self.assertEqual(self.done_rows(11)[0][6], "cancel")
+        self.assertEqual(self.values("RESET"), [8])
+        self.assertEqual(self.follow(A, "@1 QUIT", "@1 "+line), [line])
+        self.assertEqual(self.values("RESET"), [8])
+        self.follow(A, "@1 "+gen(11, list(range(5, 89)), 32, 8), mode="prefix-stop")
+        self.assertEqual(self.done_rows(11)[0][6], "cancel")
+        self.assertFalse(self.values("T", 11))
+        self.assertFalse(self.values("PP", 11))
+
+    def test_follow_second_release(self):
+        ids = list(range(5, 100))
+        line = gen(11, ids, 32, 8)
+        limits = "1:96,2:166"
+        self.follow(A, "@1 "+line, "@2 "+D, limits=limits, long=300)
+        self.assertLess(self.at("DONE 2 "), self.at("DONE 11 "))
+        self.assertEqual(self.values("RESET"), [8, 8])
+        self.assertEqual(self.ordinary(), [D])
+        self.assertLess(self.at("DONE 11 "), self.at("ORDINARY "))
+        self.compact(11, 8, 1, ids, 32)
+        # No renewal if the first opportunity has not been used.
+        self.follow(A, "@2 "+line, limits=limits, long=300)
+        self.assertEqual(self.values("RESET"), [8])
+        self.assertEqual(self.ordinary(), [line])
+
+    def test_follow_keeps_existing_live_pair(self):
+        ids = list(range(4, 88))
+        self.follow(gen(9, ids, 12, 8), B, "@10 STOP 1", "@10 "+C)
+        self.assertEqual(self.values("RESET"), [8, 9, 9])
+        self.compact(9, 8, 0, ids, 12)
+        self.compact(10, 9, 0, [5], 2)
+        self.compact(11, 9, 1, [7, 8], 3)
+        self.assertLess(self.at('T 11 '), self.at('DONE 9 '))
 
     def test_accept_after_early_stop_and_seven_streams(self):
         for pair in (False, True):

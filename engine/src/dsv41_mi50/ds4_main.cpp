@@ -2388,8 +2388,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // admit_short check except longs == nseq. Further releases before
         // its use add no credit, none outlives the last compact row, and a
         // long line anywhere in the queue keeps it closed.
-        const bool late17 = short17 && env_count("DS4_MI50_SHORT17", 0) == 1 &&
-                            env_count("DS4_MI50_LATE17", 0) == 1;
+        // Mode 2 also lets one isolated short arrival follow a finished
+        // compact row just after the first full release. No reservation:
+        // any other admission takes the ordinary path immediately.
+        const auto exact17 = [](const char* name, const char* value) {
+            const char* v = std::getenv(name);
+            return v && !std::strcmp(v, value);
+        };
+        const bool follow17 = pair17 && (prefix17 == 2 || prefix17 == 4) &&
+                              exact17("DS4_MI50_SHORT17", "1") && exact17("DS4_MI50_PAIR17", "1") &&
+                              exact17("DS4_MI50_LATE17", "2");
+        const bool late17 = follow17 || (short17 && env_count("DS4_MI50_SHORT17", 0) == 1 &&
+                                         env_count("DS4_MI50_LATE17", 0) == 1);
+        bool follow_done17 = false, follow_live17 = false;
+        long long follow_at17 = -1;
         bool late_open17 = false;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
@@ -2487,13 +2499,30 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const auto release = [&](const Act& a) {   // (its conversation free for the next request)
             if (a.seq >= nseq) {
                 --short_live;
+                if (follow17) {
+                    follow_done17 = !follow_live17 && !short_live && short_granted == 1 &&
+                                    a.produced && std::strcmp(a.finish, "cancel") &&
+                                    std::find(seq_rid.begin(), seq_rid.end(), -1LL) == seq_rid.end();
+                    follow_live17 = false;
+                }
                 if (!short_live) late_open17 = false;
                 if (m.seq_bound() == a.seq) bind(0);
             } else {
                 seq_rid[(size_t) a.seq] = -1;
                 seq_used[(size_t) a.seq] = ++use_clock;
+                if (follow17) {
+                    // finish_done erases full rows first. A simultaneous compact
+                    // completion can still be in acts until the end of this pass.
+                    follow_at17 = -1;
+                    if (short_granted == 1 && waiting.empty() && read_line.empty() &&
+                        std::count(seq_rid.begin(), seq_rid.end(), -1LL) == 1 &&
+                        (follow_done17 || (short_live == 1 && std::any_of(acts.begin(), acts.end(), [&](const auto& p) {
+                            return p->seq >= nseq && p->done && p->produced && std::strcmp(p->finish, "cancel");
+                        })))) follow_at17 = busy_n;
+                    follow_done17 = false;
+                }
                 short_granted = 0;
-                late_open17 = late_open17 || (late17 && short_live > 0);
+                late_open17 = late_open17 || (late17 && !follow_live17 && short_live > 0);
             }
             in.forget(a.r.rid);
         };
@@ -2741,7 +2770,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     const int pipe_base = during_prefill ? 2 : 0;
                     // Keep the original eight streams in pairs. A fifth group waits in host
                     // memory only. Reuse one of the four physical slots after every release.
-                    const bool rotate = pair17 && !during_prefill && !remaining && K == 4 && (nn == 9 || nn == 10);
+                    const bool solo = follow17 && !during_prefill && !remaining && K == 4 && nn == 8 &&
+                        need[7]->seq >= nseq && need[7]->input_left > 1 &&
+                        std::all_of(need.begin(), need.begin() + 7, [&](const Act* a) { return a->seq < nseq; });
+                    const bool rotate = solo || (pair17 && !during_prefill && !remaining && K == 4 && (nn == 9 || nn == 10));
                     const int groups = K + (rotate ? 1 : 0);
                     // Seven full rows and two compact arrivals. Leave the seventh full row
                     // on its own while both suffixes can advance together in the last group.
@@ -2753,8 +2785,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     for (int c = 0; c < groups; ++c) {
                         r0[(size_t) c] = rotate ? 2 * c : (nn * c) / K;
                         n_c[(size_t) c] = (rotate ? std::min(nn, 2 * (c + 1)) : (nn * (c + 1)) / K) - r0[(size_t) c];
-                        if (pack_tail && c == 3) n_c[3] = 1;
-                        if (pack_tail && c == 4) { r0[4] = 7; n_c[4] = 2; }
+                        if ((pack_tail || solo) && c == 3) n_c[3] = 1;
+                        if ((pack_tail || solo) && c == 4) { r0[4] = 7; n_c[4] = nn - 7; }
                         sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                         tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                     }
@@ -2876,6 +2908,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         // Charge each additional round at cohort zero. Cohort
                         // one may finish the round that consumed the last credit.
                         if (remaining && c == 0 && *remaining == 0) cont = false;
+                        // The last prompt step has sampled but has not emitted.
+                        // Drain all four slots, then decode in ordinary pairs.
+                        if (solo && !need[7]->input_left) cont = false;
                         if (!cont) draining = true;
                         // The caller already emitted each continuing stream's first token.
                         // Even a drain must finish that step exactly once. Later predictions
@@ -3020,6 +3055,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         };
         // A GEN line into a free conversation, read now or queued in read_line.
         const auto admit = [&](const std::string& ln, bool guest = false, Act** window = nullptr) {
+            follow_at17 = -1;
+            follow_done17 = false;
             const bool geni = ln.rfind("GENI ", 0) == 0;
             auto a = std::make_unique<Act>();
             Req& r = a->r;
@@ -3101,20 +3138,6 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         bool quit = false;
         bool staging_lines = false;
         bool turn_queued = false;   // (one turn in the queue at a time: each queues the next as it ends)
-        const auto admit_waiting = [&] {
-            if (!quit) retire_waiting17();
-            // Prompt workers and checkpoint selection only see full contexts.
-            // A long read with a live compact row is not admitted: the read
-            // paths size their work by acts.size() against nseq (collecting,
-            // saturation) and their decode callbacks split cohorts without
-            // the compact rows. It waits until the compact rows end.
-            if (short_live) return;
-            while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
-                const std::string g = waiting.front();
-                waiting.pop_front();
-                admit(g);
-            }
-        };
         // After the ordinary pipe drains, accept queued, bounded text rows
         // into free extra rows, in FIFO order (the first unsuitable line
         // stops it). At most `extra` such admissions until a full context is
@@ -3123,7 +3146,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // pipe first. No prompt worker, checkpoint, shared prefix or slot
         // spill belongs to an extra row. Its input advances along with the
         // other answers.
-        const auto admit_short = [&] {
+        const auto admit_short = [&](bool follow = false) {
             if (!short17 || quit || short_granted >= extra || waiting.empty() || staging_lines ||
                 !read_line.empty() || !m.can_pipe_multi() ||
                 lines_posted.load(std::memory_order_acquire) != lines_taken) return;
@@ -3140,13 +3163,14 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             }
             // LATE17: the released full context stays free for the next long
             // line. Meanwhile a queue of compact candidates only may use an
-            // idle extra row, once per opening (the first row still needs
-            // all nseq full contexts).
+            // idle extra row once per opening. Only admit_waiting can
+            // spend a fresh follow-up credit with no live compact row.
             const bool late = longs != (size_t) nseq;
-            if (late && !(late_open17 && short_live > 0 && short_live < extra && waiting.size() <= (size_t) nseq &&
+            if (follow && (!follow17 || longs != 7 || short_live || waiting.size() != 1)) return;
+            if (late && !follow && !(late_open17 && short_live > 0 && short_live < extra && waiting.size() <= (size_t) nseq &&
                           std::all_of(waiting.begin(), waiting.end(), short_line))) return;
             const int home = m.seq_bound();
-            while (short_granted < extra && (!late || late_open17) && !waiting.empty() && short_line(waiting.front())) {
+            while (short_granted < extra && (!late || late_open17 || follow) && !waiting.empty() && short_line(waiting.front())) {
                 const int i = (int) (std::find(busy.begin(), busy.end(), 0) - busy.begin());
                 if (i >= extra) break;
                 auto a = std::make_unique<Act>();
@@ -3179,6 +3203,31 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 ++short_live;
                 ++short_granted;
                 if (late) late_open17 = false;
+                if (follow) {
+                    follow_live17 = true;
+                    break;
+                }
+            }
+        };
+        const auto admit_waiting = [&] {
+            const bool single = follow_at17 >= 0 && waiting.size() == 1;
+            if (!quit) retire_waiting17();
+            if (follow_at17 >= 0) {
+                // Consume before retry, STOP, fallback or any ordinary admission.
+                const bool recent = busy_n >= follow_at17 && busy_n - follow_at17 < 7 * 16;
+                follow_at17 = -1;
+                if (single && recent && !short_live && !in.stop_all.load()) admit_short(true);
+            }
+            // Prompt workers and checkpoint selection only see full contexts.
+            // A long read with a live compact row is not admitted: the read
+            // paths size their work by acts.size() against nseq (collecting,
+            // saturation) and their decode callbacks split cohorts without
+            // the compact rows. It waits until the compact rows end.
+            if (short_live) return;
+            while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
+                const std::string g = waiting.front();
+                waiting.pop_front();
+                admit(g);
             }
         };
         // the next prompt in line reads a piece (its first token picked once it is all read), then goes to the back.
