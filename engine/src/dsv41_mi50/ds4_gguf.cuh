@@ -70,6 +70,8 @@ bool prepare(cudaStream_t s);
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo);
+// On success with launched=false the input is unchanged and the caller uses finish + mv.
+bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched);
 #endif
 /// The columns [c0, c0 + nc) of such a matrix: its rows c0 .. c0 + nc - 1, a contiguous range.
 x3::Mat view(const x3::Mat& m, int c0, int nc);

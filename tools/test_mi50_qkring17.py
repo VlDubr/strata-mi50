@@ -141,6 +141,7 @@ bool run(int T, int nrow, bool spec_win, int ratio, std::string mode) {
         return true;
     };
     Finish* pending = nullptr;
+    bool wqb_ready = false;
     @LAYER@
     if (ring_ready) {
         assert(actual.q == d.q && actual.kvr == d.kvr && actual.ext == d.ext);

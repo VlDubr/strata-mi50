@@ -18025,7 +18025,18 @@ struct Model::Impl {
         Finish fq;
         fq.w = l.q_norm;
         fq.eps = g.eps;
-        finish(d.qr, T, g.q_lora, g.q_lora, fq, s);
+        bool wqb_ready = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if ((T == 1 || T == 2) && pk.gguf && !g.glm5 && !dump_s && !l.mtp && nm == 1 && D == 5120 &&
+            H == 4 && NHL == 64 && HD == 512 && g.q_lora == 1280 && qopt17_enabled(d.id)) {
+            const auto wqb = job(l.wq_b, d.qr, d.q, T, g.q_lora, HQ);
+            if (!gg::try_qopt17(wqb, s, d.id, d.qr, fq, wqb_ready)) {
+                err = "qopt17 wq_b failed";
+                return false;
+            }
+        }
+#endif
+        if (!wqb_ready) finish(d.qr, T, g.q_lora, g.q_lora, fq, s);
         dump_sub(d, "qr", l.il, p0, T, d.qr, (size_t) T * g.q_lora * 4);
         Finish* pending = nullptr;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
@@ -18054,7 +18065,7 @@ struct Model::Impl {
             }
         bool ring_ready = false;
         if (NHL > 0) {
-            if (!mv(d, {job(l.wq_b, d.qr, d.q, T, g.q_lora, HQ)}, err)) return false;
+            if (!wqb_ready && !mv(d, {job(l.wq_b, d.qr, d.q, T, g.q_lora, HQ)}, err)) return false;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
             // One launch must own the complete ext layout. A per-run loop
             // reuses ext for each sequence, so only its singleton is safe.

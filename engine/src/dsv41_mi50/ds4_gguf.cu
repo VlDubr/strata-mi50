@@ -1365,6 +1365,44 @@ x3::Mat view(const x3::Mat& m, int c0, int nc) {
     return v;
 }
 
+static void iq_job(iq::MvJob& b, const x3::MvJob& q, const int8_t* xq, const float* xd, const int16_t* xs) {
+    const x3::Mat& m = *q.m;
+    b.w = (const uint8_t*) m.raw;
+    b.ld = row_stride(m);
+    b.type = m.K;
+    b.k = m.k;
+    b.n = m.n;
+    b.ncol = q.ncol;
+    b.xq = xq;
+    b.xd = xd;
+    b.xs = xs;
+    b.y = q.y;
+    b.ycs = q.y_cs;
+    b.bias = q.bias;
+    b.alpha = q.alpha;
+}
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched) {
+    launched = false;
+    if (!qr || !q.m || !q.y || q.xf != qr || q.xf_cs != 1280 || q.y_cs != 32768 ||
+        (q.ncol != 1 && q.ncol != 2) || q.m->fmt != kFmtGG || q.m->K != iq::kQ5_K ||
+        q.m->k != 1280 || q.m->n != 32768 || !q.m->raw || !qopt17_enabled(id)) return true;
+    Scratch* sc = scratch(s);
+    if (!sc || !qopt17(id, qr, q.ncol, fq, sc->mq, sc->md, sc->ms, s)) return true;
+    // The fused producer has changed qr. Never normalize it again,
+    // including on failure of the original low-bit GEMV.
+    launched = true;
+    iq::MvJob b;
+    iq_job(b, q, sc->mq, sc->md, sc->ms);
+    if (!iq::mv(&b, 1, s)) {
+        fail("qopt17: wq_b GEMV not covered");
+        return false;
+    }
+    return true;
+}
+#endif
+
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     return mv_woa17(jobs, n, s, -1, nullptr, nullptr);
@@ -1415,20 +1453,7 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
             const bool need_sums = (m.K == iq::kQ5_K || m.K == iq::kQ4_K || m.K == iq::kQ2_K);
             const int qi = quant_add(QI, q.xf, q.ncol > 1 ? q.xf_cs : (size_t) m.k, q.ncol, m.k, sc->mq + at, sc->md + at / 32,
                                      need_sums ? sc->ms + (at / 32) * 2 : nullptr);
-            iq::MvJob& b = IJ[nij++];
-            b.w = (const uint8_t*) m.raw;
-            b.ld = row_stride(m);
-            b.type = m.K;
-            b.k = m.k;
-            b.n = m.n;
-            b.ncol = q.ncol;
-            b.xq = QI.q[qi];
-            b.xd = QI.d[qi];
-            b.xs = need_sums ? QI.s[qi] : nullptr;
-            b.y = q.y;
-            b.ycs = q.y_cs;
-            b.bias = q.bias;
-            b.alpha = q.alpha;
+            iq_job(IJ[nij++], q, QI.q[qi], QI.d[qi], need_sums ? QI.s[qi] : nullptr);
             continue;
         }
         const int f = m.fmt == kFmtMXFP4 ? 1 : m.fmt == kFmtQ8_0 ? 2 : 0;
