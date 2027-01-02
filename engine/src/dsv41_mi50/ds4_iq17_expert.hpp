@@ -27,13 +27,18 @@ static bool enabled() {
 
 // ---- Q3_K down: ds4_expert13.inc down16<NE> (16 lanes a row, nine blocks, the two interleaved FMA chains) with the
 // weight loads of D blocks ahead, issued before the staging of the activations and its barrier
-template <int NE, int D>
+template <int NE, int D, bool Direct = false>
 __global__ void __launch_bounds__(256) down17(const Args a) {
     constexpr int NT = 256, blocks = kFf / 256, subblocks = kFf / 32;
     static_assert(blocks == 9 && D >= 1 && D <= blocks);
     const uint8_t* blob;
-    int m0, m1;
-    if (!group(a, blockIdx.y, blob, m0, m1)) return;
+    int m0, m1, first, second;
+    if constexpr (Direct) {
+        static_assert(NE == 2);
+        if (!plan_pair17(a.plan_ptr, blockIdx.y, blob, first, second)) return;
+        m0 = 0;
+        m1 = 1 + (second >= 0);
+    } else if (!group(a, blockIdx.y, blob, m0, m1)) return;
     const int tid = threadIdx.x, row = blockIdx.x * (NT / 16) + (tid >> 4);
     const int lane = tid & 15, half_id = (lane >> 2) & 1;
     const int ib = ((lane >> 1) & 4) + (lane & 3);
@@ -60,7 +65,7 @@ __global__ void __launch_bounds__(256) down17(const Args a) {
         float even[NE] = {}, odd[NE] = {};
 #pragma unroll
         for (int i = 0; i < NE; ++i)
-            e[i] = m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i;
+            e[i] = Direct ? (i ? second : first) : (m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i);
         Wt ring[D];
 #pragma unroll
         for (int j = 0; j < D; ++j) ring[j] = fetch(j);

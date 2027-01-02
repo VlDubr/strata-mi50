@@ -3,6 +3,7 @@
 // src/ds4/ds4_gguf.cu - a GGUF's BF16 matrices and MXFP4 experts on the device (see ds4_gguf.cuh).
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
 #include "ds4_gguf.cuh"
+#include "strata/dsv41/moe_win.hpp"
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_kernels.cuh"
 #endif
@@ -1755,7 +1756,8 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
     check("moe_down");
 }
 
-bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
+bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post,
+                 const strata::dsv41k::glmf::MoeWin* pending) {
     if (post) post->applied = false;
     if (a.T < 1 || a.T > kMaxEnt || !mx_geometry("win_experts", a.k, a.n_embd, a.n_ff) || a.h == nullptr ||
         a.part == nullptr || a.out == nullptr) {
@@ -1793,6 +1795,13 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
         ia.hq = sc->hq;
         ia.hd = sc->hd;
     }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    const bool direct = pending && !mx && a.plan_ptr && a.T == 2 && !iq_q8k() && iq::use_win17(ia, a.T, a.k);
+    if (direct) ia.plan_ptr = a.plan_ptr;
+#else
+    constexpr bool direct = false;
+#endif
+    if (pending && !direct) strata::dsv41k::glmf::moe_win_group(*pending, s);
     if (mx) q8_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
     else iq_act_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
     if (mx) {
@@ -1802,6 +1811,10 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
                                                 a.lay.trellis, a.n_embd, a.n_ff, a.limit, sc->xq, sc->xd, a.h, groups))
 #endif
             launch_groups<GateUpK>(m, a.n_ff, groups, a.T, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    } else if (direct) {
+        iq::win17_gate(ia, s);
+#endif
     } else {
         iq::gate_up(ia, groups, a.T, s);
     }
@@ -1814,6 +1827,10 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post) {
                                                 a.lay.trellis, a.n_embd, a.n_ff, sc->hq, sc->hd, a.part, groups))
 #endif
             launch_groups<DownK>(m, a.n_embd, groups, a.T, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    } else if (direct) {
+        iq::win17_down(ia, s);
+#endif
     } else {
         iq::down(ia, groups, a.T, s);
     }

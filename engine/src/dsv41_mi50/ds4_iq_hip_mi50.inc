@@ -91,11 +91,39 @@ __device__ __forceinline__ float reduce_gate(float v) {
     return v;
 }
 
-template <int T, int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true, bool Select = false>
+// Two rows of five picks with stride eight. Pair the first occurrence of a
+// nonzero blob in each row. Further copies in either row compute their own
+// entry, even for a repeated routing winner. Never read a padding entry.
+__device__ __forceinline__ bool plan_pair17(const unsigned long long* plan, int group_id,
+                                           const uint8_t*& blob, int& first, int& second) {
+    const int base = group_id < 5 ? 0 : 8;
+    first = group_id + (group_id < 5 ? 0 : 3);
+    const auto addr = plan[first];
+    if (!addr) return false;
+    blob = (const uint8_t*) addr;
+    second = -1;
+#pragma unroll
+    for (int j = 4; j >= 0; --j) {
+        const int e = (base ^ 8) + j;
+        if (plan[e] == addr) second = e;
+    }
+    if (second < 0) return true;
+#pragma unroll
+    for (int j = 0; j < 4; ++j)
+        if (base + j < first && plan[base + j] == addr) second = -1;
+    return base == 0 || second < 0;
+}
+
+template <int T, int NE, int NT = kThreads, int Unroll = 1, bool Barrier = true, bool Select = false, bool Direct = false>
 __global__ void __launch_bounds__(NT) gate(const Args a) {
     const uint8_t* blob;
-    int m0, m1;
-    if (!group(a, blockIdx.y, blob, m0, m1)) return;
+    int m0, m1, first, second;
+    if constexpr (Direct) {
+        static_assert(NE == 2);
+        if (!plan_pair17(a.plan_ptr, blockIdx.y, blob, first, second)) return;
+        m0 = 0;
+        m1 = 1 + (second >= 0);
+    } else if (!group(a, blockIdx.y, blob, m0, m1)) return;
     __shared__ __align__(16) uint32_t tab[Ty<T>::TAB];
     __shared__ uint2 signs[128];
     if constexpr (Select) {
@@ -118,7 +146,7 @@ __global__ void __launch_bounds__(NT) gate(const Args a) {
         float ag[NE] = {}, au[NE] = {};
 #pragma unroll
         for (int i = 0; i < NE; ++i)
-            e[i] = m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i;
+            e[i] = Direct ? (i ? second : first) : (m + i < m1 && a.grp_ptr ? a.grp_ent[m + i] : m + i);
 #pragma unroll Unroll
         for (int j = 0; j < kDim / (32 * 32); ++j) {
             const int blk = (lane >> 3) + 4 * j, kb = lane + 32 * j;
@@ -134,7 +162,7 @@ __global__ void __launch_bounds__(NT) gate(const Args a) {
 #pragma unroll
             for (int i = 0; i < NE; ++i) {
                 if (m + i >= m1) continue;
-                const int xr = a.grp_ptr ? e[i] >> 3 : 0;
+                const int xr = (Direct || a.grp_ptr) ? (e[i] >> 3) : 0;
                 const int p = xr * (kDim / 32) + kb;
                 const int4* x = (const int4*) (a.xq + p * 32);
                 lo[i] = x[0];

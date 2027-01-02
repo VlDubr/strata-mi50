@@ -71,6 +71,14 @@ bool gate_up(const Args& a, int groups, int ne_max, cudaStream_t s);
 /// grid (n_embd / 8, groups): part of every entry.
 bool down(const Args& a, int groups, int ne_max, cudaStream_t s);
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// For two five-pick rows, both products can read the original plan instead of
+// materializing the list of groups. Check both products before skipping it.
+bool use_win17(const Args& a, int rows, int picks);
+void win17_gate(const Args& a, cudaStream_t s);
+void win17_down(const Args& a, cudaStream_t s);
+#endif
+
 /// The prompt path's expert sets (ds4_gguf.cu's SetK): expert i's blob at wbase + i stride owns the sorted rows
 /// [bounds[i], bounds[i + 1]) (local row = sorted row - row0); gate / up: h16[local] = F16 swiglu over x[idx[local]]
 /// (F32 rows, ldx); down: y[local] = down(h16[local]) (F16 rows in, ldx; F32 out, ldo).  A set's experts of at most 16

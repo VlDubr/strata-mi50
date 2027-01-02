@@ -1787,6 +1787,33 @@ const char* name(int t) {
     }
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool use_win17(const Args& a, int rows, int picks) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_WIN17");
+        return v && v[0] == '1' && !v[1];
+    }();
+    return enabled && rows == 2 && picks == 5 &&
+           (a.tg == kIQ2_XXS || a.tg == kIQ2_XS) && a.td == kQ3_K &&
+           a.n_embd == mi50_iq::kDim && a.n_ff == mi50_iq::kFf &&
+           win_ne_cap() != 1 && mi50_iq::expert13() && mi50_iq17::enabled() &&
+           mi50_decode(2) && mi50_decode(1);
+}
+
+void win17_gate(const Args& a, cudaStream_t s) {
+    if (a.tg == kIQ2_XS)
+        strata_ds4_launch(mi50_iq::gate<kIQ2_XS, 2, 512, 1, false, true, true>,
+                          dim3(mi50_iq::kFf / 16, 10), 512, 0, s, a);
+    else
+        strata_ds4_launch(mi50_iq::gate<kIQ2_XXS, 2, 256, 1, false, true, true>,
+                          dim3(mi50_iq::kFf / 8, 10), 256, 0, s, a);
+}
+
+void win17_down(const Args& a, cudaStream_t s) {
+    strata_ds4_launch(mi50_iq17::down17<2, 1, true>, dim3(mi50_iq::kDim / 16, 10), 256, 0, s, a);
+}
+#endif
+
 bool gate_up(const Args& a, int groups, int ne_max, cudaStream_t s) {
 #if defined(STRATA_METAL)
     // gate_up_kernel on the Metal dispatch (the prompt / window path's expert GEMM); the launch below is the fallback
