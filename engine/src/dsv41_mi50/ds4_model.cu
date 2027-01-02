@@ -906,6 +906,7 @@ struct Chunk {
     cudaEvent_t bounds_ready = nullptr;
     bool bounds_blocking17 = false;
     bool bounds_idle17 = false;
+    int bounds_idle_rows17 = 768;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool evict17 = false;
     uint64_t evictions17 = 0;
@@ -4217,11 +4218,14 @@ struct Model::Impl {
                         unsigned flags = cudaEventDisableTiming;
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
                         const char* mode = std::getenv("DS4_MI50_SUBMIT17");
-                        if (mode && !std::strcmp(mode, "3")) {
+                        if (mode && (!std::strcmp(mode, "3") || !std::strcmp(mode, "4"))) {
                             cudaDeviceProp prop{};
                             CK(cudaGetDeviceProperties(&prop, devs[di].id));
                             cp->bounds_idle17 = prop.warpSize == 64 && !std::strncmp(prop.gcnArchName, "gfx906", 6) &&
                                                 (!prop.gcnArchName[6] || prop.gcnArchName[6] == ':');
+                            // Equal splits of 4K to 16K rows at the 768 cap
+                            // typically give 683 or 745 rows on each stage.
+                            if (cp->bounds_idle17 && mode[0] == '4') cp->bounds_idle_rows17 = 512;
                         }
                         cp->bounds_blocking17 = cp->bounds_idle17 || (mode && !std::strcmp(mode, "2"));
                         if (cp->bounds_blocking17) flags |= cudaEventBlockingSync;
@@ -14121,7 +14125,7 @@ struct Model::Impl {
                     // flow_pump loop can enter, nothing can make it runnable here.
                     const size_t end = c.base + c.items.size();
                     if (c.n_read == end && (c.n_dma == end || c.n_dma >= c.n_comp + (size_t) c.ring_n)) {
-                        if (c.bounds_idle17 && T >= 768 && c.bounds_ready) {
+                        if (c.bounds_idle17 && T >= c.bounds_idle_rows17 && c.bounds_ready) {
                             // HIP can spin even on a blocking event. Retain the
                             // final synchronization after the event becomes ready.
                             std::this_thread::sleep_for(std::chrono::microseconds(100));

@@ -117,7 +117,7 @@ struct Fake {
         auto fake_sleep = [&](std::chrono::microseconds delay) {
             const size_t end = c.base + c.items.size();
             assert(delay.count() >= 50 && delay.count() <= 150);
-            assert(c.flow && c.bounds_ready && c.bounds_idle17 && T >= 768);
+            assert(c.flow && c.bounds_ready && c.bounds_idle17 && T >= c.bounds_idle_rows17);
             assert(c.n_read == end && (c.n_dma == end || c.n_dma >= c.n_comp + (size_t)c.ring_n));
             assert(!events && !streams && polls <= pending);
             ++sleeps;
@@ -143,7 +143,8 @@ struct Fake {
 };
 
 int main(int argc, char** argv) {
-    assert(argc == 4);
+    assert(argc == 5);
+    const int min_rows = std::atoi(argv[4]);
     const bool idle_mode = std::atoi(argv[3]) != 0;
     const bool blocking = std::atoi(argv[1]) != 0;
     const bool enabled = std::atoi(argv[2]) != 0;
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
         assert(f.flags == (overlap ? (block ? 3u : 2u) : 0u));
         assert(c.bounds_blocking17 == block);
         assert(c.bounds_idle17 == (idle_mode && overlap));
+        assert(c.bounds_idle_rows17 == (idle_mode && overlap ? min_rows : 768));
         assert(f.probes == int(idle_mode && overlap));
         const bool poll = enabled && flow;
         const bool idle = read == count && (dma == count || dma == ring);
@@ -211,7 +213,7 @@ int main(int argc, char** argv) {
         assert(err == (enabled ? "read" : ""));
         assert(f.pumps == int(enabled) && f.streams + f.events == int(!enabled));
     }
-    for (int rows : {1, 2, 64, 767, 768, 3072}) {
+    for (int rows : {1, 2, 64, 511, 512, 681, 683, 745, 767, 768, 3072}) {
         for (bool busy : {false,true}) for (bool stall : {false,true}) {
             Fake f; Chunk c; std::string err;
             assert(f.setup(&c,err));
@@ -220,7 +222,7 @@ int main(int argc, char** argv) {
             f.pending = 7;
             assert(f.wait(c,err,rows));
             int work = !enabled ? 0 : !blocking ? 7 : !busy ? 0 : stall ? 7 : 1;
-            int sleeps = enabled && idle_mode && rows >= 768 ? 7 - work : 0;
+            int sleeps = enabled && idle_mode && rows >= min_rows ? 7 - work : 0;
             assert(f.sleeps == sleeps && f.pumps == work);
             assert(f.polls == (enabled ? 1 + work + sleeps : 0));
             assert(f.events == 1 && !f.streams);
@@ -257,6 +259,7 @@ int main(int argc, char** argv) {
         bool supported = warp == 64 && (!std::strcmp(arch,"gfx906") || !std::strcmp(arch,"gfx906:foo"));
         assert(f.setup(&c,err));
         assert(c.bounds_idle17 == (idle_mode && supported));
+        assert(c.bounds_idle_rows17 == (idle_mode && supported ? min_rows : 768));
         assert(c.bounds_blocking17 == (blocking && (!idle_mode || supported)));
         assert(f.wait(c,err));
         assert(f.sleeps == (enabled && idle_mode && supported ? 3 : 0));
@@ -291,7 +294,8 @@ class Submit17Test(unittest.TestCase):
                 with self.subTest(defines=defines):
                     subprocess.run([CXX, *flags, *defines, "-x", "c++", "-", "-o", str(binary)],
                                    input=harness(), text=True, check=True)
-                    for mode in (None, "", "0", "1", "2", "3", "02", "2x", "2 ", " 2", "03", "3x", "3 ", " 3"):
+                    for mode in (None, "", "0", "1", "2", "3", "4", "02", "2x", "2 ", " 2", "03", "3x", "3 ", " 3",
+                                 "04", "4x", "4 ", " 4", "5"):
                         for pump in (None, "0", "1"):
                             env = dict(os.environ)
                             for key, value in (("DS4_MI50_SUBMIT17", mode), ("DS4_FLOW_PUMP_WAIT", pump)):
@@ -299,9 +303,10 @@ class Submit17Test(unittest.TestCase):
                                     env.pop(key, None)
                                 else:
                                     env[key] = value
-                            idle = "-DTEST_SUPPORTED" in defines and mode == "3"
-                            block = "-DTEST_SUPPORTED" in defines and mode in ("2", "3")
-                            subprocess.run([str(binary), str(int(block)), str(int(pump != "0")), str(int(idle))],
+                            idle = "-DTEST_SUPPORTED" in defines and mode in ("3", "4")
+                            block = "-DTEST_SUPPORTED" in defines and mode in ("2", "3", "4")
+                            rows = "512" if idle and mode == "4" else "768"
+                            subprocess.run([str(binary), str(int(block)), str(int(pump != "0")), str(int(idle)), rows],
                                            cwd=tmp, timeout=10, check=True, env=env)
 
 
