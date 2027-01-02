@@ -240,6 +240,9 @@ struct RingMulti {
 void ring_to_ext_multi(const RingMulti& rm, uint16_t* ext, int n, int T, int d, cudaStream_t s);
 void ext_to_ring_multi(const uint16_t* ext, const RingMulti& rm, int n, int T, int d, cudaStream_t s);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool swig17_enabled(int id);
+bool swig17(int id, const float* g, const float* u, int t, float lim, float* h,
+            int8_t* q, float* d, int16_t* sums, cudaStream_t s);
 bool qopt17_enabled(int id);
 bool qopt17(int id, float* x, int t, const Finish& f, int8_t* q, float* d, int16_t* sums, cudaStream_t s);
 bool woa17_enabled(int id);

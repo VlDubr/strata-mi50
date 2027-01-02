@@ -1573,6 +1573,27 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
     return true;
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool try_swig17(const x3::MvJob& q, cudaStream_t s, int id, const float* gate, const float* up,
+                float lim, float* sh, bool& launched) {
+    launched = false;
+    if (!sh || !q.m || !q.y || q.xf != sh || q.xf_cs != 2304 || q.y_cs != 5120 ||
+        (q.ncol != 1 && q.ncol != 2) || q.m->fmt != kFmtGG || q.m->K != iq::kQ5_K ||
+        q.m->k != 2304 || q.m->n != 5120 || !q.m->raw || !swig17_enabled(id)) return true;
+    Scratch* sc = scratch(s);
+    if (!sc || !swig17(id, gate, up, q.ncol, lim, sh, sc->mq, sc->md, sc->ms, s)) return true;
+    launched = true;
+    iq::MvJob b;
+    iq_job(b, q, sc->mq, sc->md, sc->ms);
+    if (!iq::mv(&b, 1, s)) {
+        fail("swig17: shared w2 GEMV not covered");
+        return false;
+    }
+    check("mv");
+    return true;
+}
+#endif
+
 void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
 #if defined(STRATA_METAL)
     if (!bf16 && m.raw != nullptr) {   // the prompt chunk's dense matrices: F16 rows for the MPP GEMM

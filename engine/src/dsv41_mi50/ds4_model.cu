@@ -18203,8 +18203,21 @@ struct Model::Impl {
                           na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u,
                           T == 1 || d.fuse_publish == 2 ? d.fuse_publish : 0);
             if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
-            swiglu(d.sg, d.su, T * FF, g.lim, d.sh, s);
-            if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;
+            bool shared_ready17 = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if ((T == 1 || T == 2) && pk.gguf && !g.glm5 && !dump_s && !l.mtp && nm == 1 &&
+                D == 5120 && H == 4 && FF == 2304 && swig17_enabled(d.id)) {
+                const auto down = job(l.s2, d.sh, d.sh_out, T, FF, D);
+                if (!gg::try_swig17(down, s, d.id, d.sg, d.su, g.lim, d.sh, shared_ready17)) {
+                    err = "swig17 shared w2 failed";
+                    return false;
+                }
+            }
+#endif
+            if (!shared_ready17) {
+                swiglu(d.sg, d.su, T * FF, g.lim, d.sh, s);
+                if (!mv(d, {job(l.s2, d.sh, d.sh_out, T, FF, D)}, err)) return false;
+            }
             prof_mark(d, 2);
             const x3::ExpertLayout& lay = nm > 1 ? l.hlay : l.lay;
             gg::HCPost post{d.h, d.f_post, d.f_comb, d.h2};
