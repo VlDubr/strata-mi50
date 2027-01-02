@@ -399,6 +399,8 @@ struct Model {
     G g;
     Layer l;
     bool eg_compact = false;
+    int yoco = -1;
+    int yoco_layer() const { return yoco; }
     std::vector<uint8_t> eg_fmt{0, 1};
     std::vector<std::unique_ptr<uint8_t[]>> blocks;
     uint8_t* host[2] = {nullptr, nullptr};
@@ -608,6 +610,9 @@ void projected_parity() {
     test(512,73,"1",true,0,true,0);
     test(512,73,"1",true,1,true,0);
     test(512,73,"1",true,2,false,0);
+    m.yoco = 1;
+    test(512,73,"1",true,2,true,0);
+    m.yoco = -1;
     test(512,512,"1",true,2,true,0);
     test(768,513,"1",true,2,true,0);
     test(767,55,"1",true,2,true,0);

@@ -13579,7 +13579,9 @@ struct Model::Impl {
             // The read-ahead worker handed off this host slot and will wait on eg_ev
             // before filling it again. The row maps fit in IQ4_NL's unused scale area.
             const char* compact = std::getenv("DS4_MI50_EGUNIQUE17");
-            const int projected = slab17 && eg_compact && compact && !std::strcmp(compact, "1") && eg_fmt[(size_t) l.eg] == 2
+            // A YOCO split can submit two transfers from one host slot. Leave it immutable.
+            const int projected = slab17 && eg_compact && compact && !std::strcmp(compact, "1") &&
+                                  eg_fmt[(size_t) l.eg] == 2 && yoco_layer() < 0
                 ? strata::ds4::eg_unique17(host, T, per) : 0;
             if (projected && std::getenv("DS4_FLOW_STATS"))
                 std::fprintf(stderr, "ds4 egunique17 gpu=%d layer=%d rows=%d projected=%d\n", d.id, l.il, T, projected);
