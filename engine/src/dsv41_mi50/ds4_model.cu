@@ -2581,7 +2581,7 @@ struct Model::Impl {
     // columns (outputs: a range of its rows) or of its rows (inputs: a range of each row, whole Q8_0 blocks) - a
     // standalone [n][k] matrix
     bool mat_bf16(Dev& d, const std::string& pre, const Tensor& t, x3::Mat& m, std::string& err, size_t* acct, int part,
-                  int np, bool cols) {
+                  int np, bool cols, bool q8v17r = false) {
         const bool q8 = t.dtype == "Q8_0";
         // a ggml K-quant dense matrix (Q4_K / Q5_K / Q6_K: 256 values a block; the GEMV path of ds4_iq)
         const int ggt = (t.dtype == "Q4_K" || t.dtype == "Q5_K" || t.dtype == "Q6_K") ? gg_type_of(t.dtype) : -1;
@@ -2621,10 +2621,27 @@ struct Model::Impl {
         }
         uint8_t* dp = nullptr;
         if (!dalloc(d, dp, w.size(), err, acct)) return false;
+        bool packed_q8v17r = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (q8v17r && q8 && np == 1 && ((uintptr_t) dp & 15u) == 0) {
+            if (!gg::pack_q8v17r(w.data(), w.size(), n, k, bytes_of((size_t) k))) {
+                err = pre + ": failed to pack MI50 q8v17r layout";
+                return false;
+            }
+            packed_q8v17r = true;
+        }
+#else
+        (void) q8v17r;
+#endif
         cudaSetDevice(d.id);
         CK(cudaMemcpy(dp, w.data(), w.size(), cudaMemcpyHostToDevice));
         m = x3::Mat{};
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        m.fmt = packed_q8v17r ? gg::kFmtQ8v17r : (q8 ? gg::kFmtQ8_0 : gg::kFmtBF16);
+#else
+        (void) packed_q8v17r;
         m.fmt = q8 ? gg::kFmtQ8_0 : gg::kFmtBF16;
+#endif
         m.raw = dp;
         m.k = k;
         m.n = n;
@@ -2646,9 +2663,9 @@ struct Model::Impl {
     // (rot: split128's - an EXL3 matrix's uneven 128-block shares going round the members; a GGUF's BF16 / Q8_0 matrix
     // splits evenly, its groups only as wide as that goes)
     bool mat(Dev& d, const std::string& pre, x3::Mat& m, std::string& err, size_t* acct, int part = 0, int np = 1,
-             bool cols = true, int rot = 0) {
+             bool cols = true, int rot = 0, bool q8v17r = false) {
         if (const Tensor* tw = pk.get(pre + ".weight"); tw != nullptr && (tw->dtype == "BF16" || tw->dtype == "Q8_0" || tw->dtype == "Q4_K" || tw->dtype == "Q5_K" || tw->dtype == "Q6_K"))
-            return mat_bf16(d, pre, *tw, m, err, acct, part, np, cols);
+            return mat_bf16(d, pre, *tw, m, err, acct, part, np, cols, q8v17r);
         const Tensor* tr = pk.get(pre + ".trellis");
         const Tensor* su = pk.get(pre + ".suh");
         const Tensor* sv = pk.get(pre + ".svh");
@@ -7006,9 +7023,21 @@ struct Model::Impl {
                 if (!glm5_load_layer(d, l, err, acct)) return false;
                 continue;
             }
-            bool ok = mat(d, A + "wq_a", l.wq_a, err, acct) &&
+            bool use_q8v17r = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (pk.gguf && nm == 1 && !l.mtp && l.ahn == 64 && g.hd == 512 && g.q_lora == 1280 &&
+                g.nl == 40 && g.dim == 5120 && gg::q8v17r_enabled()) {
+                const Tensor* tq = pk.get(A + "wq_a.weight");
+                const Tensor* tk = pk.get(A + "wkv.weight");
+                use_q8v17r = tq != nullptr && tk != nullptr && tq->dtype == "Q8_0" && tk->dtype == "Q8_0" &&
+                             tq->shape.size() == 2 && tk->shape.size() == 2 &&
+                             tq->shape[0] == 1280 && tq->shape[1] == 5120 && tq->bytes == 1280u * 5440u &&
+                             tk->shape[0] == 512 && tk->shape[1] == 5120 && tk->bytes == 512u * 5440u;
+            }
+#endif
+            bool ok = mat(d, A + "wq_a", l.wq_a, err, acct, 0, 1, true, 0, use_q8v17r) &&
                       (l.ahn == 0 || mat(d, A + "wq_b", l.wq_b, err, acct, ha, na, true)) &&
-                      mat(d, A + "wkv", l.wkv, err, acct) &&
+                      mat(d, A + "wkv", l.wkv, err, acct, 0, 1, true, 0, use_q8v17r) &&
                       (l.ahn == 0 || mat(d, A + "wo_b", l.wo_b, err, acct, ha, na, false)) &&
                       f32(d, A + "q_norm.weight", l.q_norm, err, acct, (size_t) g.q_lora) &&
                       f32(d, A + "kv_norm.weight", l.kv_norm, err, acct, (size_t) g.hd) &&
@@ -7028,6 +7057,13 @@ struct Model::Impl {
                       mat(d, P + "ffn.shared_experts.w3", l.s3, err, acct, mi, nm, true, l.il % nm);
             if (!ok) return false;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (use_q8v17r && (l.wq_a.fmt != gg::kFmtQ8v17r || l.wkv.fmt != gg::kFmtQ8v17r)) {
+                err = "q8v17r: incomplete device layout";
+                return false;
+            }
+            if (!l.mtp && std::getenv("DS4_FLOW_STATS") && std::getenv("DS4_MI50_Q8V17R"))
+                std::fprintf(stderr, "ds4 q8v17r gpu=%d layer=%d nm=%d packed=%d wqa_fmt=%d wkv_fmt=%d\n",
+                             d.id, l.il, nm, int(use_q8v17r), int(l.wq_a.fmt), int(l.wkv.fmt));
             if (pk.gguf && nm == 1 && !l.mtp && l.ahn == 64 && g.hd == 512 && g.q_lora == 1280 &&
                 g.nl == 40 && g.dim == 5120 && !gg::pack_wq17(l.wq_b)) {
                 err = "failed to prepare MI50 wq_b layout";

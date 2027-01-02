@@ -94,7 +94,10 @@ bool try_swig17(const x3::MvJob& q, cudaStream_t s, int id, const float* gate, c
 bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo, int t);
 // Internal device layout only. Never used as a type number in a model or a snapshot.
 constexpr int kFmtWq17 = 5;
+constexpr int kFmtQ8v17r = 6;
 bool pack_wq17(x3::Mat& m);
+bool q8v17r_enabled();
+bool pack_q8v17r(uint8_t* data, size_t bytes, int n, int k, size_t ld);
 // On success with launched=false the input is unchanged and the caller uses finish + mv.
 bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched);
 #endif

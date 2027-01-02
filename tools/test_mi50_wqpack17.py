@@ -37,7 +37,7 @@ def source():
     gem = read("ds4_gemv12.inc")
     layout = read("ds4_wqpack17.inc")
     model = read("ds4_model.cu")
-    guard = get(model, "if (pk.gguf && nm == 1 && !l.mtp && l.ahn == 64", "\n            }")
+    guard = get(model[model.index('bool ok = mat(d, A + "wq_a"'):], "if (pk.gguf && nm == 1 && !l.mtp && l.ahn == 64", "\n            }")
     low_bit = get(gg, "bool low_bit = m.fmt == kFmtGG;", "#endif")
     # Phase 0 stages all lanes. Phase 1 must not reload overwritten rows.
     loop = "for (int i = threadIdx.x; i < 440;"
@@ -60,7 +60,7 @@ def source():
         get(iq, "bool mv(const MvJob* jobs, int n, cudaStream_t s)"),
         "}",
         get(gh, "constexpr int kFmtBF16 =", ";"), get(gh, "constexpr int kFmtGG =", ";"),
-        get(gh, "constexpr int kFmtWq17 =", ";"),
+        get(gh, "constexpr int kFmtWq17 =", ";"), get(gh, "constexpr int kFmtQ8v17r =", ";"),
         "size_t row_stride(const x3::Mat& m) { assert(m.ld == 880); return m.ld; }",
         get(gg, "x3::Mat view("), get(gg, "static void iq_job("), get(gg, "bool pack_wq17("),
         QOPT, get(gg, "bool try_qopt17("),

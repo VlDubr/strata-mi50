@@ -1280,6 +1280,9 @@ bool type_on_chunk(int type) {
 namespace {
 size_t row_stride(const x3::Mat& m) {   // values (BF16) or bytes (MXFP4, Q8_0, a low-bit type) a row
     if (m.ld > 0) return (size_t) m.ld;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (m.fmt == kFmtQ8v17r) return q8_row_bytes(m.k);
+#endif
     return m.fmt == kFmtMXFP4 ? mx_row_bytes(m.k)
            : m.fmt == kFmtQ8_0 ? q8_row_bytes(m.k)
            : m.fmt == kFmtGG   ? type_row_bytes(m.K, m.k)
@@ -1306,10 +1309,38 @@ bool iq_args(const x3::ExpertLayout& lay, int n_embd, int n_ff, float limit, iq:
 }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_q8_proj.inc"
+// Keep the GEMV-only probe independent of ds4_numerics.cuh.
+namespace mi50_q8v17r {
+// Decode each 8-element output vector from its own packed half-plane.
+__global__ void expand17r(const uint8_t* w, uint16_t* dst, bool bf, int vectors) {
+    int i = blockIdx.x * 256 + threadIdx.x;
+    if (i >= vectors) return;
+    const uint8_t* tile = w + (i >> 7) * TILE;
+    int lane = (i >> 2) & 31;
+    float scale = __half2float(__ushort_as_half(((const uint16_t*) tile)[lane]));
+    uint2 q = ((const uint2*) (tile + 64))[(i & 2) * 32 + 2 * lane + (i & 1)];
+    union { uint16_t out[8]; uint4 v; } u;
+#pragma unroll
+    for (int j = 0; j < 8; j++) {
+        float f = scale * (float) (int8_t) ((j < 4 ? q.x : q.y) >> (8 * (j & 3)));
+        u.out[j] = bf ? strata::ds4::bf16_rn(f) : __half_as_ushort(__float2half_rn(f));
+    }
+    ((uint4*) dst)[i] = u.v;
+}
+
+inline bool rows(const void* raw, int n, int k, size_t ld, uint16_t* dst, bool bf16, cudaStream_t s) {
+    if (!raw || !dst || k != K || ld != L || n <= 0 || n > 1280 ||
+        (((uintptr_t) raw | (uintptr_t) dst) & 15u)) return false;
+    const int vectors = n * (K / 8);
+    const dim3 grid((unsigned) ((vectors + 255) / 256), 1);
+    strata_ds4_launch(expand17r, grid, 256, 0, s, (const uint8_t*) raw, dst, bf16, vectors);
+    return true;
+}
+}  // namespace mi50_q8v17r
 #endif
 
 template <int NC>
-void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t s) {
+void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t s, unsigned q8_packed = 0) {
     const dim3 grid((unsigned) ((max_n + kWarps - 1) / kWarps), (unsigned) nj);
     if (f == 1) {
 #if defined(STRATA_METAL)
@@ -1320,6 +1351,14 @@ void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t
         if (vec) strata_ds4_launch(mx_mv_kernel<NC, true, false>, grid, kThreads, 0, s, J);
         else strata_ds4_launch(mx_mv_kernel<NC, false, false>, grid, kThreads, 0, s, J);
     } else if (f == 2) {   // (vec here: every row 4-byte aligned, so staged)
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (q8_packed != 0u) {
+            mi50_q8v17r::launch_mv<NC>(J, nj, max_n, q8_packed, s);
+            return;
+        }
+#else
+        (void) q8_packed;
+#endif
 #if defined(STRATA_METAL)
         if (max_n > 0 && nj > 0 &&
             ::strata::dsv41::metal_host::mx_mv((const void*) &J, nj, max_n, sizeof(BfJob), 2)) return;
@@ -1346,13 +1385,13 @@ void mv_launch(int f, const BfJobs& J, int nj, int max_n, bool vec, cudaStream_t
         else strata_ds4_launch(bf16_mv_kernel<NC, false>, grid, kThreads, 0, s, J);
     }
 }
-void mv_set(int f, const BfJobs& J, int nj, int max_n, int max_c, bool vec, cudaStream_t s) {
+void mv_set(int f, const BfJobs& J, int nj, int max_n, int max_c, bool vec, cudaStream_t s, unsigned q8_packed = 0) {
     if (nj == 0) return;
-    if (max_c <= 1) mv_launch<1>(f, J, nj, max_n, vec, s);
-    else if (max_c <= 2) mv_launch<2>(f, J, nj, max_n, vec, s);
-    else if (max_c <= 4) mv_launch<4>(f, J, nj, max_n, vec, s);
-    else if (max_c <= 8) mv_launch<8>(f, J, nj, max_n, vec, s);
-    else mv_launch<16>(f, J, nj, max_n, vec, s);
+    if (max_c <= 1) mv_launch<1>(f, J, nj, max_n, vec, s, q8_packed);
+    else if (max_c <= 2) mv_launch<2>(f, J, nj, max_n, vec, s, q8_packed);
+    else if (max_c <= 4) mv_launch<4>(f, J, nj, max_n, vec, s, q8_packed);
+    else if (max_c <= 8) mv_launch<8>(f, J, nj, max_n, vec, s, q8_packed);
+    else mv_launch<16>(f, J, nj, max_n, vec, s, q8_packed);
 }
 }  // namespace
 
@@ -1361,6 +1400,10 @@ x3::Mat view(const x3::Mat& m, int c0, int nc) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if (m.fmt == kFmtWq17 && (c0 < 0 || nc <= 0 || nc > m.n || c0 > m.n - nc || ((c0 | nc) & 7))) {
         v.raw = nullptr;  // A packed view must contain complete groups of eight rows.
+        return v;
+    }
+    if (m.fmt == kFmtQ8v17r && (c0 < 0 || nc <= 0 || nc > m.n || c0 > m.n - nc)) {
+        v.raw = nullptr;
         return v;
     }
 #endif
@@ -1470,6 +1513,12 @@ bool pack_wq17(x3::Mat& m) {
     return true;
 }
 
+bool q8v17r_enabled() { return mi50_q8v17r::enabled(); }
+
+bool pack_q8v17r(uint8_t* data, size_t bytes, int n, int k, size_t ld) {
+    return mi50_q8v17r::pack(data, bytes, n, k, ld);
+}
+
 bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched) {
     launched = false;
     if (!qr || !q.m || !q.y || q.xf != qr || q.xf_cs != 1280 || q.y_cs != 32768 ||
@@ -1518,6 +1567,8 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
     BfJobs J[3] = {};   // the BF16 jobs, the MXFP4 ones, the Q8_0 ones: a launch each
     int nj[3] = {0, 0, 0}, max_n[3] = {0, 0, 0}, max_c[3] = {1, 1, 1};
     bool vec[3] = {true, true, true};
+    static_assert(x3::kMaxMvJobs <= 8 * sizeof(unsigned), "Q8 job mask overflow");
+    unsigned q8_packed = 0;
     iq::MvJob IJ[x3::kMaxMvJobs];   // the low-bit ones (ds4_iq: a launch a type)
     int nij = 0;
     QuantItems QI;   // the int8 roundings of this call's jobs, one launch (identical inputs once)
@@ -1547,8 +1598,12 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
             iq_job(IJ[nij++], q, QI.q[qi], QI.d[qi], need_sums ? QI.s[qi] : nullptr);
             continue;
         }
-        const int f = m.fmt == kFmtMXFP4 ? 1 : m.fmt == kFmtQ8_0 ? 2 : 0;
-        if ((m.fmt != kFmtBF16 && m.fmt != kFmtMXFP4 && m.fmt != kFmtQ8_0) || m.raw == nullptr || q.xf == nullptr ||
+        bool q8_pack = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        q8_pack = m.fmt == kFmtQ8v17r;
+#endif
+        const int f = m.fmt == kFmtMXFP4 ? 1 : (m.fmt == kFmtQ8_0 || q8_pack) ? 2 : 0;
+        if ((m.fmt != kFmtBF16 && m.fmt != kFmtMXFP4 && m.fmt != kFmtQ8_0 && !q8_pack) || m.raw == nullptr || q.xf == nullptr ||
             q.y == nullptr || q.ncol < 1 || q.ncol > x3::kMaxMvCols || m.k <= 0 || m.n <= 0 ||
             (f != 0 && m.k % kMxBlock != 0)) {
             std::fprintf(stderr, "ds4 gguf mv: job %d unsupported (fmt %d k %d n %d, %d activations)\n", i, m.fmt, m.k,
@@ -1581,12 +1636,29 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
             const int qi = quant_add(QI, q.xf, q.ncol > 1 ? q.xf_cs : (size_t) m.k, q.ncol, m.k, sc->mq + at, sc->md + at / 32);
             b.xq = QI.q[qi];
             b.xd = QI.d[qi];
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (q8_pack) {
+                if (m.k != mi50_q8v17r::K || b.ld != mi50_q8v17r::L || (((uintptr_t) b.w | (uintptr_t) b.xq) & 15u)) {
+                    fail("mv: invalid q8v17r job");
+                    return false;
+                }
+                q8_packed |= 1u << (nj[2] - 1);
+            }
+#endif
             vec[f] = vec[f] && b.ld % 4 == 0 && ((uintptr_t) b.w & 3u) == 0 && (m.k / 32) % 2 == 0;
         } else {
             vec[f] = vec[f] && xa && (f != 0 || (m.k % 8 == 0 && b.ld % 8 == 0 && ((uintptr_t) b.w & 15u) == 0));
         }
     }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (q8_packed != 0u) {
+        for (int j = 0; j < nj[2]; ++j) {
+            if (!J[2].j[j].xq || !J[2].j[j].xd || !J[2].j[j].y || ((uintptr_t) J[2].j[j].xq & 15u)) {
+                fail("mv: invalid q8v17r activation alignment");
+                return false;
+            }
+        }
+    }
     // No intervening work uses the deferred O. Revalidate the actual
     // quantizer plan before replacing the two consecutive launches.
     bool packed = false;
@@ -1608,7 +1680,7 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
     if (!packed)
 #endif
         quant_flush(QI, s);
-    for (int f = 0; f < 3; ++f) mv_set(f, J[f], nj[f], max_n[f], max_c[f], vec[f], s);
+    for (int f = 0; f < 3; ++f) mv_set(f, J[f], nj[f], max_n[f], max_c[f], vec[f], s, f == 2 ? q8_packed : 0u);
 #if defined(STRATA_METAL)
     if (ds4_dbg("DS4_DBG_Q8") && nj[2] > 0) {   // DBG: the Q8_0 matvec's first job against a host recompute
         ds4_metal_flush();
@@ -1692,6 +1764,12 @@ void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
     if (m.fmt == kFmtWq17) {
         if (m.K != iq::kQ5_K || m.k != 1280 || m.ld != 880 || !iq::rows_wq17(m.raw, m.n, dst, bf16, s))
             fail("rows: invalid wq_b layout");
+        return;
+    }
+    if (m.fmt == kFmtQ8v17r) {
+        if (!mi50_q8v17r::rows(m.raw, m.n, m.k, row_stride(m), dst, bf16, s))
+            fail("rows: invalid q8v17r layout");
+        else check("rows");
         return;
     }
 #endif

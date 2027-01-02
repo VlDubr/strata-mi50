@@ -36,6 +36,11 @@ PRELUDE = r"""
 #include <algorithm>
 #include <limits>
 using std::min;
+// These tests supply raw Q8_0. Dispatching the packed fallback is a failure.
+template<class A>
+void strata_ds4_launch(void (*)(A, unsigned), dim3, int, int, cudaStream_t, const A&, unsigned) {
+    assert(false);
+}
 std::barrier<> step(32);
 float shfl[32];
 void __syncwarp() { step.arrive_and_wait(); }
