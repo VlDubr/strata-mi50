@@ -121,6 +121,22 @@ class TurnTest(unittest.TestCase):
             self.assertNotIn("do_not_print", json.dumps(result))
             self.assertNotIn(sat.TOPICS[0], json.dumps(result))
 
+    def test_gap_trace(self):
+        for enabled in (False, True):
+            a = turn.parse(["--release", "72"] + (["--gap-trace"] if enabled else []))
+            result = turn.wave(Fake(a, prefill=True), a, 0)
+            self.assertEqual("monotonic_start" in result, enabled)
+            for row in result["rows"]:
+                self.assertEqual("chunks_us" in row, enabled)
+                if enabled:
+                    times = row["chunks_us"]
+                    self.assertEqual(len(times), row["chunks"])
+                    self.assertEqual(times, sorted(times))
+                    self.assertAlmostEqual(times[0]/1e6, row["first"], delta=0.51e-6)
+                    self.assertAlmostEqual(times[-1]/1e6, row["last"], delta=0.51e-6)
+                    self.assertAlmostEqual(max(y-x for x,y in zip(times,times[1:]))/1e6,
+                                           row["gaps"]["max"], delta=1.01e-6)
+
     def test_repeats_and_reference(self):
         a = turn.parse(["--repeat", "3", "--warm"])
         out = io.StringIO()

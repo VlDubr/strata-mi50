@@ -1284,5 +1284,26 @@
         "power restored"
       ]
     ]
+  },
+  "p17jmany105run": {
+    "rc": 0,
+    "events": [
+      [
+        "14:45:02",
+        "start p17j-many105"
+      ],
+      [
+        "14:45:03",
+        "power set 105000000"
+      ],
+      [
+        "14:51:00",
+        "timing p17j-many105"
+      ],
+      [
+        "14:51:00",
+        "power restored"
+      ]
+    ]
   }
 }

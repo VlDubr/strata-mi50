@@ -40,6 +40,8 @@ def parse(argv=None):
     p.add_argument("--timeout", type=int, default=180)
     p.add_argument("--budget", type=int, default=900)
     p.add_argument("--warm", action="store_true")
+    p.add_argument("--gap-trace", action="store_true",
+                   help="Record each content chunk arrival in microseconds since the wave started")
     p.add_argument("--reference", type=Path)
     p.add_argument("--record-finished", action="store_true", help="exit 3 for a uniform completed-first series")
     args = p.parse_args(argv)
@@ -70,10 +72,12 @@ def summarize(args, rep, pairs):
         intervals = [y-x for x, y in zip(ts, ts[1:])]
         r.update(start=r["start"]-t0, end=r["end"]-t0, first=ts[0]-t0, last=ts[-1]-t0,
                  gaps=dict(sat.gaps(intervals), chunks=len(ts)))
+        if getattr(args, "gap_trace", False):
+            r["chunks_us"] = [round((t-t0)*1_000_000) for t in ts]
         if r["i"] < 7:
             long_gaps.extend(intervals)
     long_wall = max(r["end"] for r in rows[:7])
-    return dict(model=sat.MODEL, case="tail_turn17", repeat=rep, n=10, after=args.after,
+    wave = dict(model=sat.MODEL, case="tail_turn17", repeat=rep, n=10, after=args.after,
                 tokens=args.tokens, release=args.release, rows=rows,
                 window_ok=not missed, missed=missed, trigger=trigger-t0,
                 release_fragments_at_first=bisect_right(times[7], first),
@@ -85,6 +89,9 @@ def summarize(args, rep, pairs):
                 tail_ttft=[rows[i]["ttft"] for i in (8, 9)], long_wall=long_wall,
                 long_aggregate=7*args.tokens/long_wall, long_gaps=sat.gaps(long_gaps),
                 long_median_decode=statistics.median(r["decode"] for r in rows[:7]))
+    if getattr(args, "gap_trace", False):
+        wave["monotonic_start"] = t0
+    return wave
 
 
 def wave(client, args, rep):

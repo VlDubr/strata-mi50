@@ -41,8 +41,11 @@ Seven clients requested 384 tokens each. An eighth released its slot after 96 or
 | [I / 96](p17i-tail.jsonl) | Finished 307–355 ms earlier | 1.755 / 1.015 | 180.98 | 1,017.7 |
 | [J / 96](p17j-tail.jsonl) | Finished 295–304 ms earlier | 1.730 / 1.758 | 197.32 | 111.0 |
 | [I / 72](p17i72-tail.jsonl) | Still waiting for first content | 2.930 / 3.070 | 175.93 | 1,128.0 |
+| [J / 72](p17j72-tail.jsonl) | Still waiting for first content | 2.879 / 3.044 | 179.44 | 1,064.0 |
 
-Only I and J at 96 shared both the release length and the completed-first-arrival window. J gained 9.0% on the seven continuing streams. In each I test, all 21 continuing streams across the three waves had a gap above one second. None did on J. The release prompt missed cache in waves two and three of both I tests and hit throughout H and J. The gap summaries cannot locate a stall relative to a particular admission.
+At 72, both builds kept the first arrival waiting when the second arrived. The [admission check](../../../engine/src/dsv41_mi50/ds4_main.cpp) closes the compact path if any full stream has fewer than 64 remaining tokens. By the twelfth fragment at most 60 of 72 tokens remained. In J, the first arrival produced its first content 988.7–992.1 ms after the short stream ended. The second produced its first content 961.2–966.0 ms after the first arrival ended. The seven continuing streams had maximum gaps between 1,061.1 and 1,064.0 ms per wave, even when the 72-token stream reused 35 prompt tokens in wave one. All 30 response hashes matched I at this release length.
+
+At 96, I and J shared the completed-first-arrival window. J gained 9.0% on the seven continuing streams. In each I test, all 21 continuing streams across the three waves had a gap above one second. None did on J. The release prompt missed cache in waves two and three of both I tests and J at 72. It hit throughout H and J at 96. The gap summaries cannot locate a stall relative to a particular admission.
 
 All 30 response hashes matched across H, I and J at 96. I's original run stopped when the overlap check rejected the completed first arrival. The [event log](power-events.json) records the successful resume, including the repeat, series and delayed sends. The separate 72-token replay restored overlap in all three waves and is excluded from the 96-token comparison.
 
@@ -70,6 +73,12 @@ The [edge client](../../../tools/mi50_prefix_edges17.py) repeats 19 cases twice.
 
 All 368 responses per candidate matched H. I and J improved arrival time. They also made long gaps more common on the initial streams. One wave in each had gaps over 300 ms on all eight. I saw that during the first 31/32 case. J saw it during the first 93 case. The cases identify the affected waves only. Without per-chunk timestamps, the trace cannot place the gaps relative to admission. The [thermal trace](p17j-edge105-thermal.json) records no cooling pause on J.
 
+## Simultaneous cold prompts
+
+The [32,768-token trial](p17j-many105.jsonl) validated the same 14 inputs, outputs and usage records as H and I. The time until all four 8,192-token clients had first content was 84.00 s on J and 82.95 s on I. With eight 4,096-token clients it was 87.32 s on J and 86.97 s on I. These are single waves.
+
+**Exclude the first J wave from isolated comparisons.** With two 16,384-token clients it took 177.47 s. Extra work entered the service during this test. The first job's [timing](p17j-many105-thermal.json) includes no cooling pause. The client output remains available. Server-side counters for this mixed interval are withheld.
+
 ## Recheck from this directory
 
 ```sh
@@ -79,6 +88,7 @@ python3 -B saturation.py p17h p17i p17j
 python3 -B saturation.py --series p17h p17i p17j
 python3 -B tail.py --finished --overlap-reference p17h p17i p17j
 python3 -B edges.py p17h p17i p17j
-python3 -B tail.py p17i72
+python3 -B many.py p17h p17i p17j
+python3 -B tail.py p17i72 p17j72
 python3 -B tail.py p17h p17i p17j --delay 0 50 200 --waves 2
 ```
