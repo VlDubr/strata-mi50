@@ -109,6 +109,7 @@ void run(int limit, int budget, int expected, int cancel_at = 0, bool during_pre
          bool pending = false, int short_limit = 0, bool batch = true, bool ongoing = false) {
     Input in;
     const int nn = short_limit ? 3 : 2;
+    const bool pair17 = true;  // split only with nine or ten rows and no parked prefill
     Model m{in, during_prefill ? 2 : 0, cancel_at, nn, batch};
     if (ongoing) {
         m.prior[0] = 96;

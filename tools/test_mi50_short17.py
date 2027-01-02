@@ -108,6 +108,8 @@ struct Model {
         ++position[s];
         if (s >= 8) assert(position[s] <= short_seq_capacity());
         std::printf("FEED %d %d\n", s, t);
+        if (mode == "early" && s == 0 && position[s] == 1) interrupt();
+        if (mode == "restart" && s == 0 && position[s] == 4) interrupt();
         if (s == (mode == "initial" ? 0 : 8) && position[s] == 2) interrupt();
     }
     int pick(int s, uint64_t seed, uint64_t counter) {
@@ -127,15 +129,24 @@ struct Model {
     int sample_multi(int i, float, float, int, float, uint64_t seed, uint64_t c) {
         return pick(plain.at(i), seed, c);
     }
-    struct Cohort { std::vector<int> seq, tok; bool finished = false; } live[4];
+    struct Cohort { std::vector<int> seq, tok; bool finished = false; int first = -1; } live[4];
     bool pipe_multi_enter(std::string&) {
         assert(!entered);
         entered = true;
         std::puts("ENTER");
         return true;
     }
-    bool step_multi_begin(int c, int, int* ss, int* ts, int n, std::string&) {
+    bool step_multi_begin(int c, int first, int* ss, int* ts, int n, std::string&) {
+        assert(c >= 0 && c < 4 && first >= 0 && n > 0 && first + n <= 16);
         assert(entered && live[c].seq.empty());
+        for (auto& a : live) {
+            if (a.seq.empty()) continue;
+            assert(first + n <= a.first || a.first + (int)a.seq.size() <= first);
+            for (int i = 0; i < n; ++i)
+                assert(std::find(a.seq.begin(), a.seq.end(), ss[i]) == a.seq.end());
+        }
+        live[c].first = first;
+        std::printf("GROUP %d %d\n", first, n);
         std::printf("BEGIN %d\n", c);
         live[c].seq.assign(ss, ss+n);
         live[c].tok.assign(ts, ts+n);
@@ -234,9 +245,9 @@ DRIVER = r"""
         if (m.mode == "stop") {
             in.stop_rids.push_back(9);
             ++in.stop_epoch;
-        } else if (m.mode == "arrival" || m.mode == "initial") {
+        } else if (m.mode == "arrival" || m.mode == "initial" || m.mode == "early" || m.mode == "restart") {
             assert(m.entered);
-            if (m.mode == "arrival") incoming.push_back("GEN 2 rid=11 seed=11 32,33");
+            if (m.mode != "initial") incoming.push_back("GEN 2 rid=11 seed=11 32,33");
             lines_posted += incoming.size();
             std::puts("POST");
         }
@@ -277,8 +288,9 @@ class Short17(unittest.TestCase):
                         '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=60)
 
-    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32):
+    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_'))}
+        env['DS4_MI50_PAIR17'] = str(int(pair))
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS=str(rounds),
                    DS4_MI50_SIDE17='1', DS4_CPIPE_K=cohorts, DS4_PIPE_SAMPLE_BATCH=str(int(batch)))
         result = subprocess.run([str(self.binary), mode], env=env, text=True,
@@ -332,6 +344,42 @@ class Short17(unittest.TestCase):
                 else:
                     self.assertIn('ENTER', self.lines)
                     self.assertEqual(bool(self.values('BATCH')), batch)
+
+    def test_rotate_pairs(self):
+        ids = [2, 34, 30, 2, 11]
+        for batch in (True, False):
+            for two in (False, True):
+                requests = [gen(9, ids, 12)]
+                if two:
+                    requests.append(gen(10, [5, 6], 4))
+                with self.subTest(two=two, batch=batch):
+                    self.assertEqual(self.simulate(*requests, batch=batch, pair=True), [])
+                    groups = [tuple(map(int, x.split()[1:])) for x in self.lines if x.startswith("GROUP ")]
+                    self.assertEqual(groups[:10], ([(k, 2) for k in (0, 2, 4, 6)] +
+                                                   [(8, 2 if two else 1)]) * 2)
+                    self.assertTrue(all(n <= 2 for _, n in groups))
+                    self.compact(9, ids, list(range(900, 912)))
+                    if two:
+                        self.compact(10, [5, 6], list(range(1000, 1004)))
+
+    def test_rotate_drain_and_cancel(self):
+        for mode in ('early', 'arrival', 'restart', 'stop', 'eos'):
+            with self.subTest(mode=mode):
+                ids = [13] if mode == 'restart' else [13, 2, 16, 11]
+                wait = self.simulate(gen(9, ids, 8), gen(10, [7, 9], 7), mode=mode, pair=True)
+                self.assertEqual(len(wait), self.lines.count('POST'))
+                if mode == 'restart':
+                    self.assertEqual(len(wait), 2)
+                self.assertEqual(self.lines.count('ENTER'), self.lines.count('LEAVE'))
+                self.compact(10, [7, 9], list(range(1000, 1007)))
+                if mode == 'stop':
+                    self.assertEqual(self.values('FEED', 8), ids[:2])
+                    self.assertEqual(self.values('T', 9), [])
+                    self.done(9, 0, len(ids), 'cancel')
+                elif mode == 'eos':
+                    self.compact(9, ids, [900, 2], 'stop')
+                else:
+                    self.compact(9, ids, list(range(900, 908)))
 
     def test_one_token_and_one_prediction(self):
         for mode in ('pipe', 'plain', 'solo'):

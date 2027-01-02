@@ -2334,6 +2334,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // short line is answered while they are parked instead of draining.
         const bool side17 = short_rounds && nseq > 1 && env_count("DS4_MI50_SIDE17", 0) == 1;
         const bool short17 = side17 && nseq == 8 && extra == 2 && m.can_pipe_multi() && cpipe_k_cfg() != 0;
+        const bool pair17 = short17 && env_count("DS4_MI50_PAIR17", 0) == 1;
         int short_live = 0;
         bool short_used = false;
         constexpr size_t short_limit = 256, long_limit = 768;
@@ -2675,11 +2676,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // Parked prefill owns slots 0 and 1. Split up to three
                     // answering streams across the remaining slots 2 and 3.
                     const int pipe_base = during_prefill ? 2 : 0;
-                    std::vector<int> r0((size_t) K), n_c((size_t) K);
-                    std::vector<std::vector<int>> sv((size_t) K), tv((size_t) K);
-                    for (int c = 0; c < K; ++c) {
-                        r0[(size_t) c] = (nn * c) / K;
-                        n_c[(size_t) c] = (nn * (c + 1)) / K - r0[(size_t) c];
+                    // Keep the original eight streams in pairs. A fifth group waits in host
+                    // memory only. Reuse one of the four physical slots after every release.
+                    const bool rotate = pair17 && !during_prefill && !remaining && K == 4 && (nn == 9 || nn == 10);
+                    const int groups = K + (rotate ? 1 : 0);
+                    std::vector<int> r0((size_t) groups), n_c((size_t) groups);
+                    std::vector<std::vector<int>> sv((size_t) groups), tv((size_t) groups);
+                    for (int c = 0; c < groups; ++c) {
+                        r0[(size_t) c] = rotate ? 2 * c : (nn * c) / K;
+                        n_c[(size_t) c] = (rotate ? std::min(nn, 2 * (c + 1)) : (nn * (c + 1)) / K) - r0[(size_t) c];
                         sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                         tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                     }
@@ -2692,9 +2697,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     bool live[4] = {};
                     bool draining = false, fatal_err = false;
                     const bool batch_on = pipe_sample_batch_enabled();
-                    bool batch[4] = {};
+                    bool batch[5] = {};
                     std::vector<strata::ds4::Model::PipeSample> picks(batch_on ? (size_t) nn : 0);
-                    for (int c = 0; c < K; ++c) {   // prime: every cohort's first step in flight
+                    bool unprimed = rotate;
+                    for (int c = 0; c < groups; ++c) {
                         batch[c] = batch_on && n_c[(size_t) c] > 1;
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
                             const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
@@ -2707,6 +2713,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             if (batch[c]) picks[(size_t) (r0[(size_t) c] + i)] = {
                                 a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
                         }
+                        if (c == K) break;   // the waiting group has no slot until the first release
                         if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
                                               n_c[(size_t) c], err)) {
                             fatal_err = true;
@@ -2765,9 +2772,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         // Charge each additional round at cohort zero. Cohort
                         // one may finish the round that consumed the last credit.
                         if (remaining && c == 0 && *remaining == 0) cont = false;
-                        if (cont) {
+                        if (!cont) draining = true;
+                        // The caller already emitted each continuing stream's first token.
+                        // Even a drain must finish that step exactly once. Later predictions
+                        // stay in Act, unwritten, until that group actually starts again.
+                        if (cont || unprimed) {
                             if (remaining && c == 0) --*remaining;
-                            for (int i = 0; i < n_c[(size_t) c]; ++i) {
+                            if (rotate) {
+                                std::swap(r0[c], r0[K]);
+                                std::swap(n_c[c], n_c[K]);
+                                sv[c].swap(sv[K]);
+                                tv[c].swap(tv[K]);
+                                std::swap(batch[c], batch[K]);
+                            }
+                            for (int i = 0; !unprimed && i < n_c[(size_t) c]; ++i) {
                                 Act& a = *need[(size_t) (r0[(size_t) c] + i)];
                                 if (!a.input_left) {
                                     std::printf("T %lld %d\n", a.r.rid, a.tok);
@@ -2776,15 +2794,14 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 }
                                 tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
                             }
-                            std::fflush(stdout);
+                            if (!unprimed) std::fflush(stdout);
+                            unprimed = false;
                             if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
                                                   n_c[(size_t) c], err)) {
                                 fatal_err = true;
                                 break;
                             }
                             live[c] = true;
-                        } else {
-                            draining = true;   // (this cohort's new token stays unwritten in Act, as a plain round's)
                         }
                         c = (c + 1) % K;
                     }
