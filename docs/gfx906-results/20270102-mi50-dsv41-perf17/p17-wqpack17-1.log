@@ -1,0 +1,2 @@
+gfx906:sramecc+:xnack- GPU=1 seed=1214
+PASS wqpack17 GEMV=16 tiles=36 F16+BF16 exact guards intact

@@ -1,0 +1,25 @@
+gpu=2 type=16 n=24 base_us=131.270 fused_us=97.715 saving_pct=+25.56
+gpu=2 type=16 n=39 base_us=133.270 fused_us=97.185 saving_pct=+27.08
+gpu=2 type=16 n=95 base_us=136.990 fused_us=100.205 saving_pct=+26.85
+gpu=2 type=16 n=110 base_us=138.240 fused_us=91.750 saving_pct=+33.63
+gpu=2 type=16 n=247 base_us=146.954 fused_us=90.765 saving_pct=+38.24
+gpu=2 type=16 n=457 base_us=154.035 fused_us=98.880 saving_pct=+35.81
+gpu=2 type=16 n=762 base_us=168.284 fused_us=106.580 saving_pct=+36.67
+gpu=2 type=16 n=1024 base_us=179.479 fused_us=114.330 saving_pct=+36.30
+gpu=2 type=17 n=24 base_us=135.655 fused_us=96.490 saving_pct=+28.87
+gpu=2 type=17 n=39 base_us=138.660 fused_us=102.965 saving_pct=+25.74
+gpu=2 type=17 n=95 base_us=146.460 fused_us=99.660 saving_pct=+31.95
+gpu=2 type=17 n=110 base_us=142.615 fused_us=97.350 saving_pct=+31.74
+gpu=2 type=17 n=247 base_us=149.760 fused_us=97.405 saving_pct=+34.96
+gpu=2 type=17 n=457 base_us=157.844 fused_us=102.340 saving_pct=+35.16
+gpu=2 type=17 n=762 base_us=175.259 fused_us=109.165 saving_pct=+37.71
+gpu=2 type=17 n=1024 base_us=182.574 fused_us=117.965 saving_pct=+35.39
+gpu=2 type=22 n=24 base_us=161.685 fused_us=94.845 saving_pct=+41.34
+gpu=2 type=22 n=39 base_us=162.590 fused_us=96.795 saving_pct=+40.47
+gpu=2 type=22 n=95 base_us=164.844 fused_us=98.350 saving_pct=+40.34
+gpu=2 type=22 n=110 base_us=170.744 fused_us=98.435 saving_pct=+42.35
+gpu=2 type=22 n=247 base_us=173.634 fused_us=102.155 saving_pct=+41.17
+gpu=2 type=22 n=457 base_us=182.559 fused_us=109.435 saving_pct=+40.06
+gpu=2 type=22 n=762 base_us=190.164 fused_us=119.220 saving_pct=+37.31
+gpu=2 type=22 n=1024 base_us=197.904 fused_us=126.300 saving_pct=+36.18
+PASS moe17m gfx906 gpu=2 exact=48/48

@@ -1474,5 +1474,155 @@
         "power restored"
       ]
     ]
+  },
+  "p17kalive": {
+    "rc": 0,
+    "events": [
+      [
+        "16:53:11",
+        "start p17ka"
+      ],
+      [
+        "16:56:21",
+        "start p17ka-sat"
+      ],
+      [
+        "16:57:21",
+        "power set 105000000"
+      ],
+      [
+        "16:59:07",
+        "begin p17ka-131072"
+      ],
+      [
+        "17:03:39",
+        "timing p17ka-131072"
+      ],
+      [
+        "17:03:40",
+        "power restored"
+      ],
+      [
+        "17:06:09",
+        "start p17ka-tail"
+      ],
+      [
+        "17:06:53",
+        "power set 105000000"
+      ],
+      [
+        "17:08:20",
+        "begin p17kamix-131072"
+      ],
+      [
+        "17:12:46",
+        "timing p17kamix-131072"
+      ],
+      [
+        "17:12:47",
+        "power restored"
+      ],
+      [
+        "17:12:58",
+        "power set 105000000"
+      ],
+      [
+        "17:14:35",
+        "begin p17ka-wear"
+      ],
+      [
+        "17:16:08",
+        "timing p17ka-wear"
+      ],
+      [
+        "17:16:17",
+        "power restored"
+      ],
+      [
+        "17:16:20",
+        "power set 105000000"
+      ],
+      [
+        "17:17:17",
+        "begin p17kastress-65536"
+      ],
+      [
+        "17:19:44",
+        "timing p17kastress-65536"
+      ],
+      [
+        "17:19:45",
+        "power restored"
+      ],
+      [
+        "17:21:50",
+        "start p17ka-repeat"
+      ],
+      [
+        "17:25:40",
+        "start p17ka-series"
+      ],
+      [
+        "17:29:54",
+        "start p17ka-delay0"
+      ],
+      [
+        "17:32:38",
+        "start p17ka-delay50"
+      ],
+      [
+        "17:35:34",
+        "start p17ka-delay200"
+      ],
+      [
+        "17:36:14",
+        "power set 105000000"
+      ],
+      [
+        "17:37:36",
+        "begin p17ka-196608"
+      ],
+      [
+        "17:44:19",
+        "timing p17ka-196608"
+      ],
+      [
+        "17:44:19",
+        "power restored"
+      ],
+      [
+        "17:44:22",
+        "power set 105000000"
+      ],
+      [
+        "17:46:09",
+        "begin p17ka-262040"
+      ],
+      [
+        "17:55:07",
+        "timing p17ka-262040"
+      ],
+      [
+        "17:55:08",
+        "power restored"
+      ]
+    ]
+  },
+  "p17klive": {
+    "rc": 1,
+    "events": [
+      [
+        "16:29:03",
+        "power set 105000000"
+      ],
+      [
+        "16:32:54",
+        "power restored"
+      ],
+      [
+        "16:41:22",
+        "start p17k"
+      ]
+    ]
   }
 }

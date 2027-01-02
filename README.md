@@ -38,7 +38,7 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 | --- | --- | ---: | ---: | --- |
 | [Qwen3.8-Flash-Next](#performance) | `UD-Q5_K_XL` | 86.4 tok/s | 112.8–124.8 tok/s · N=10 | 262,144 tokens per conversation |
 | [GLM-5.3-Flash](#glm-53-flash) | `UD-Q4_K_XL` | 36 tok/s | 37 tok/s · N=4 | 131,072 tokens · vision and tools |
-| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 40.33 tok/s | **213.13 tok/s · N=8** | perf16e · 128-token HTTP test · vision and SSD KV cache |
+| [DeepSeek-V4.1-Flash](#deepseek-v41-flash) | `IQ2_XS` | 47.99 tok/s | **256.20 tok/s · N=8** | perf17ka · experimental · 128-token HTTP test |
 
 > [!NOTE]
 > Each row uses its own workload and release. N counts concurrent requests. All measurements used MI50 32 GB cards. Support for gfx906 is experimental and MI60 remains untested.
@@ -53,30 +53,49 @@ branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 
 ## DeepSeek-V4.1-Flash
 
-**IQ2_XS · 2027-01-01 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47 API**
+**IQ2_XS · 2027-01-02 · 4× MI50 32 GB, EPYC 7302, ROCm 10.0 · v0.2.47 API**
 
-### Short arrivals during a cold prompt on perf16e
+### Measured throughput on perf17ka
 
-On the deployed profile a solo cold read of at least 32,768 tokens
-can yield again after it admits four more chunks. With the same
-131,072-token log, a second short question reached first content in
-**26.10 s instead of 64.78 s** on perf16d. The first question took
-25.25 s instead of 25.09 s. The log took 328.01 s instead of 309.20 s
-(+6.08%). Both runs returned the same three codes and both short
-answers correctly.
+The instrumented KA profile delivered **47.99 tok/s** for one stream
+and **256.20 tok/s** combined for eight clients. The perf16e control
+in the same series delivered 40.63 and 211.22 tok/s. KA matched all
+150 short answer hashes and usage checks. Each group generated 128
+tokens per client at the standard 225 W limit on each GPU. KA ran
+ten groups per level and the control ran five.
 
-At normal power, ten groups of 128 output tokens per level gave a
-median **40.33 tok/s** for one stream and **213.13 tok/s** combined
-for eight. All 150 short answers matched perf16d. Three slow groups
-in the first series did not recur in the second. The
-[full data](docs/gfx906-results/20270101-mi50-dsv41-cold16/README.md)
-include both runs and the one-client warm-up used in the original test.
+| Concurrent clients | 1 | 2 | 4 | 8 |
+|---|---:|---:|---:|---:|
+| KA, tok/s | 47.99 | 93.93 | 170.06 | 256.20 |
+| Change vs perf16e | +18.1% | +18.4% | +19.1% | +21.3% |
 
-The deployed perf16e profile processed 131,072, 196,608 and 262,040
-fresh tokens in **306.87, 435.45 and 584.98 s** to first content
-(427.62, 452.06 and 448.48 tok/s at 105 W per GPU). The two larger
-inputs had a new first word to avoid reuse. The table below uses
-the earlier identical-input experiment.
+The first column measures decode after first content. The others
+measure total output over the full group time. A separate 512-token
+test gave 45.97 tok/s solo and 249.65 tok/s combined at eight.
+
+| New input tokens | First content, s | Real prefill, tok/s | Decode, tok/s |
+|---:|---:|---:|---:|
+| 131,072 | 268.62 | 488.63 | 39.31 |
+| 196,608 | 399.42 | 492.92 | 39.23 |
+| 262,040 | 533.88 | 491.48 | 39.32 |
+
+Each long request ran once at 105 W per GPU with zero KV reuse and
+96 output tokens. In a separate warm replay at the same limit,
+**effective acceptance was 29,869 tok/s**. This median counts the full
+1,152–1,408 tokens of each of 48 prompts with just one new token.
+The real prefill column measures fresh input only.
+
+During a 131,072-token document read, two short requests reached first
+content in **1.305 and 1.518 s**, down from 25.25 and 26.10 s. The
+document took 265.33 s, down from 328.01 s. All three answers were
+correct. In the separate small retrieval set both profiles scored 14/15.
+
+KA is an experimental measurement. The checked-in default deployment
+profile remains perf16e. The [KA records and checks](docs/gfx906-results/20270102-mi50-dsv41-perf17/ka.md)
+include placement, storage, cooling and test limitations. The
+[December baseline](docs/gfx906-results/20270102-mi50-dsv41-perf17/README.md#from-the-first-installation-to-j)
+and [earlier perf16e report](docs/GFX906.md#mi50-scheduling-during-a-cold-prompt-on-perf16e-2027-01-01)
+use their original test protocols.
 
 ### Uncached requests at 128K to 256K on perf16d
 

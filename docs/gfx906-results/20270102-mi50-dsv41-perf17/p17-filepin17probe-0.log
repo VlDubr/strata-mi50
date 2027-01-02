@@ -1,0 +1,6 @@
+memlock_bytes=18446744073709551615 payload_min=53867059200 max_rounded=54760833024
+gpu=0 exact=1
+gpu=1 exact=1
+gpu=2 exact=1
+gpu=3 exact=1
+PASS filepin17probe gfx906=4 readonly=1 exact=4 unregistered=1 bytes=4194304

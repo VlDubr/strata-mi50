@@ -1,0 +1,8 @@
+mismatch gpu=0 rd=32 n=768 seed=17 index=3905
+16:30:36 rejected prompt17m 0 4
+mismatch gpu=1 rd=32 n=768 seed=17 index=3905
+16:30:37 rejected prompt17m 1 4
+mismatch gpu=2 rd=32 n=768 seed=17 index=3905
+16:30:38 rejected prompt17m 2 4
+mismatch gpu=3 rd=32 n=768 seed=17 index=3905
+16:30:39 rejected prompt17m 3 4

@@ -1,0 +1,18 @@
+gfx906:sramecc+:xnack- GPU=1 seed=1214 Q3_K down17+wait13+post, T=1 production down tile + waiter, ready ABBA 9x32 and delayed ABBA 15x1
+T=1 masks=31,-1 shared_picks=0 cpu=0,-1 mode=poll_copy stagepack_us=54.355 test_us=51.402 paired_saved_us=2.963 wins=9/9
+T=1 masks=21 host_delay_target_us=15 publish_overshoot_us=2.793 old_us=44.320 new_us=40.560 paired_saved_us=3.680 wins=15/15
+T=1 masks=21 host_delay_target_us=40 publish_overshoot_us=2.759 old_us=45.600 new_us=50.480 paired_saved_us=-4.880 wins=0/15
+T=1 masks=21 host_delay_target_us=60 publish_overshoot_us=2.756 old_us=65.440 new_us=70.800 paired_saved_us=-5.200 wins=0/15
+T=1 masks=21 host_delay_target_us=100 publish_overshoot_us=2.811 old_us=105.359 new_us=110.719 paired_saved_us=-5.359 wins=0/15
+T=1 masks=21 host_delay_target_us=250 publish_overshoot_us=2.778 old_us=255.359 new_us=261.039 paired_saved_us=-5.520 wins=0/15
+T=1 masks=21 host_delay_target_us=500 publish_overshoot_us=2.781 old_us=505.599 new_us=510.958 paired_saved_us=-5.280 wins=1/15
+T=1 masks=21,-1 shared_picks=0 cpu=1,-1 mode=poll_copy stagepack_us=39.102 test_us=35.407 paired_saved_us=3.717 wins=9/9
+T=1 masks=15 host_delay_target_us=15 publish_overshoot_us=2.803 old_us=52.080 new_us=48.479 paired_saved_us=3.600 wins=15/15
+T=1 masks=15 host_delay_target_us=40 publish_overshoot_us=2.799 old_us=52.160 new_us=51.200 paired_saved_us=0.800 wins=13/15
+T=1 masks=15 host_delay_target_us=60 publish_overshoot_us=2.786 old_us=65.600 new_us=70.720 paired_saved_us=-5.040 wins=0/15
+T=1 masks=15 host_delay_target_us=100 publish_overshoot_us=2.781 old_us=105.679 new_us=110.719 paired_saved_us=-5.120 wins=0/15
+T=1 masks=15 host_delay_target_us=250 publish_overshoot_us=2.738 old_us=255.279 new_us=261.039 paired_saved_us=-5.600 wins=0/15
+T=1 masks=15 host_delay_target_us=500 publish_overshoot_us=2.731 old_us=505.438 new_us=510.958 paired_saved_us=-5.760 wins=0/15
+T=1 masks=15,-1 shared_picks=0 cpu=1,-1 mode=poll_copy stagepack_us=46.987 test_us=43.327 paired_saved_us=3.608 wins=9/9
+T=1 masks=0,-1 shared_picks=0 cpu=0,-1 mode=poll_copy stagepack_us=13.402 test_us=10.412 paired_saved_us=3.040 wins=9/9
+PASS T=1 ready=80 delayed=48 guards+parts+outputs+flags+copied_bytes

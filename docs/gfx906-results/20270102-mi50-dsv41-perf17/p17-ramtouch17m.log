@@ -1,0 +1,30 @@
+payload=38335610880 chunks=40 jobs=3360 thp_request=1 steps=176 rounds=6 local=0
+pass=0 layout=0 units=0 pre_resident_mib=0 post_resident_mib=36559 pre_thp_mib=0 post_thp_mib=36558 touch_s=0.0000 fill_s=1.5078 combined_s=1.5078
+pass=0 layout=0 r=0 nt=1 p50_us=254.23 p95_us=292.78 mean_us=254.03 stage_GBs=10.79 stage_p95_us=1300.5 elapsed=2.58
+pass=0 layout=0 r=1 nt=2 p50_us=274.81 p95_us=314.06 mean_us=272.81 stage_GBs=10.75 stage_p95_us=1300.6 elapsed=2.82
+pass=0 layout=0 r=2 nt=1 p50_us=259.91 p95_us=304.81 mean_us=259.52 stage_GBs=10.65 stage_p95_us=1312.5 elapsed=3.06
+pass=0 layout=0 r=3 nt=2 p50_us=272.59 p95_us=319.01 mean_us=271.64 stage_GBs=10.82 stage_p95_us=1293.0 elapsed=3.30
+pass=0 layout=0 r=4 nt=1 p50_us=262.57 p95_us=307.83 mean_us=285.34 stage_GBs=10.85 stage_p95_us=1292.6 elapsed=3.54
+pass=0 layout=0 r=5 nt=2 p50_us=284.08 p95_us=333.72 mean_us=279.66 stage_GBs=10.86 stage_p95_us=1282.6 elapsed=3.78
+pass=1 layout=3 units=18240 pre_resident_mib=36480 post_resident_mib=36559 pre_thp_mib=36480 post_thp_mib=36558 touch_s=1.3350 fill_s=1.1661 combined_s=2.5011
+pass=1 layout=3 r=0 nt=1 p50_us=234.60 p95_us=275.51 mean_us=236.15 stage_GBs=10.79 stage_p95_us=1302.3 elapsed=6.88
+pass=1 layout=3 r=1 nt=2 p50_us=253.55 p95_us=293.57 mean_us=258.37 stage_GBs=10.78 stage_p95_us=1294.7 elapsed=7.12
+pass=1 layout=3 r=2 nt=1 p50_us=235.57 p95_us=279.70 mean_us=236.91 stage_GBs=10.80 stage_p95_us=1301.6 elapsed=7.35
+pass=1 layout=3 r=3 nt=2 p50_us=258.23 p95_us=297.03 mean_us=259.19 stage_GBs=10.66 stage_p95_us=1315.9 elapsed=7.59
+pass=1 layout=3 r=4 nt=1 p50_us=235.84 p95_us=276.02 mean_us=235.98 stage_GBs=10.81 stage_p95_us=1290.9 elapsed=7.82
+pass=1 layout=3 r=5 nt=2 p50_us=254.99 p95_us=293.99 mean_us=258.53 stage_GBs=10.79 stage_p95_us=1292.7 elapsed=8.06
+pass=2 layout=3 units=18240 pre_resident_mib=36480 post_resident_mib=36559 pre_thp_mib=36480 post_thp_mib=36558 touch_s=1.2810 fill_s=1.1600 combined_s=2.4410
+pass=2 layout=3 r=0 nt=1 p50_us=231.24 p95_us=273.87 mean_us=233.99 stage_GBs=10.76 stage_p95_us=1296.5 elapsed=11.11
+pass=2 layout=3 r=1 nt=2 p50_us=252.68 p95_us=294.13 mean_us=256.98 stage_GBs=10.79 stage_p95_us=1288.8 elapsed=11.35
+pass=2 layout=3 r=2 nt=1 p50_us=232.39 p95_us=271.68 mean_us=233.90 stage_GBs=10.82 stage_p95_us=1297.7 elapsed=11.58
+pass=2 layout=3 r=3 nt=2 p50_us=250.50 p95_us=289.25 mean_us=255.96 stage_GBs=10.83 stage_p95_us=1298.3 elapsed=11.81
+pass=2 layout=3 r=4 nt=1 p50_us=230.87 p95_us=273.08 mean_us=233.29 stage_GBs=10.80 stage_p95_us=1292.9 elapsed=12.05
+pass=2 layout=3 r=5 nt=2 p50_us=258.98 p95_us=304.94 mean_us=265.51 stage_GBs=10.79 stage_p95_us=1299.1 elapsed=12.28
+pass=3 layout=0 units=0 pre_resident_mib=0 post_resident_mib=36559 pre_thp_mib=0 post_thp_mib=36558 touch_s=0.0000 fill_s=1.4600 combined_s=1.4600
+pass=3 layout=0 r=0 nt=1 p50_us=236.15 p95_us=280.49 mean_us=237.68 stage_GBs=10.78 stage_p95_us=1300.8 elapsed=14.35
+pass=3 layout=0 r=1 nt=2 p50_us=252.98 p95_us=298.23 mean_us=258.70 stage_GBs=10.79 stage_p95_us=1299.2 elapsed=14.59
+pass=3 layout=0 r=2 nt=1 p50_us=235.91 p95_us=282.42 mean_us=237.90 stage_GBs=10.81 stage_p95_us=1301.2 elapsed=14.82
+pass=3 layout=0 r=3 nt=2 p50_us=253.41 p95_us=302.69 mean_us=258.81 stage_GBs=10.81 stage_p95_us=1300.8 elapsed=15.06
+pass=3 layout=0 r=4 nt=1 p50_us=237.69 p95_us=281.09 mean_us=238.59 stage_GBs=10.81 stage_p95_us=1293.9 elapsed=15.29
+pass=3 layout=0 r=5 nt=2 p50_us=255.76 p95_us=296.97 mean_us=259.21 stage_GBs=10.80 stage_p95_us=1291.5 elapsed=15.53
+PASS fresh anonymous ABBA, CPU staging + h/hq/y exact, swap_delta=0 elapsed_s=15.72

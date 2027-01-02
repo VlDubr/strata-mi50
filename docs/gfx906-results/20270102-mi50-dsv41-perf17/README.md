@@ -2,6 +2,10 @@
 
 The [perf16e](../20270101-mi50-dsv41-cold16/README.md) service is the control for this series. The model is `deepseek-v4.1-flash-1214-uncensored-iq2_xs`. Four 32 GiB MI50s split the 40 layers. The EPYC 7302 has 16 CPU expert workers. The control places 4,719 experts on the host and 10,641 on the GPUs. All runs keep five routed experts, eight simultaneous conversations and a 262,144-token context. [Profiles](profiles.json) record the build digests and environment differences. A profile can change several settings together. We stopped K at the first answer check. Its [placement report](placement17.md) compares the four GPU budgets, the reordered prompts and the successful retest on KA.
 
+## Latest complete main series
+
+[KA measurements and verification](ka.md) cover the two decode passes, three cold lengths, concurrent arrivals and the 72-request KV replay. KA delivered 47.99 tokens/s for one stream and 256.20 tokens/s across eight. It retained the 0.2.47 frontend. The optional experiments added to the engine after this build were not part of KA.
+
 ## Decode and cold prefill through J
 
 The [loopback client](../../../tools/mi50_gaps17.py) measured 128 output tokens per request. N1 is client decode speed after first content. The other columns give total output tokens divided by the wall time of each wave. All rates are tokens/s. Values are medians of five waves per level on the [control](p17base-decode.jsonl) and ten per level on A–J, pooled across two passes. The gap column includes every interval between consecutive nonempty SSE chunks. A chunk can hold several tokens. Each of the 1,500 timed answers on A–J matched the corresponding control hash and usage checks.
