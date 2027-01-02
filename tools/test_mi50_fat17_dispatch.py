@@ -20,8 +20,8 @@ STUB_TEST = r"""
 int main() {
     strata::ds4::Fat17Gemm g;
     int stream;
-    g.prepare(3, &stream, 5120, 2304, "1");
-    assert(!g.run(&stream, 5120, 24, 2304, nullptr, nullptr, nullptr));
+    g.prepare(3, &stream, 5120, 2304, "3");
+    assert(!g.run(&stream, 5120, 65, 2304, nullptr, nullptr, nullptr));
     assert(!g.query(&stream,32768,0,6528,768,1280,1280,32768,0.f,nullptr,nullptr,nullptr));
     g.report(3);
     g.release();
@@ -146,9 +146,9 @@ void swiglu_f16(const float*, int, int, int, float, uint16_t*, int, cudaStream_t
 }
 struct Chunk {
     Fat17Gemm fat17;
-    int blas = 37, fat_r = 24, row_tok[64]{};
-    alignas(16) uint16_t fat_w[2*FF*D], fat_x[24*D], x16[64*D], h16[64*FF];
-    alignas(16) float fat_gu[24*2*FF], y[64*D];
+    int blas = 37, fat_r = 24, row_tok[1026]{};
+    alignas(16) uint16_t fat_w[2*FF*D], fat_x[1024*D], x16[1026*D], h16[1026*FF];
+    alignas(16) float fat_gu[1024*2*FF], y[1026*D];
 };
 static Chunk c;
 """
@@ -285,7 +285,7 @@ void reject_setup(const char* mode) {
     Fat17Gemm g;
     g.prepare(3, &stream1, D, FF, mode);
     assert(!mock.live && !g.enabled && !g.handle);
-    assert(!g.run(&stream1, D, 25, FF, c.fat_w, c.h16, c.y));
+    assert(!g.run(&stream1, D, 65, FF, c.fat_w, c.h16, c.y));
     g.report(3);
     g.release();
     assert(mock.launches == 0);
@@ -295,7 +295,9 @@ void setup_tests(const char* mode) {
     mock = Mock{};
     Fat17Gemm g;
     g.prepare(3, &stream1, D, FF, nullptr);
-    for (auto mode : {"", "0", "true", "01", "1 ", "11", "02", "2 ", "20", "3"}) g.prepare(3, &stream1, D, FF, mode);
+    for (auto bad : {"", "0", "true", "01", "1 ", "11", "02", "2 ", "20",
+                     "03", "+3", " 3", "3 ", "3\n", "3x", "30", "4"})
+        g.prepare(3, &stream1, D, FF, bad);
     g.prepare(3, &stream1, D+1, FF, mode);
     g.prepare(3, &stream1, D, FF-1, mode);
     assert(!g.enabled && !mock.probes && !mock.creates);
@@ -332,7 +334,7 @@ void dense_query(const char* mode) {
         assert(!query(0));
         g.release();
     }
-    g.prepare(3,&stream1,D,FF,mode, mode);
+    g.prepare(3,&stream1,D,FF,mode, *mode == '1' ? "1" : "2");
     want = {6528,768,1280,-605559663,c.fat_w,c.fat_x,c.y};
     for (int off : {-6528, 1, 128, 32640, INT_MIN, INT_MAX}) assert(!query(off));
     assert(!query(32640,128));
@@ -352,13 +354,14 @@ void dense_query(const char* mode) {
     g.release();
     assert(!g.dense && !query(0));
 }
-void rows(bool extra) {
+void rows(const char* mode) {
+    const bool extra = *mode == '2', filtered = *mode == '3';
     mock = Mock{};
     mock.arch = "gfx906";
     Fat17Gemm g;
-    g.prepare(3, &stream1, D, FF, extra ? "2" : "1");
-    g.prepare(3, &stream2, D, FF, extra ? "1" : "2");
-    assert(!g.dense && g.extended == extra);
+    g.prepare(3, &stream1, D, FF, mode);
+    g.prepare(3, &stream2, D, FF, filtered ? "1" : "3");
+    assert(!g.dense && g.extended == extra && g.filtered == filtered);
     assert(mock.creates == 1 && mock.binds == 1 && mock.probes == 1);
     auto check = [&](int m, int n, int k, int id) {
         want = {m,n,k,id,c.fat_w,c.fat_x,c.fat_gu};
@@ -367,8 +370,9 @@ void rows(bool extra) {
         assert(mock.launches == before + (id != 0));
     };
     for (int n = -1; n <= 2048; ++n) {
-        check(D,n,FF, n >= 24 && n <= 481 ? -605559675 : 0);
-        check(2*FF,n,D, n >= 24 && n <= (extra ? 64 : 48) ? -605559662 : n == 1024 ? -605559681 : 0);
+        const bool keep = (32<n && n<49) || (64<n && n<129) || (192<n && n<385);
+        check(D,n,FF, (filtered ? keep : n >= 24 && n <= 481) ? -605559675 : 0);
+        check(2*FF,n,D, !filtered && n >= 24 && n <= (extra ? 64 : 48) ? -605559662 : n == 1024 ? -605559681 : 0);
     }
     for (int n : {INT_MIN, INT_MAX}) { check(D,n,FF,0); check(2*FF,n,D,0); }
     check(D+1,24,FF,0);
@@ -377,67 +381,80 @@ void rows(bool extra) {
     check(2*FF,24,D-1,0);
     check(2*FF-1,49,D,0);
     check(2*FF,64,D+1,0);
-    assert(g.gate == (extra ? 42u : 26u) && g.down == 458 && !g.refused);
+    check(D+1,65,FF,0);
+    check(D,65,FF+1,0);
+    check(2*FF-1,1024,D,0);
+    check(2*FF,1024,D-1,0);
+    assert(g.gate == (filtered ? 1u : extra ? 42u : 26u) && g.down == (filtered ? 272u : 458u) && !g.refused);
     assert(!g.run(&stream2,2*FF,49,D,c.fat_w,c.fat_x,c.fat_gu));
     assert(!g.run(&stream1,2*FF,64,D,c.fat_w,c.fat_x+1,c.fat_gu));
     const int before = mock.launches;
-    assert(!g.run(&stream2,D,24,FF,c.fat_w,c.h16,c.y));
+    assert(!g.run(&stream2,D,65,FF,c.fat_w,c.h16,c.y));
+    assert(!g.run(&stream2,2*FF,1024,D,c.fat_w,c.fat_x,c.fat_gu));
+    assert(!g.run(&stream1,2*FF,1024,D,c.fat_w,c.fat_x+1,c.fat_gu));
+    assert(!g.run(&stream1,D,65,FF,nullptr,c.h16,c.y));
+    assert(!g.run(&stream1,D,65,FF,c.fat_w,nullptr,c.y));
+    assert(!g.run(&stream1,D,65,FF,c.fat_w,c.h16,nullptr));
     for (int i=1; i<8; ++i) {
-        assert(!g.run(&stream1,D,24,FF,c.fat_w+i,c.h16,c.y));
-        assert(!g.run(&stream1,D,24,FF,c.fat_w,c.h16+i,c.y));
-        if (i < 4) assert(!g.run(&stream1,D,24,FF,c.fat_w,c.h16,c.y+i));
+        assert(!g.run(&stream1,D,65,FF,c.fat_w+i,c.h16,c.y));
+        assert(!g.run(&stream1,D,65,FF,c.fat_w,c.h16+i,c.y));
+        if (i < 4) assert(!g.run(&stream1,D,65,FF,c.fat_w,c.h16,c.y+i));
     }
     assert(mock.launches == before && g.enabled && !g.refused);
-    check(D,24,FF,-605559675);
+    check(D,65,FF,-605559675);
     g.report(3);
     g.release();
     g.release();
     g.report(3);
-    check(D,24,FF,0);
-    assert(mock.destroys == 1 && !mock.live && !g.extended);
+    check(D,65,FF,0);
+    assert(mock.destroys == 1 && !mock.live && !g.extended && !g.filtered);
     prepare(g);
+    check(D,24,FF,-605559675);
     check(2*FF,49,D,0);
     g.release();
 }
 
-void callers(bool gate) {
+void callers(bool gate, bool filtered) {
     mock = Mock{};
     c.fat17 = Fat17Gemm{};
-    prepare(c.fat17);
+    c.fat17.prepare(3,&stream1,D,FF,filtered ? "3" : "1");
+    c.fat_r = filtered ? 1024 : 24;
     std::string err;
     uint8_t blob{};
     auto run = [&](int n) {
         if (gate) {
-            want = {2*FF,std::min(n,c.fat_r),D,-605559662,c.fat_w,c.fat_x,c.fat_gu};
+            want = {2*FF,std::min(n,c.fat_r),D,filtered ? -605559681 : -605559662,c.fat_w,c.fat_x,c.fat_gu};
             return fat_gate_up(c, {}, &blob, 2, n, 1, D, FF, &stream1, err);
         }
         want = {D,n,FF,-605559675,c.fat_w,c.h16+FF,c.y+D};
         return fat_down(c, {}, &blob, 1, n, D, FF, &stream1, err);
     };
-    assert(run(23) && !mock.launches && mock.fallbacks == 1);
-    const int count = gate ? 2 : 1;
-    assert(run(48) && mock.launches == count && mock.fallbacks == 1);
+    const int eligible = filtered ? (gate ? 1024 : 65) : 24;
+    assert(run(filtered ? (gate ? 48 : 129) : 23) && !mock.launches && mock.fallbacks == 1);
+    const int count = gate && !filtered ? 2 : 1;
+    assert(run(filtered ? eligible : 48) && mock.launches == count && mock.fallbacks == 1);
     mock.fail = gemm;
-    assert(run(24) && mock.launches == count+1 && mock.fallbacks == 2);
+    assert(run(eligible) && mock.launches == count+1 && mock.fallbacks == 2);
     assert(!c.fat17.enabled && c.fat17.refused == 1);
     mock.fail = none;
     prepare(c.fat17);
-    assert(run(24) && mock.launches == count+1 && mock.fallbacks == 3);
+    assert(run(eligible) && mock.launches == count+1 && mock.fallbacks == 3);
     mock.fallback_error = true;
-    assert(!run(24) && mock.fallbacks == 4 && !err.empty());
+    assert(!run(eligible) && mock.fallbacks == 4 && !err.empty());
     c.fat17.report(3);
     c.fat17.release();
     assert(mock.destroys == 1 && !mock.live);
 }
 int main() {
-    for (auto mode : {"1", "2"}) {
+    for (auto mode : {"1", "2", "3"}) {
         setup_tests(mode);
         dense_query(mode);
+        rows(mode);
     }
-    rows(false);
-    rows(true);
-    callers(true);
-    callers(false);
+    for (bool filtered : {false,true}) {
+        callers(true,filtered);
+        callers(false,filtered);
+    }
 }
 """
 
@@ -489,7 +506,10 @@ class Fat17Dispatch(unittest.TestCase):
         self.assertEqual(stderr.splitlines(), [
             "ds4 fat_blas17 gpu=3 gate=26 down=459 refused=0",
             "ds4 fat_blas17 gpu=3 gate=42 down=459 refused=0",
+            "ds4 fat_blas17 gpu=3 gate=1 down=273 refused=0",
             "ds4 fat_blas17 gpu=3 gate=2 down=0 refused=1",
+            "ds4 fat_blas17 gpu=3 gate=0 down=1 refused=1",
+            "ds4 fat_blas17 gpu=3 gate=1 down=0 refused=1",
             "ds4 fat_blas17 gpu=3 gate=0 down=1 refused=1",
         ])
 

@@ -21,11 +21,12 @@ struct Fat17Gemm {
     hipStream_t stream = nullptr;
     unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
     unsigned long long engram = 0, engram_refused = 0, wqa = 0, wkv = 0;
-    bool enabled = false, dense = false, extended = false, dense2 = false;
+    bool enabled = false, dense = false, extended = false, dense2 = false, filtered = false;
 
     void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
         const bool extra = mode && !std::strcmp(mode, "2");
-        if (!mode || (!extra && std::strcmp(mode, "1")) || dim != 5120 || ff != 2304 || handle) return;
+        const bool subset = mode && !std::strcmp(mode, "3");
+        if (!mode || (!extra && !subset && std::strcmp(mode, "1")) || dim != 5120 || ff != 2304 || handle) return;
         hipDeviceProp_t prop{};
         char version[128]{};
         if (hipGetDeviceProperties(&prop, device) != hipSuccess ||
@@ -43,6 +44,7 @@ struct Fat17Gemm {
         handle = h;
         enabled = true;
         extended = extra;
+        filtered = subset;
         dense2 = query && !std::strcmp(query, "2");
         dense = dense2 || (query && !std::strcmp(query, "1"));
     }
@@ -57,6 +59,15 @@ struct Fat17Gemm {
             if (n == 1024) return -605559681;
         }
         return 0;
+    }
+
+    int selected(int m, int n, int k) const {
+        // FAT17=3 keeps only bands faster on all four GPUs in both orders
+        // of the p17g routed GEMM measurements. Reuse the verified IDs.
+        if (filtered && !(m == 4608 && n == 1024) &&
+            !(m == 5120 && ((n >= 33 && n <= 48) || (n >= 65 && n <= 128) || (n >= 193 && n <= 384))))
+            return 0;
+        return solution(m, n, k, extended);
     }
 
 private:
@@ -79,7 +90,7 @@ private:
 
 public:
     bool run(hipStream_t s, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y) {
-        if (!enabled || stream != s || !product(solution(m,n,k,extended), m,n,k, w,x,y, m)) return false;
+        if (!enabled || stream != s || !product(selected(m,n,k), m,n,k, w,x,y, m)) return false;
         if (m == 4608) ++gate;
         else ++down;
         return true;
@@ -134,7 +145,7 @@ public:
         handle = nullptr;
         enabled = false;
         dense = dense2 = false;
-        extended = false;
+        extended = filtered = false;
     }
 #else
     template<class S> void prepare(int, S, int, int, const char*, const char* = nullptr) {}
