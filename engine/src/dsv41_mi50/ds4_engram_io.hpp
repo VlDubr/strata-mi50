@@ -432,6 +432,26 @@ struct EgBatch {
     }
 };
 
+// Large reader pools hide storage latency. Waking a worker per row for
+// tiny batches can take longer than the reads when pages are resident.
+inline int eg_wake_limit17(int threads) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (threads >= 32) {
+        const char* v = std::getenv("DS4_MI50_EGWAKE17");
+        if (v && (!std::strcmp(v, "4") || !std::strcmp(v, "8") ||
+                  !std::strcmp(v, "12") || !std::strcmp(v, "16"))) return std::atoi(v);
+    }
+#else
+    (void) threads;
+#endif
+    return 0;
+}
+
+inline int eg_read_step17(int n, int threads, int wake_limit) {
+    if (wake_limit && n > 0 && n <= 256) return 1 + (n - 1) / wake_limit;
+    return std::max(1, std::min(32, n / (threads * 4)));
+}
+
 /// The reader's threads: each read on whichever is free, in submission order, with that thread's own file handles.
 class EgReader {
 public:
@@ -440,6 +460,7 @@ public:
     void start(const std::vector<std::string>& paths, int threads, std::vector<char> direct = {}) {
         paths_ = paths;
         direct_ = std::move(direct);
+        wake_limit17_ = eg_wake_limit17(threads);
         for (int i = 0; i < threads; ++i) th_.emplace_back([this] { loop(); });
     }
     void stop() {
@@ -464,8 +485,9 @@ public:
         b.left.store((int) b.reads.size(), std::memory_order_release);
         const int n = (int) b.reads.size();
         if (n == 0) return;
-        // a token's rows one job each; a prompt chunk's in runs (fewer trips through the queue's lock)
-        const int step = std::max(1, std::min(32, n / (int) (th_.size() * 4)));
+        // The small-batch limit changes job size only. Every job is still
+        // enqueued before notification, and wait counts completed rows.
+        const int step = eg_read_step17(n, threads(), wake_limit17_);
         int jobs = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -562,6 +584,7 @@ private:
 
     std::vector<std::string> paths_;
     std::vector<char> direct_;
+    int wake_limit17_ = 0;
 
 public:
     std::atomic<int64_t> check_n_{0}, check_bad_{0};   // (DS4_EG_CHECK: rows compared, rows that differed)

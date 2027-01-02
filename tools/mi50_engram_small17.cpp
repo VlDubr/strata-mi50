@@ -105,7 +105,7 @@ struct Stats {
         total.reserve(n); submit.reserve(n); first.reserve(n); tail.reserve(n);
     }
     void report(int threads,int layers,int n,int pause) {
-        const int step=std::max(1,std::min(32,n/(threads*4)));
+        const int step=eg_read_step17(n,threads,eg_wake_limit17(threads));
         const int jobs=(n+step-1)/step;
         const double count=total.size();
         auto pct=[](const std::vector<I>& v,size_t p) {
