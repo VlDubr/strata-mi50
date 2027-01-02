@@ -77,6 +77,7 @@ void simulate(Jobs jobs, float* out) {
             for (threadIdx.x = 0; threadIdx.x < NT; ++threadIdx.x) {
                 if constexpr (M == -4) mi50_gemv13::wo_b(jobs);
                 else if constexpr (Lanes) mi50_gemv13::q5<NC, K, NT, Lanes, M, 1>(jobs);
+                else if constexpr (M == -5) mi50_sub8::q5<NC, K, NT, true, true>(jobs);
                 else if constexpr (M <= -2) mi50_sub8::q5<NC, K, NT, M == -2>(jobs);
                 else if constexpr (M < 0) mv_kernel<kQ5_K, NC>(jobs);
                 else mi50_gemv::q5<NC, NT, M, K>(jobs);
@@ -132,6 +133,7 @@ void test(std::mt19937& rng) {
     TRY(128,24,0); TRY(128,25,0); TRY(128,26,0); TRY(128,27,0); TRY(128,31,0);
     TRY(128,8,K); TRY(128,11,K); TRY(128,15,K); TRY(128,24,K); TRY(128,27,K); TRY(128,31,K);
     if constexpr (K == 1280 || K == 2304) {
+        if constexpr (K == 1280 && NC == 1) TRY(64,-5,K);
         TRY(64,-2,K); TRY(128,-2,K); TRY(128,-3,K);
     } else if constexpr (K == 4096) TRY(768,NC == 1 ? 31 : 3,K,32);
     else if constexpr (K == 5120) TRY(NC == 1 ? 256 : 512,NC == 1 ? 15 : 3,K,32);
@@ -156,8 +158,9 @@ Kernel expected_gemv13(int k) {
     return reinterpret_cast<Kernel>(q5<2,8192,768,32,3,1>);
 }
 
-void test_guard(int flags, bool sub8, bool gemv13) {
-    assert(mi50_sub8::enabled() == sub8);
+void test_guard(int flags, int sub8, bool gemv13) {
+    assert(mi50_sub8::mode() == sub8);
+    assert(mi50_sub8::enabled() == (sub8 != 0));
     assert(mi50_gemv13::enabled() == gemv13);
     for (int d : {0, 1, 2, 3, 4, 5, -1, 0}) {
         device = d;
@@ -201,6 +204,8 @@ void test_guard(int flags, bool sub8, bool gemv13) {
                 mv_nc<kQ5_K>(x,nj,n,nc,nullptr);
                 Kernel expected = fast ? chosen : generic;
                 if (use8) expected = k == 1280 ? expected_sub8<1280>(nc) : expected_sub8<2304>(nc);
+                if (use8 && sub8 == 2 && k == 1280 && nc == 1)
+                    expected = reinterpret_cast<Kernel>(mi50_sub8::q5<1,1280,64,true,true>);
                 if (use13) expected = nc == 1 ? expected_gemv13<1>(k) : expected_gemv13<2>(k);
                 assert(selected == expected);
             };
@@ -248,7 +253,7 @@ class Gemv(unittest.TestCase):
             subprocess.run([exe], check=True, timeout=60)
             for flag in (None, "0", "1", "2", "3", "4", "11", "x", ""):
                 switches = (None, "0", "1", "2", "11", "x", "")
-                for sub8, gemv13 in [(s, None) for s in switches] + [("1", s) for s in switches[1:]] + [(None, "1")]:
+                for sub8, gemv13 in [(s, None) for s in switches] + [(t, s) for t in ("1", "2") for s in switches[1:]] + [(None, "1")]:
                     with self.subTest(gemv=flag, sub8=sub8, gemv13=gemv13):
                         env = dict(os.environ)
                         for name, value in (("DS4_MI50_GEMV", flag), ("DS4_MI50_SUB8", sub8),
@@ -258,7 +263,7 @@ class Gemv(unittest.TestCase):
                             else:
                                 env[name] = value
                         expected = flag if flag in ("1", "2", "3") else "0"
-                        subprocess.run([exe, expected, str(int(sub8 == "1")), str(int(gemv13 == "1"))],
+                        subprocess.run([exe, expected, sub8 if sub8 in ("1", "2") else "0", str(int(gemv13 == "1"))],
                                        env=env, check=True)
 
 
