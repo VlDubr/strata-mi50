@@ -1556,6 +1556,7 @@ struct Model::Impl {
     // A yielded cold read can end up back in forward_chunks with just its
     // suffix. Only that exact suffix inherits the original balanced split.
     int long_chunk16 = 0;
+    int mid_chunk17 = 0;    // set only after the long workspace and reuse survived load
     int workspace_chunk() const { return std::max(chunk, long_chunk16); }
     struct LongResume16 {
         int64_t next = 0, end = 0;
@@ -1564,6 +1565,12 @@ struct Model::Impl {
     int prompt_rows16(int n, int64_t at = 0) const {
         const bool resume = at && long_chunk16 && long_resume16.matches(at, n);
         const int total = resume ? (int) (at + n) : n;
+        // Keep at least one chunk per pipeline stage on medium cold feeds.
+        // Recompute from the original length on both batch and standalone resume.
+        if (mid_chunk17 && mid_chunk17 <= long_chunk16 && (!at || resume) && total >= 4096 && total < 32768) {
+            const int count = std::max(4, (total + mid_chunk17 - 1) / mid_chunk17);
+            return (total + count - 1) / count;
+        }
         const int cap = (!at || resume) && total >= 32768 ? workspace_chunk() : chunk;
         const int nc = (total + cap - 1) / cap;
         return (total + nc - 1) / nc;
@@ -4276,6 +4283,9 @@ struct Model::Impl {
                 } else {
                     std::fprintf(stderr, "ds4: MI50 cold prompts >= 32768 tokens use chunks up to %d (ordinary %d)\n",
                                  long_chunk16, chunk);
+                    mid_chunk17 = requested_mid_chunk17(long_chunk16);
+                    if (mid_chunk17)
+                        std::fprintf(stderr, "ds4 mid17 rows=4096..32767 cap=%d min_chunks=4\n", mid_chunk17);
                 }
             }
             for (Layer& l : L) {
@@ -4760,6 +4770,17 @@ struct Model::Impl {
 #else
         return false;
 #endif
+    }
+
+    static int requested_mid_chunk17(int available) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* v = std::getenv("DS4_MI50_MID_CHUNK17");
+        if (v && available >= 1536 && !std::strcmp(v, "1536")) return 1536;
+        if (v && available >= 3072 && !std::strcmp(v, "3072")) return 3072;
+#else
+        (void) available;
+#endif
+        return 0;
     }
 
     int requested_long_chunk16(const char* dc) const {
@@ -15860,7 +15881,7 @@ struct Model::Impl {
                 seq_bind(seq[i]);
                 pos = lengths[i];
             }
-            long_resume16 = long_chunk16 && lengths[i] >= 32768 && pos < lengths[i]
+            long_resume16 = long_chunk16 && pos < lengths[i] && prompt_rows16(lengths[i]) > chunk
                 ? LongResume16{pos, lengths[i]} : LongResume16{};
             const int took = (int) (pos - r.p0.front());
             if (took > 0) {

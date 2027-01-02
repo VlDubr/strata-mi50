@@ -53,6 +53,21 @@ struct Load {
 int main() {
     Load l;
     const auto request = [&] { return l.requested_long_chunk16(nullptr); };
+    unsetenv("DS4_MI50_MID_CHUNK17");
+    assert(!l.requested_mid_chunk17(3072));
+    for (const char* bad : {"", "1", " 1536", "1536 ", "3072x", "4096"}) {
+        setenv("DS4_MI50_MID_CHUNK17", bad, 1);
+        assert(!l.requested_mid_chunk17(4096));
+    }
+    for (int cap : {1536, 3072}) {
+        setenv("DS4_MI50_MID_CHUNK17", cap == 1536 ? "1536" : "3072", 1);
+        assert(!l.requested_mid_chunk17(0) && !l.requested_mid_chunk17(768));
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        assert(l.requested_mid_chunk17(3072) == cap && l.requested_mid_chunk17(4096) == cap);
+#else
+        assert(!l.requested_mid_chunk17(3072));
+#endif
+    }
     unsetenv("DS4_FLOW");
     unsetenv("DS4_MI50_LONG_CHUNK16");
     setenv("DS4_PROMPT_REUSE", "40", 1);
@@ -154,6 +169,61 @@ int main() {
     t.pos = 0;
     assert(t.workspace_chunk() == 768 && t.standalone(n) == expected(n, 768));
 
+    for (int cap : {1536, 3072}) {
+        Trial mid;
+        mid.long_chunk16 = 3072;
+        mid.mid_chunk17 = cap;
+        for (int length : {4095, 4096, 4097, 6145, 8192, 16384, 32767, 32768, 32769}) {
+            auto plan = expected(length, length < 4096 ? 768 : length >= 32768 ? 3072 : cap);
+            if (plan.size() < 4) plan = expected(length, (length+3)/4);
+            mid.pos = 0;
+            assert(mid.standalone(length, 2) == plan);
+            int suffix = length - mid.pos;
+            assert(mid.prompt_rows16(suffix-1, mid.pos) <= 768);
+            if (length >= 4096) {
+                mid.seq_bind(2);
+                assert(!mid.long_resume16.next);
+                mid.seq_bind(0);
+                assert(mid.standalone(suffix) == std::vector<int>(plan.begin()+2,plan.end()));
+            }
+            mid.pos = 123;
+            assert(mid.standalone(length) == expected(length, 768));
+        }
+        mid.shrink();
+        mid.pos = 0;
+        assert(mid.standalone(16384) == expected(16384, 768));
+
+        Trial parallel;
+        parallel.long_chunk16 = 3072;
+        parallel.mid_chunk17 = cap;
+        parallel.ids[1].assign(16384, 7);
+        parallel.ids[2].assign(8192, 9);
+        parallel.ids[3].assign(4096, 11);
+        const auto first = expected(16384, cap);
+        const int width = first.front();
+        parallel.marks[1].clear();
+        parallel.run({1}, {2*width}, 2);
+        parallel.seq_bind(1);
+        assert(parallel.prompt_rows16(16384-parallel.pos, parallel.pos) == width);
+        parallel.run({2,1,3}, {8192,16384,4096});
+        for (const auto& stage : parallel.trace) {
+            assert(stage[1] == first);
+            assert(stage[2] == expected(8192, cap == 1536 ? 1536 : 2048));
+            assert(stage[3] == std::vector<int>(4,1024));
+        }
+        assert(!parallel.long_resume16.next && parallel.st.tokens == 28672);
+
+        Trial handoff;
+        handoff.long_chunk16 = 3072;
+        handoff.mid_chunk17 = cap;
+        handoff.ids[1].assign(4097, 7);
+        handoff.marks[1].clear();
+        handoff.run({1}, {3075}, 3);
+        handoff.seq_bind(1);
+        assert(handoff.standalone(1022) == std::vector<int>{1022});
+        assert(handoff.pos == 4097 && !handoff.long_resume16.next);
+    }
+
     Trial batch;
     batch.long_chunk16 = 3072;
     batch.ids[1].assign(n, 7);
@@ -198,7 +268,7 @@ class LongChunkTest(unittest.TestCase):
             subprocess.run([str(binary)], cwd=tmp, timeout=15, check=True)
 
     def test_device_and_configuration(self):
-        src = LOAD.replace('@REQUEST@', section('int requested_long_chunk16(', 'bool alloc_chunks('))
+        src = LOAD.replace('@REQUEST@', section('static int requested_mid_chunk17(', 'bool alloc_chunks('))
         for flags in [(), ('-DSTRATA_USE_HIP',), ('-DSTRATA_EXPERIMENTAL_GFX906',),
                       ('-DSTRATA_USE_HIP', '-DSTRATA_EXPERIMENTAL_GFX906')]:
             with self.subTest(flags=flags):
