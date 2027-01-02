@@ -51,7 +51,7 @@ struct Mock {
     const char* library = build;
     Failure fail = none;
     Handle handle{};
-    bool live = false, fallback_error = false;
+    bool live = false, fallback_error = false, tiled = false;
     int probes = 0, versions = 0, creates = 0, binds = 0, destroys = 0;
     int launches = 0, fallbacks = 0;
 } mock;
@@ -99,7 +99,7 @@ void product(int m, int n, int k, const float* alpha, const void* a, int lda,
     assert(m == want.m && n == want.n && k == want.k);
     assert(*alpha == 1.f && *beta == 0.f);
     assert(a == want.w && b == want.x && c == want.y);
-    assert(lda == k && ldb == k && ldc == (m == 6528 ? 32768 : m));
+    assert(lda == k && ldb == k && ldc == (m == 6528 ? 32768 : k == 6144 ? 25600 : m));
 }
 int rocblas_gemm_ex(rocblas_handle h, int ta, int tb, int m, int n, int k,
                     const float* alpha, const void* a, int at, int lda,
@@ -111,7 +111,12 @@ int rocblas_gemm_ex(rocblas_handle h, int ta, int tb, int m, int n, int k,
     assert(ct == rocblas_datatype_f32_r && dt == ct && compute == ct);
     assert(c == d && ldd == ldc);
     assert(algo == rocblas_gemm_algo_solution_index && id == want.id && flags == 0);
-    product(m,n,k,alpha,a,lda,b,ldb,beta,c,ldc);
+    if (k == 6144 || m == 6528) {
+        assert(want.id && want.m == m && want.n == n && want.k == k);
+        assert(a == want.w && b == want.x && *alpha == 1 && *beta == 0 && lda == k && ldb == k);
+        assert(ldc == (m == 6528 ? 32768 : 25600));
+        assert(c == static_cast<float*>(want.y) + (mock.tiled ? mock.launches*m : 0));
+    } else product(m,n,k,alpha,a,lda,b,ldb,beta,c,ldc);
     ++mock.launches;
     return mock.fail == gemm;
 }
@@ -167,7 +172,10 @@ bool strata_pf_gemm_f16_ld(...) { assert(false); return false; }
 struct Dev { hipStream_t st = &stream1; };
 struct Chunk {
     Fat17Gemm fat17;
-    int blas = 37;
+    int blas = 37, A = 768, C = 3072;
+    alignas(16) uint16_t qbuf[3072*1280];
+    uint16_t* qr16 = qbuf;
+    alignas(16) float q[32768];
     size_t w16_elems = 8u<<20;
     alignas(16) uint16_t w16[8<<20], x16[16];
     alignas(16) float o[768*32768], qr[16], kvr[16], compressor[16];
@@ -177,11 +185,14 @@ static Dev dev;
 static auto* x = reinterpret_cast<uint16_t*>(c.o);
 static float* y = c.o + 768*6144/2;
 int reconstructed, groups, fused;
-bool reject;
+int slab_rows, tails, qfallback;
+bool reject, reject_tail;
 namespace x3 {
 struct Mat { int n,k,fmt=1; };
 Mat view(Mat m,int off,int n) {
-    assert(m.n==25600 && off==reconstructed*1280 && n==1280);
+    if (m.n==32768) {
+        assert(off==reconstructed*6528 && n==(off==32640 ? 128 : 6528));
+    } else assert(m.n==25600 && off==reconstructed*1280 && n==1280);
     return {n,m.k,m.fmt};
 }
 void reconstruct_rows(Mat,uint16_t*,bool,hipStream_t) { assert(false); }
@@ -189,7 +200,7 @@ void reconstruct_rows(Mat,uint16_t*,bool,hipStream_t) { assert(false); }
 namespace gg {
 using x3::view;
 void rows(x3::Mat m,uint16_t* w,bool,hipStream_t st) {
-    assert(w==c.w16 && st==dev.st && (m.n==1280 || m.n==512)); ++reconstructed;
+    assert(w==c.w16 && st==dev.st && (m.n==1280 || m.n==512 || m.n==6528 || m.n==128)); ++reconstructed;
 }
 }
 int cublasGemmEx(int blas, int ta, int tb, int m, int n, int k, const float* alpha,
@@ -197,6 +208,12 @@ int cublasGemmEx(int blas, int ta, int tb, int m, int n, int k, const float* alp
                  const float* beta, void* dst, int ct, int ldc, int compute, int algo) {
     assert(blas==37 && ta==CUBLAS_OP_T && tb==CUBLAS_OP_N && at==CUDA_R_16F && bt==at && ct==CUDA_R_32F);
     assert(compute==CUBLAS_COMPUTE_32F && algo==CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    if(k==1280) {
+        assert(ldc==32768 && lda==k && ldb==k && n==want.n && b==want.x && a==c.w16);
+        assert(m==(reconstructed==6 ? 128 : 6528) && dst==c.q+(reconstructed-1)*6528);
+        ++qfallback;
+        return 0;
+    }
     if(k==5120) {
         product(m,n,k,alpha,a,lda,b,ldb,beta,dst,ldc);
         ++mock.fallbacks;
@@ -205,8 +222,13 @@ int cublasGemmEx(int blas, int ta, int tb, int m, int n, int k, const float* alp
     assert(m==1280 && k==6144 && lda==k && ldb==k && ldc==25600 && *alpha==1 && *beta==0);
     int r=int((static_cast<const uint16_t*>(b)-x)/6144);
     assert(a==c.w16 && b==x+r*k && dst==y+r*ldc+(reconstructed-1)*1280);
-    if (n==768) { assert(!r); ++fused; return reject; }
-    assert(n==256 && r%256==0 && r<768);
+    if (n>256) {
+        assert(!r && n==((slab_rows==675 || slab_rows==673) ? 512 : slab_rows));
+        ++fused;
+        return reject;
+    }
+    assert(n==std::min(slab_rows-r,256) && r%256==0 && r<slab_rows);
+    if (r==512 && n<256 && fused && !groups && !reject) { ++tails; return reject_tail; }
     ++groups;
     return mock.fallback_error;
 }
@@ -219,10 +241,12 @@ int main() {
     auto& g=c.fat17;
     auto setup=[&](const char* q) {
         g.release(); g=Fat17Gemm{}; mock=Mock{};
-        g.prepare(3,&stream1,D,FF,"1",q);
+        g.prepare(3,&stream1,D,FF,*q == '3' ? "3" : "1",q);
     };
     auto project=[&](int n,int f,int old) {
-        reconstructed=groups=fused=0;
+        slab_rows=n;
+        reconstructed=groups=fused=tails=0;
+        want={1280,n,6144,-605559679,c.w16,x,y};
         assert(engine.gemm(dev,c,{25600,6144},x,6144,n,y,25600,0.f,err,256));
         assert(reconstructed==20 && groups==old && fused==f);
     };
@@ -272,6 +296,61 @@ int main() {
     g.report(3);
     setup("1");
     assert(latent(1280,3072,c.qr) && latent(512,3072,c.kvr) && mock.fallbacks==2 && !mock.launches);
+    reject=false;
+    setup("3");
+    mock.tiled=true;
+    project(768,20,0);
+    project(256,0,0);
+    assert(mock.launches==20 && g.engram==20 && g.eg_tail==20);
+    project(512,20,0);
+    for (int n : {745,743,731,710,741,706}) project(n,20,0);
+    for (int n : {673,675}) { project(n,20,0); assert(tails==20); }
+    for (int n : {257,511,513,672,674,676,709,711,740,742,744,746,767}) project(n,0,20*((n+255)/256));
+    assert(g.eg_tail==200 && !g.engram_refused);
+    reject_tail=true;
+    project(675,1,60);
+    assert(tails==1 && g.engram_refused==1);
+    project(512,0,40);
+    reject_tail=false;
+    setup("3");
+    mock.tiled=true;
+    mock.fail=gemm;
+    project(256,0,20);
+    assert(!g.enabled && g.refused==1 && g.engram_refused==1 && !g.eg_tail);
+    setup("3");
+    auto fourth=[&](int n,int start,int accelerated) {
+        reconstructed=qfallback=mock.launches=0;
+        mock.tiled=true;
+        want={6528,n,1280,-605559663,c.w16,c.qr16+start*1280,c.q};
+        assert(engine.gemm(dev,c,{32768,1280},c.qr16+start*1280,1280,n,c.q,32768,0.f,err));
+        assert(reconstructed==6 && mock.launches==accelerated && qfallback==6-(mock.fail==gemm ? 0 : accelerated));
+    };
+    for(int n:{745,710,743,741,675,673,731,706}) {
+        fourth(n,2304,5);
+        fourth(n,0,0);
+        assert(latent(1280,2304+n,c.qr) && latent(512,2304+n,c.kvr));
+    }
+    assert(g.filtered && g.query_tail==40 && g.wqa_tail==8 && g.wkv_tail==8);
+    c.A=767;
+    fourth(745,2304,0);
+    c.A=768;
+    c.C=3048;
+    fourth(745,2304,0);
+    c.C=3072;
+    assert(!g.queries && !g.wqa && !g.wkv);
+    for(int n:{672,674,676,705,707,709,711,730,732,740,742,744,746,767}) {
+        fourth(n,2304,0);
+        assert(latent(1280,2304+n,c.qr) && latent(512,2304+n,c.kvr) && !mock.launches);
+    }
+    assert(latent(512,3049,c.compressor) && !mock.launches);
+    assert(!g.latent(dev.st,512,0,512,INT_MIN,5120,5120,512,0.f,c.w16,c.x16,c.kvr));
+    g.report(3);
+    mock.fail=gemm;
+    fourth(745,2304,1);
+    assert(!g.enabled && g.refused==1 && qfallback==6);
+    setup("2");
+    fourth(745,2304,0);
+    assert(!g.dense3);
     g.release();
     assert(!g.dense2);
 }
@@ -329,7 +408,7 @@ void dense_query(const char* mode) {
     auto query = [&](int off, int m=6528, int n=768, int k=1280, int ldx=1280, int ldy=32768, float beta=0.f) {
         return g.query(&stream1,32768,off,m,n,k,ldx,ldy,beta,c.fat_w,c.fat_x,c.y);
     };
-    for (auto v : {"", "0", "11", " 1", "02", "2 ", "3"}) {
+    for (auto v : {"", "0", "11", " 1", "02", "2 ", "03", " 3", "3 ", "30", "4"}) {
         g.prepare(3,&stream1,D,FF,mode,v);
         assert(!query(0));
         g.release();
@@ -485,6 +564,10 @@ class Fat17Dispatch(unittest.TestCase):
             "ds4 dense17 gpu=3 engram_tiles=20 engram_refused=1 wqa=1 wkv=1",
             "ds4 dense17 gpu=3 query=0",
             "ds4 fat_blas17 gpu=3 gate=0 down=0 refused=1",
+            "ds4 dense_ext17 gpu=3 query_tail=40 eg_tail=0 wqa_tail=8 wkv_tail=8",
+            "ds4 dense17 gpu=3 engram_tiles=0 engram_refused=0 wqa=0 wkv=0",
+            "ds4 dense17 gpu=3 query=0",
+            "ds4 fat_blas17 gpu=3 gate=0 down=0 refused=0",
         ])
 
     def test_stub(self):

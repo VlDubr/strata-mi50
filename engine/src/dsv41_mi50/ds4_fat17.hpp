@@ -21,6 +21,8 @@ struct Fat17Gemm {
     hipStream_t stream = nullptr;
     unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
     unsigned long long engram = 0, engram_refused = 0, wqa = 0, wkv = 0;
+    unsigned long long query_tail = 0, eg_tail = 0, wqa_tail = 0, wkv_tail = 0;
+    bool dense3 = false;
     bool enabled = false, dense = false, extended = false, dense2 = false, filtered = false;
 
     void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
@@ -45,7 +47,8 @@ struct Fat17Gemm {
         enabled = true;
         extended = extra;
         filtered = subset;
-        dense2 = query && !std::strcmp(query, "2");
+        dense3 = query && !std::strcmp(query, "3");
+        dense2 = dense3 || (query && !std::strcmp(query, "2"));
         dense = dense2 || (query && !std::strcmp(query, "1"));
     }
 
@@ -96,24 +99,37 @@ public:
         return true;
     }
 
-    // Five full query tiles share the 32768-column output. The 128-column
-    // tail and every partial slab use the normal library choice.
+    // DENSE17=3 adds only measured chunk lengths and their fourth slabs.
+    // Keep every other partial product on the original path.
+    static bool measured_tail(int n) {
+        switch (n) {
+            case 745: case 710: // 131072
+            case 743: case 741: // 262040
+            case 675: case 673: // 65536
+            case 731: case 706: // 81920
+                return true;
+            default: return false;
+        }
+    }
+
+    // Five full query tiles share the output. The last 128 columns stay on hipBLAS.
     bool query(hipStream_t s, int full, int offset, int m, int n, int k, int ldx, int ldy, float beta,
-               const uint16_t* w, const uint16_t* x, float* y) {
+               const uint16_t* w, const uint16_t* x, float* y, bool fourth = false) {
         if (!dense || !enabled || stream != s || full != 32768 || ldy != full || m != 6528 ||
-            offset < 0 || offset > full - m || offset % m || n != 768 || k != 1280 || ldx != k ||
-            beta != 0.f) return false;
+            offset < 0 || offset > full - m || offset % m || k != 1280 || ldx != k ||
+            beta != 0.f || (n != 768 && !(dense3 && fourth && measured_tail(n)))) return false;
         if (!product(-605559663, m,n,k, w,x,y, ldy)) return false;
-        ++queries;
+        if (n == 768) ++queries;
+        else ++query_tail;
         return true;
     }
 
-    // EGEMM17 places x16 and kv consecutively in c.o. Only coalesce
-    // complete 768-row slabs, with all 20 packed tiles at their exact offsets.
+    // EGEMM17 places x16 and kv consecutively in c.o, including on partial slabs.
     bool fuse_engram(hipStream_t s, int full, int offset, int m, int rows, int k, int group,
                      int ldx, int ldy, float beta, const uint16_t* w, const uint16_t* x,
                      const float* y, const float* slab) const {
-        return dense2 && enabled && stream == s && !engram_refused && group == 256 && rows == 768 &&
+        return dense2 && enabled && stream == s && !engram_refused && group == 256 &&
+               (rows == 768 || (dense3 && (rows == 256 || rows == 512 || measured_tail(rows)))) &&
                full == 25600 && m == 1280 && k == 6144 && ldx == k && ldy == full && beta == 0.f &&
                offset >= 0 && offset <= full - m && offset % m == 0 && w && x && y &&
                x == reinterpret_cast<const uint16_t*>(slab) &&
@@ -121,17 +137,42 @@ public:
                !((uintptr_t(w) | uintptr_t(x) | uintptr_t(y)) & 15u);
     }
 
+    // Called only for a tile admitted by fuse_engram. At 673/675 rows,
+    // a single product differs starting at row 512. Keep its tail separate.
+    template<class Blas>
+    bool engram_product(int rows, const uint16_t* w, const uint16_t* x, float* y, Blas& blas) {
+        const int first = rows == 673 || rows == 675 ? 512 : rows;
+        const bool ok = rows == 256 ? product(-605559679, 1280, rows, 6144, w, x, y, 25600)
+                                    : blas(first, x, y) == 0;
+        if (!ok || (first < rows && blas(rows-first, x + first*6144, y + first*25600) != 0)) {
+            ++engram_refused;
+            return false; // Retry every group of this tile with beta=0.
+        }
+        if (rows == 768) ++engram;
+        else ++eg_tail;
+        return true;
+    }
+
     bool latent(hipStream_t s, int full, int offset, int m, int rows, int k, int ldx, int ldy,
                 float beta, const uint16_t* w, const uint16_t* x, float* y) {
-        if (!dense2 || !enabled || stream != s || rows != 3072 || k != 5120 || ldx != k ||
+        if (!dense2 || !enabled || stream != s || k != 5120 || ldx != k ||
+            (rows != 3072 && !(dense3 && rows > 2304 && measured_tail(rows - 2304))) ||
             offset || full != m || ldy != m || (m != 1280 && m != 512) || beta != 0.f) return false;
         if (!product(m == 1280 ? -605559663 : -605559679, m, rows, k, w, x, y, ldy)) return false;
-        if (m == 1280) ++wqa;
-        else ++wkv;
+        if (rows == 3072) {
+            if (m == 1280) ++wqa;
+            else ++wkv;
+        } else {
+            if (m == 1280) ++wqa_tail;
+            else ++wkv_tail;
+        }
         return true;
     }
 
     void report(int device) const {
+        if (handle && dense3)
+            std::fprintf(stderr, "ds4 dense_ext17 gpu=%d query_tail=%llu eg_tail=%llu wqa_tail=%llu wkv_tail=%llu\n",
+                         device, query_tail, eg_tail, wqa_tail, wkv_tail);
         if (handle && dense2)
             std::fprintf(stderr, "ds4 dense17 gpu=%d engram_tiles=%llu engram_refused=%llu wqa=%llu wkv=%llu\n",
                          device, engram, engram_refused, wqa, wkv);
@@ -144,13 +185,13 @@ public:
         if (handle) (void) rocblas_destroy_handle(handle);
         handle = nullptr;
         enabled = false;
-        dense = dense2 = false;
+        dense = dense2 = dense3 = false;
         extended = filtered = false;
     }
 #else
     template<class S> void prepare(int, S, int, int, const char*, const char* = nullptr) {}
     template<class S> bool query(S, int, int, int, int, int, int, int, float,
-                                const uint16_t*, const uint16_t*, float*) { return false; }
+                                const uint16_t*, const uint16_t*, float*, bool = false) { return false; }
     template<class S> bool run(S, int, int, int, const uint16_t*, const uint16_t*, float*) { return false; }
     void report(int) const {}
     void release() {}

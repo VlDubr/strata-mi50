@@ -5106,16 +5106,11 @@ struct Model::Impl {
             };
 #if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
             if (group == 256 && cols == 1280 && c.fat17.fuse_engram(d.st, m.n, c0, nc, rows, m.k, group, ldx, ldy,
-                                                   beta, c.w16, x16, y, c.o)) {
-                if (blas(rows, x16, y + c0) == CUBLAS_STATUS_SUCCESS) {
-                    ++c.fat17.engram;
-                    continue;
-                }
-                // Retry the same tile in the original groups with beta=0.
-                ++c.fat17.engram_refused;
-            }
+                                                   beta, c.w16, x16, y, c.o) &&
+                c.fat17.engram_product(rows, c.w16, x16, y + c0, blas))
+                continue;
             // The compressor can have WKV's dimensions but uses a different output.
-            if (rows == 3072 && !group && x16 == c.x16 &&
+            if ((rows == 3072 || c.fat17.dense3) && !group && x16 == c.x16 &&
                 ((m.n == 1280 && y == c.qr) || (m.n == 512 && y == c.kvr)) &&
                 c.fat17.latent(d.st, m.n, c0, nc, rows, m.k, ldx, ldy, beta, c.w16, x16, y))
                 continue;
@@ -5130,7 +5125,10 @@ struct Model::Impl {
                 if (pf && nr >= 64 && ((uintptr_t) input & 15u) == 0 &&
                     strata_pf_gemm_f16_ld(input, ldx, c.w16, m.k, output, nr, nc, m.k, ldy, beta, d.st))
                     continue;
-                if (c.fat17.query(d.st, m.n, c0, nc, nr, m.k, ldx, ldy, beta, c.w16, input, output))
+                if (c.fat17.query(d.st, m.n, c0, nc, nr, m.k, ldx, ldy, beta, c.w16, input, output,
+                                  nr != 768 && !group && m.k == 1280 && cols == 6528 && c.A == 768 && y == c.q && c.qr16 &&
+                                  c.C >= 2304 && nr <= c.C - 2304 &&
+                                  uintptr_t(input) - uintptr_t(c.qr16) == 2304u * 1280 * sizeof(uint16_t)))
                     continue;
 #endif
                 const cublasStatus_t st = blas(nr, input, output);
