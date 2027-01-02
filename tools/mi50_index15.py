@@ -13,7 +13,7 @@ def source():
     kernels = (base.SRC / "ds4_kernels.cu").read_text(encoding="utf-8")
     index = (base.SRC / "ds4_index15.inc").read_text(encoding="utf-8")
     dispatch = "template<bool Multi>\nstatic void mi50_score14("
-    start = kernels.index("template<bool Multi>\nstatic void mi50_score15(")
+    start = kernels.index("static bool mi50_index16_enabled()")
     host = kernels[start:kernels.index(dispatch, start)]
     # Share perf14b's guard checks, output pitches, ordered comparisons and
     # timing rotation. In this standalone process only, switch dispatch at

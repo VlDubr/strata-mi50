@@ -3023,15 +3023,35 @@ static bool mi50_index15_enabled() {
     return enabled && !mi50_index15::rejected.load(std::memory_order_relaxed) && mi50_wave64();
 }
 
-template<bool Multi>
-static void mi50_score15(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
-                         const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
-                         long long out_stride, cudaStream_t s) {
+static bool mi50_index16_enabled() {
     static const bool pair = [] {
         const char* v = std::getenv("DS4_MI50_INDEX16");
         return v && !std::strcmp(v, "1");
     }();
-    if (!Multi && pair && T >= 4 && lim.gen)
+    return pair;
+}
+
+// The paired kernel also wins on the first causal slabs of long feeds.
+// Keep decode, candidate lists, and unmeasured partial slabs on their old paths.
+static bool mi50_early_score17(int T, int n, const int* cand, int cand_stride, int blk,
+                               const Rows& lim, long long out_stride) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_INDEX17");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!enabled || n <= 512 || n >= 16384 || out_stride < n || cand || cand_stride || blk != 1 ||
+        lim.gen != 1 || lim.use_cand_mask || lim.kcap != 512 ||
+        lim.blk <= 0 || (long long) lim.blk * lim.ccap != 16384 ||
+        (lim.R != 1 && lim.R != 2) || lim.p0 < 0 || lim.p0 >= 32768) return false;
+    if (T != 32 && !((T == 7 || T == 9) && n >= 1523)) return false;
+    return (lim.p0 + T) / lim.R == n && mi50_index16_enabled() && mi50_index14_enabled();
+}
+
+template<bool Multi>
+static void mi50_score15(const float* q, const float* w, const uint8_t* k, const KvPtrs& caches, int T, int n,
+                         const int* cand, int cand_stride, int blk, const Rows& lim, float* out,
+                         long long out_stride, cudaStream_t s) {
+    if (!Multi && mi50_index16_enabled() && T >= 4 && lim.gen)
         strata_ds4_launch(mi50_index15::score_tile16, dim3(cdiv(n, 512), T), 256, 0, s, q, w, k, n, cand,
                           cand_stride, blk, lim, out, out_stride);
     else
@@ -3064,7 +3084,8 @@ void index_score(const float* q, const float* w, const void* k, int heads, int h
     }
     if (n <= 0) return;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    if (T > 0 && n >= 16384 && heads == 32 && kfmt == kKvFp4p && mi50_index15_enabled())
+    if (T > 0 && heads == 32 && kfmt == kKvFp4p &&
+        (n >= 16384 || mi50_early_score17(T, n, cand, cand_stride, blk, lim, out_stride)) && mi50_index15_enabled())
         return mi50_score15<false>(q, w, (const uint8_t*) k, KvPtrs{}, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
     if (T > 0 && heads == 32 && kfmt == kKvFp4p && mi50_index14_enabled())
         return mi50_score14<false>(q, w, (const uint8_t*) k, KvPtrs{}, T, n, cand, cand_stride, blk, lim, out, out_stride, s);
