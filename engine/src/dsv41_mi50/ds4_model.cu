@@ -895,6 +895,7 @@ struct Chunk {
     } fences;
     cudaEvent_t bounds_ready = nullptr;
     bool bounds_blocking17 = false;
+    bool bounds_idle17 = false;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool reuse_enabled = false;
     int reuse_after = 0;    // later chunks in other prompts that can use this stage's resident weights
@@ -4203,7 +4204,13 @@ struct Model::Impl {
                         unsigned flags = cudaEventDisableTiming;
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
                         const char* mode = std::getenv("DS4_MI50_SUBMIT17");
-                        cp->bounds_blocking17 = mode && !std::strcmp(mode, "2");
+                        if (mode && !std::strcmp(mode, "3")) {
+                            cudaDeviceProp prop{};
+                            CK(cudaGetDeviceProperties(&prop, devs[di].id));
+                            cp->bounds_idle17 = prop.warpSize == 64 && !std::strncmp(prop.gcnArchName, "gfx906", 6) &&
+                                                (!prop.gcnArchName[6] || prop.gcnArchName[6] == ':');
+                        }
+                        cp->bounds_blocking17 = cp->bounds_idle17 || (mode && !std::strcmp(mode, "2"));
                         if (cp->bounds_blocking17) flags |= cudaEventBlockingSync;
 #endif
                         CK(cudaEventCreateWithFlags(&cp->bounds_ready, flags));
@@ -13950,17 +13957,33 @@ struct Model::Impl {
         // ring slots free, not only once the bounds are back (Project Maya #360; DS4_FLOW_PUMP_WAIT=0: wait as before)
         static const bool pump_wait = std::getenv("DS4_FLOW_PUMP_WAIT") == nullptr ||
                                       std::atoi(std::getenv("DS4_FLOW_PUMP_WAIT")) != 0;
+        cudaError_t bounds_query17 = cudaSuccess;
         if (c.flow && pump_wait)
-            while ((c.bounds_ready ? cudaEventQuery(c.bounds_ready) : cudaStreamQuery(s)) == cudaErrorNotReady) {
+            while ((bounds_query17 = c.bounds_ready ? cudaEventQuery(c.bounds_ready) : cudaStreamQuery(s)) == cudaErrorNotReady) {
                 if (c.bounds_blocking17) {
                     // Only this worker appends items or advances n_comp. If neither
-                    // flow_pump loop can enter, wait on the bounds event below.
+                    // flow_pump loop can enter, nothing can make it runnable here.
                     const size_t end = c.base + c.items.size();
-                    if (c.n_read == end && (c.n_dma == end || c.n_dma >= c.n_comp + (size_t) c.ring_n)) break;
+                    if (c.n_read == end && (c.n_dma == end || c.n_dma >= c.n_comp + (size_t) c.ring_n)) {
+                        if (c.bounds_idle17 && T >= 768 && c.bounds_ready) {
+                            // HIP can spin even on a blocking event. Retain the
+                            // final synchronization after the event becomes ready.
+                            std::this_thread::sleep_for(std::chrono::microseconds(100));
+                            continue;
+                        }
+                        break;
+                    }
                 }
                 if (!flow_pump(c, err)) return false;
                 std::this_thread::yield();
             }
+        if (c.bounds_idle17 && c.bounds_ready && bounds_query17 != cudaSuccess && bounds_query17 != cudaErrorNotReady) {
+            // A query error is not guaranteed to be repeated by synchronize.
+            const cudaError_t sync = cudaEventSynchronize(c.bounds_ready);
+            err = std::string("cudaEventQuery(bounds_ready): ") + cudaGetErrorString(bounds_query17);
+            if (sync != cudaSuccess) err += std::string(", cudaEventSynchronize(bounds_ready): ") + cudaGetErrorString(sync);
+            return false;
+        }
         if (c.bounds_ready) CK(cudaEventSynchronize(c.bounds_ready));
         else CK(cudaStreamSynchronize(s));
         std::vector<int> b(c.bounds_pin, c.bounds_pin + n_vs + 1);
