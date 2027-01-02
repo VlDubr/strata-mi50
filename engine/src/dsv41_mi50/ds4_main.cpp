@@ -2380,6 +2380,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // since a full context was last released (at most `extra`), so a
         // live row plus a finished one never reopen the side door.
         int short_live = 0, short_granted = 0;
+        // DS4_MI50_LATE17=1 (with DS4_MI50_SHORT17=1): a full context
+        // released while a compact row still lives opens one late credit.
+        // The FIFO head may then take a free extra row under every
+        // admit_short check except longs == nseq. Further releases before
+        // its use add no credit, none outlives the last compact row, and a
+        // long line anywhere in the queue keeps it closed.
+        const bool late17 = short17 && env_count("DS4_MI50_SHORT17", 0) == 1 &&
+                            env_count("DS4_MI50_LATE17", 0) == 1;
+        bool late_open17 = false;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2476,11 +2485,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const auto release = [&](const Act& a) {   // (its conversation free for the next request)
             if (a.seq >= nseq) {
                 --short_live;
+                if (!short_live) late_open17 = false;
                 if (m.seq_bound() == a.seq) bind(0);
             } else {
                 seq_rid[(size_t) a.seq] = -1;
                 seq_used[(size_t) a.seq] = ++use_clock;
                 short_granted = 0;
+                late_open17 = late_open17 || (late17 && short_live > 0);
             }
             in.forget(a.r.rid);
         };
@@ -3085,9 +3096,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (ap->reading || ap->done || !ap->got.empty() || ap->limit - ap->produced < 64 ||
                     in.stopped(ap->r.rid)) return;
             }
-            if (longs != (size_t) nseq) return;
+            // LATE17: the released full context stays free for the next long
+            // line. Meanwhile a queue of compact candidates only may use an
+            // idle extra row, once per opening (the first row still needs
+            // all nseq full contexts).
+            const bool late = longs != (size_t) nseq;
+            if (late && !(late_open17 && short_live > 0 && short_live < extra && waiting.size() <= (size_t) nseq &&
+                          std::all_of(waiting.begin(), waiting.end(), short_line))) return;
             const int home = m.seq_bound();
-            while (short_granted < extra && !waiting.empty() && short_line(waiting.front())) {
+            while (short_granted < extra && (!late || late_open17) && !waiting.empty() && short_line(waiting.front())) {
                 const int i = (int) (std::find(busy.begin(), busy.end(), 0) - busy.begin());
                 if (i >= extra) break;
                 auto a = std::make_unique<Act>();
@@ -3119,6 +3136,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 busy[(size_t) i] = 1;
                 ++short_live;
                 ++short_granted;
+                if (late) late_open17 = false;
             }
         };
         // the next prompt in line reads a piece (its first token picked once it is all read), then goes to the back.
