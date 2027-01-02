@@ -893,6 +893,7 @@ struct Chunk {
         }
     } fences;
     cudaEvent_t bounds_ready = nullptr;
+    bool bounds_blocking17 = false;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
     bool reuse_enabled = false;
     int reuse_after = 0;    // later chunks in other prompts that can use this stage's resident weights
@@ -4197,8 +4198,15 @@ struct Model::Impl {
                     cp->direct = std::getenv("DS4_FLOW_DIRECT") == nullptr || std::atoi(std::getenv("DS4_FLOW_DIRECT")) != 0;
 #endif
                     cp->dev = (int) di;
-                    if (env_tri("DS4_PROMPT_OVERLAP") == 1)
-                        CK(cudaEventCreateWithFlags(&cp->bounds_ready, cudaEventDisableTiming));
+                    if (env_tri("DS4_PROMPT_OVERLAP") == 1) {
+                        unsigned flags = cudaEventDisableTiming;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                        const char* mode = std::getenv("DS4_MI50_SUBMIT17");
+                        cp->bounds_blocking17 = mode && !std::strcmp(mode, "2");
+                        if (cp->bounds_blocking17) flags |= cudaEventBlockingSync;
+#endif
+                        CK(cudaEventCreateWithFlags(&cp->bounds_ready, flags));
+                    }
                     cp->io = std::make_unique<IoQueue>(n_readers);
                     cp->stage_item.assign((size_t) cp->S, -1);
                     cp->stage_ev.resize((size_t) cp->S);
@@ -13837,6 +13845,12 @@ struct Model::Impl {
                                       std::atoi(std::getenv("DS4_FLOW_PUMP_WAIT")) != 0;
         if (c.flow && pump_wait)
             while ((c.bounds_ready ? cudaEventQuery(c.bounds_ready) : cudaStreamQuery(s)) == cudaErrorNotReady) {
+                if (c.bounds_blocking17) {
+                    // Only this worker appends items or advances n_comp. If neither
+                    // flow_pump loop can enter, wait on the bounds event below.
+                    const size_t end = c.base + c.items.size();
+                    if (c.n_read == end && (c.n_dma == end || c.n_dma >= c.n_comp + (size_t) c.ring_n)) break;
+                }
                 if (!flow_pump(c, err)) return false;
                 std::this_thread::yield();
             }
