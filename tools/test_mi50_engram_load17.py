@@ -129,12 +129,27 @@ class EngramTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             e.validate(row, code + "\n", messages, 1024, code)
 
+    def test_real_request_uses_variable_completion_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            config = Path(d) / "config.json"
+            config.write_text(json.dumps(dict(api_key="private", model_name="test-model")))
+            bench = e.EngramBench(e.parse_args(["--config", str(config), "--seed", "17"]))
+        self.assertIs(e.EngramBench.count, e.SizeBench.count)
+        with patch("http.client.HTTPConnection") as conn, \
+                patch(f"{e.Bench.__module__}.receive", return_value=(
+                    "12345678", 1., 2., "stop", {}, {"completion_tokens": 4})):
+            conn.return_value.getresponse.return_value.__enter__.return_value.status = 200
+            row, text = bench.ask(0, [], None, False, max_tokens=e.LIMIT)
+            payload = conn.return_value.request.call_args.kwargs["body"]
+        self.assertEqual(json.loads(payload)["max_tokens"], 16)
+        self.assertEqual((row["usage"]["completion_tokens"], text), (4, "12345678"))
+
     def test_config_and_errors(self):
         with tempfile.TemporaryDirectory() as d:
             config = Path(d) / "config.json"
             config.write_text(json.dumps(dict(api_key="private", model_name="test-model")))
             argv = ["--config", str(config), "--seed", "17"]
-            with patch.object(e.SizeBench, "get", side_effect=RuntimeError("private")), \
+            with patch.object(e.EngramBench, "get", side_effect=RuntimeError("private")), \
                     self.assertRaises(SystemExit) as exc:
                 e.main(argv)
             self.assertNotIn("private", str(exc.exception))

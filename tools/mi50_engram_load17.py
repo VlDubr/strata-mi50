@@ -18,10 +18,10 @@ from pathlib import Path
 import random
 
 if __package__:
-    from .mi50_prompt_batch import digest, require
+    from .mi50_prompt_batch import Bench, digest, require
     from .mi50_prompt_sizes import SizeBench
 else:
-    from mi50_prompt_batch import digest, require
+    from mi50_prompt_batch import Bench, digest, require
     from mi50_prompt_sizes import SizeBench
 
 
@@ -33,6 +33,12 @@ ITEMS = "maps stones lamps seeds baskets sails frames jars boxes drums bells rop
 COLORS = "red blue pink black green orange grey white yellow brown gold silver copper violet purple amber".split()
 ACTIONS = "counted moved checked carried painted packed sorted found marked stored cleaned weighed".split()
 TIMES = "dawn midday dusk midnight sunrise sunset noon daybreak".split()
+
+
+class EngramBench(Bench):
+    # Share the tokenizer endpoint. The prompt-size suite also enforces
+    # a fixed 32-token completion and an unrelated list of target sizes.
+    count = SizeBench.count
 
 
 def block(rng):
@@ -159,7 +165,7 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     try:
-        run(SizeBench(args), args)
+        run(EngramBench(args), args)
     except Exception as exc:
         # Never echo HTTP bodies, config contents, prompts or completions.
         raise SystemExit(f"Engram measurement failed ({type(exc).__name__})") from None
