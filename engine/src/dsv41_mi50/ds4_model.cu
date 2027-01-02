@@ -4345,6 +4345,9 @@ struct Model::Impl {
         if (g.glm5) g5_stream_setup();
         if (!build_slot_identity(err)) return false;
         if (!reset_checked(err)) return false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        try_short_seqs17();
+#endif
         start_warm();
         return true;
     }
@@ -8410,6 +8413,18 @@ struct Model::Impl {
     }
 
     // ---- --parallel: several conversations (Options::seqs), each its own rings, partial groups and KV
+    void init_seq_buffers(SeqState& q, int nmem) {
+        q.win.assign((size_t) nmem, nullptr);
+        q.c_kv.assign((size_t) nmem, nullptr);
+        q.c_score.assign((size_t) nmem, nullptr);
+        q.ckv.assign(srcs.size(), std::vector<uint8_t*>(devs.size(), nullptr));
+        q.ik.assign(srcs.size(), std::vector<uint8_t*>(devs.size(), nullptr));
+        q.k_state.assign((size_t) nmem, nullptr);
+        q.k_conv.assign((size_t) nmem, nullptr);
+        q.c_lat.assign((size_t) nmem, nullptr);
+        q.i_kg.assign((size_t) nmem, nullptr);
+        q.i_pool.assign((size_t) nmem, nullptr);
+    }
     bool alloc_seqs(std::string& err) {
         const int n = std::max(1, o.seqs);
         if (n == 1) return true;
@@ -8425,16 +8440,7 @@ struct Model::Impl {
         // one conversation's buffers (conversation 0's are the model's own)
         const auto build = [&](int s) {
             SeqState& q = sqs[(size_t) s];
-            q.win.assign((size_t) nmem, nullptr);
-            q.c_kv.assign((size_t) nmem, nullptr);
-            q.c_score.assign((size_t) nmem, nullptr);
-            q.ckv.assign(srcs.size(), std::vector<uint8_t*>(devs.size(), nullptr));
-            q.ik.assign(srcs.size(), std::vector<uint8_t*>(devs.size(), nullptr));
-            q.k_state.assign((size_t) nmem, nullptr);
-            q.k_conv.assign((size_t) nmem, nullptr);
-            q.c_lat.assign((size_t) nmem, nullptr);
-            q.i_kg.assign((size_t) nmem, nullptr);
-            q.i_pool.assign((size_t) nmem, nullptr);
+            init_seq_buffers(q, nmem);
             if (s == 0) q.mtp_ring = mtp_ring;
             else if (g.glm5 && g.n_mtp > 0) {
                 Dev& hd = devs[(size_t) head_dev];
@@ -8533,7 +8539,138 @@ struct Model::Impl {
                              "VRAM for the other %d, from the experts' room)\n", o.seqs, o.seqs, more / 1e9, o.seqs - 1);
         return true;
     }
-    int seq_count() const { return sqs.empty() ? 1 : (int) sqs.size(); }
+    static constexpr int kShortRows17 = 288;
+    struct ShortSlab17 {
+        uint8_t* base = nullptr;
+        size_t stride = 0;
+    };
+    std::array<ShortSlab17, 4> short_slabs{};
+    int short_seq_count() const { return short_slabs[0].base ? 2 : 0; }
+    int seq_count() const { return sqs.empty() ? 1 : (int) sqs.size() - short_seq_count(); }
+    bool short_seq(int s) const { return short_seq_count() && s >= seq_count() && s < (int) sqs.size(); }
+    int64_t seq_capacity(int s) const { return short_seq(s) ? kShortRows17 : o.max_context; }
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // One slab per device for both windows. Keep every replica present in
+    // the normal mapping, even if its producer lives on another GPU.
+    size_t short_layout17(size_t di, SeqState* q, uint8_t* base) {
+        size_t bytes = 0;
+        auto take = [&](size_t n) {
+            uint8_t* p = base ? base + bytes : nullptr;
+            bytes += align256(n);
+            return p;
+        };
+        for (size_t i = 0; i < L.size(); ++i) {
+            const Layer& l = L[i];   // one member per layer, sq_base[i] == i
+            if ((size_t) l.dev != di) continue;
+            uint8_t* win = take((size_t) g.win * win_rb());
+            const size_t partial = (size_t) l.ratio * g.hd * sizeof(float);
+            auto* kv = l.c_kv ? take(partial) : nullptr;
+            auto* score = l.c_score ? take(partial) : nullptr;
+            if (q) {
+                q->win[i] = win;
+                q->c_kv[i] = reinterpret_cast<float*>(kv);
+                q->c_score[i] = reinterpret_cast<float*>(score);
+            }
+        }
+        for (size_t j = 0; j < srcs.size(); ++j) {
+            const Src& sr = srcs[j];
+            const size_t cap = (kShortRows17 + sr.ratio - 1) / sr.ratio + 1;
+            auto* kv = sr.ckv[di] ? take(cap * ckv_rb()) : nullptr;
+            auto* ik = sr.ik[di] ? take(cap * ik_rb()) : nullptr;
+            if (q) {
+                q->ckv[j][di] = kv;
+                q->ik[j][di] = ik;
+            }
+        }
+        return bytes;
+    }
+
+    // Run after placement, compaction and normal stream setup. The eight
+    // advertised contexts and the expert split must survive a failed probe.
+    void try_short_seqs17() {
+        const char* mode = std::getenv("DS4_MI50_SHORT17");
+        if (!mode || std::strcmp(mode, "1") || o.seqs != 8 || sqs.size() != 8 ||
+            devs.size() != 4 || groups.size() != 4 || !pk.gguf || g.nl != 40 || L.size() != 40 ||
+            g.dim != 5120 || g.ff != 2304 || g.n_exp != 384 || g.hd != 512 || g.ix_hd != 128 ||
+            g.win != 128 || o.max_context < kShortRows17 || disk_skip_auto || !can_pipe_multi()) return;
+        for (const Layer& l : L)
+            if (l.nm != 1 || l.dev < 0 || l.dev >= 4 || l.ratio < 0 || l.ratio > 128) return;
+        for (const Src& sr : srcs)
+            if (sr.ratio < 1 || sr.ratio > 128) return;
+        std::array<ShortSlab17, 4> plan{};
+        for (size_t i = 0; i < plan.size(); ++i) {
+            cudaDeviceProp prop{};
+            size_t available = 0, total = 0;
+            if (cudaGetDeviceProperties(&prop, devs[i].id) != cudaSuccess ||
+                std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+                (prop.gcnArchName[6] && prop.gcnArchName[6] != ':') ||
+                cudaSetDevice(devs[i].id) != cudaSuccess || cudaMemGetInfo(&available, &total) != cudaSuccess) {
+                (void) cudaGetLastError();
+                return;
+            }
+            plan[i].stride = short_layout17(i, nullptr, nullptr);
+            // Leave room for the default fat and Q8 scratch allocations.
+            if (!plan[i].stride || available < 2 * plan[i].stride + (160u << 20)) return;
+        }
+        sqs.resize(10);
+        for (int j = 0; j < 2; ++j) init_seq_buffers(sqs[8 + j], (int) L.size());
+        std::string err;
+        for (size_t i = 0; i < plan.size(); ++i) {
+            auto& mem = plan[i];
+            Dev& d = devs[i];
+            if (cudaSetDevice(d.id) != cudaSuccess || !dalloc(d, mem.base, 2 * mem.stride, err, &d.caches)) {
+                (void) cudaGetLastError();
+                for (size_t u = 0; u < i; ++u) {
+                    Dev& prev = devs[u];
+                    cudaSetDevice(prev.id);
+                    cudaFree(plan[u].base);
+                    prev.allocs.pop_back();
+                    prev.caches -= 2 * plan[u].stride;
+                }
+                sqs.resize(8);
+                std::fprintf(stderr, "ds4 short17 unavailable on GPU %d\n", d.id);
+                return;
+            }
+            for (int j = 0; j < 2; ++j)
+                short_layout17(i, &sqs[8 + j], mem.base + j * mem.stride);
+        }
+        short_slabs = plan;
+        std::fprintf(stderr, "ds4 short17 slots=2 capacity=%d bytes_per_device=%zu,%zu,%zu,%zu\n",
+                     kShortRows17, 2*plan[0].stride, 2*plan[1].stride, 2*plan[2].stride, 2*plan[3].stride);
+    }
+#endif
+
+    bool reset_short_seq(int s, std::string& err) {
+        if (gpu_dirty(err)) return false;
+        if (pipe_active || s != sq_bound || !short_seq(s)) {
+            err = "reset requires a bound short conversation outside the pipeline";
+            return false;
+        }
+        // Each stream orders the clear after its last read. A failed drain
+        // invalidates the model just like a failed ordinary reset.
+        for (size_t i = 0; i < short_slabs.size(); ++i) {
+            const auto& mem = short_slabs[i];
+            Dev& d = devs[i];
+            cudaError_t ce = cudaSetDevice(d.id);
+            if (ce == cudaSuccess)
+                ce = cudaMemsetAsync(mem.base + (s - seq_count()) * mem.stride, 0, mem.stride, d.st);
+            if (ce == cudaSuccess) ce = cudaStreamSynchronize(d.st);
+            if (ce != cudaSuccess) {
+                gpu_reset_err_ = err = std::string("short conversation reset failed: ") + cudaGetErrorString(ce);
+                return false;
+            }
+        }
+        pos = mtp_fill = 0;
+        long_resume16 = {};
+        toks.clear();
+        ctoks.clear();
+        for (Check& c : ck) c = {};
+        mk.clear();
+        mark_clock = 0;
+        slot_held = false;
+        return true;
+    }
     // the bound conversation's host state into its SeqState (park) and back (unpark)
     void seq_park() {
         SeqState& q = sqs[(size_t) sq_bound];
@@ -15136,7 +15273,7 @@ struct Model::Impl {
                       const std::function<void(int)>& publish = {},
                       const std::function<bool()>& demand = {}) {
         const size_t nr = seq.size();
-        if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() ||
+        if (!nr || ((nr == 1 || yield) && !consumed) || nr > sqs.size() || short_seq(sq_bound) ||
             ids.size() != nr || lengths.size() != nr || inner.size() != nr ||
             pipe_active || g.glm5 || g.dim != 5120 || g.nl != 40 || g.n_mtp || devs.size() != 4 ||
             groups.size() != devs.size() || workers.size() != devs.size() || chunks.size() != devs.size() ||
@@ -15185,7 +15322,7 @@ struct Model::Impl {
         int events = 0;
         for (size_t i = 0; i < nr; ++i) {
             const int n = lengths[i], s = seq[i];
-            if (s < 0 || s >= (int) sqs.size() || !ids[i] ||
+            if (s < 0 || s >= seq_count() || !ids[i] ||
                 std::find(seq.begin(), seq.begin() + i, s) != seq.begin() + i ||
                 n < std::max(2, chunk_min) || n > o.max_context || !pick_path(n) ||
                 inner[i].size() >= (size_t) kSnapN) return false;
@@ -15543,6 +15680,7 @@ struct Model::Impl {
         if (n < 1) return true;
         flow_used.store(true);
         std::lock_guard<std::mutex> warm_lk(warm_mu);   // (the warm-up, if it is running, finishes first)
+        if (short_seq(sq_bound)) { err = "short conversations require windows"; return false; }
         if (pos + n > o.max_context) {
             err = "the context is full";
             return false;
@@ -16051,7 +16189,7 @@ struct Model::Impl {
             err = "a window of " + std::to_string(T) + " tokens";
             return false;
         }
-        if (pos + T > o.max_context) {
+        if (pos + T > seq_capacity(sq_bound)) {
             err = "the context is full";
             return false;
         }
@@ -18263,7 +18401,7 @@ struct Model::Impl {
                     err = "token " + std::to_string(toks[i][j]) + " out of range";
                     return false;
                 }
-            if (seq_pos(sv[i]) + lens[i] > o.max_context) {
+            if (seq_pos(sv[i]) + lens[i] > seq_capacity(sv[i])) {
                 err = "the context is full";
                 return false;
             }
@@ -18681,7 +18819,7 @@ struct Model::Impl {
                 err = "token " + std::to_string(tk[i]) + " out of range";
                 return false;
             }
-            if (sqs[(size_t) sv[i]].pos + 1 > o.max_context) {
+            if (sqs[(size_t) sv[i]].pos + 1 > seq_capacity(sv[i])) {
                 err = "the context is full";
                 return false;
             }
@@ -19042,6 +19180,14 @@ bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, in
     p.pm.last = -1;
     p.halted = false;
     p.fed_n = n;
+    if (p.short_seq(p.sq_bound)) {
+        if (!tokens || n <= 0 || n > p.seq_capacity(p.sq_bound) - p.pos ||
+            logits_rows < 0 || logits_rows > 1 || after || !p.imgs.empty()) {
+            err = "invalid short conversation window";
+            return false;
+        }
+        return p.feed_windows(tokens, n, logits_rows, err);
+    }
     if (ds4_dbg("DS4_DBG_CHUNK")) std::fprintf(stderr, "feed n %d chunk %d chunk_min %d\n", n, p.chunk, p.chunk_min);
     if (p.chunk > 0 && n >= p.chunk_min) {   // a long run - or one the flow could take, if it is the faster path here
         const double t0 = now_ms();   // (every row's logits (tests): the chunked path, which keeps them all)
@@ -19053,6 +19199,7 @@ bool Model::feed(const int* tokens, int n, int logits_rows, std::string& err, in
     return p.feed_windows(tokens, n, logits_rows, err);
 }
 bool Model::feed_mark(const int* tokens, int n, int logits_rows, int slot, std::string& err) {
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
     if (p_->gpu_dirty(err)) return false;
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     Impl& p = *p_;
@@ -19106,6 +19253,7 @@ bool Model::select_prompt_row(int row, std::string& err) {
 
 bool Model::feed_marks(const int* tokens, int n, int logits_rows, int slot,
                        const std::vector<std::pair<int64_t, bool>>& inner, std::string& err, int64_t text_tail) {
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
     if (p_->gpu_dirty(err)) return false;
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     if (inner.empty()) return feed_mark(tokens, n, logits_rows, slot, err);
@@ -19215,6 +19363,7 @@ bool Model::draft(int y, std::vector<int>& d, std::vector<float>& c, std::string
 }
 bool Model::verify(int y, const std::vector<int>& d, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter,
                    int& accepted, int& next, std::string& err) {
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
     if (p_->gpu_dirty(err)) return false;
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->verify(y, d, t, tp, tk, mp, seed, counter, accepted, next, err);
@@ -19224,6 +19373,9 @@ int64_t Model::max_context() const { return p_->o.max_context; }
 int Model::vocab() const { return p_->g.vocab; }
 const std::vector<int32_t>& Model::tokens() const { return p_->toks; }
 int Model::seq_count() const { return p_->seq_count(); }
+int Model::short_seq_count() const { return p_->short_seq_count(); }
+int Model::short_seq_capacity() const { return short_seq_count() ? Impl::kShortRows17 : 0; }
+bool Model::reset_short_seq(int s, std::string& err) { return p_->reset_short_seq(s, err); }
 void Model::seq_bind(int s) { p_->seq_bind(s); }
 int Model::seq_bound() const { return p_->sq_bound; }
 int64_t Model::seq_pos(int s) const { return p_->seq_pos(s); }
@@ -19276,11 +19428,13 @@ bool Model::pipe_multi_leave(std::string& err) { return p_->pipe_multi_leave(err
 void Model::reset() { p_->reset(); }
 bool Model::gpu_dirty(std::string& err) const { return p_->gpu_dirty(err); }
 void Model::checkpoint(int slot) {
+    if (p_->short_seq(p_->sq_bound)) return;
     if (!p_->gpu_reset_err_.empty()) return;
     if (p_->pipe_active) return;   // (a cohort is writing the rings: a snapshot now would copy them half-written)
     p_->checkpoint(slot);
 }
 void Model::mark(bool shared) {
+    if (p_->short_seq(p_->sq_bound)) return;
     if (!p_->gpu_reset_err_.empty()) return;
     if (p_->pipe_active) return;
     p_->mark(shared);
@@ -19288,21 +19442,25 @@ void Model::mark(bool shared) {
 int Model::marks_cap() const { return Impl::marks_cap(); }
 size_t Model::check_bytes() const { return p_->check_bytes(); }
 bool Model::restore(int64_t limit) {
+    if (p_->short_seq(p_->sq_bound)) return false;
     if (p_->pipe_active) return false;   // (restore drains the streams and rewrites rings the cohorts are reading)
     return p_->restore(limit);
 }
 void Model::pin() {
+    if (p_->short_seq(p_->sq_bound)) return;
     if (p_->pipe_active) return;
     p_->pin();
 }
 std::vector<int64_t> Model::check_positions() const { return p_->check_positions(); }
 int64_t Model::restorable(int64_t limit) const { return p_->restorable(limit); }
 uint64_t Model::slot_save(std::vector<uint8_t>& out, std::string& err, int64_t at) {
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations cannot be saved"; return 0; }
     if (p_->gpu_dirty(err)) return 0;
     if (p_->pipe_active) { err = "continuous pipeline is active"; return 0; }
     return p_->slot_save(out, err, at);
 }
 bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err) {
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->slot_load(data, bytes, n_pos, err, device_err);
 }

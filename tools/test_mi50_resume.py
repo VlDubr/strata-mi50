@@ -33,6 +33,8 @@ def harness():
         between('struct Worker {', 'struct Group {'), 'struct Trial {',
         between('    int64_t pos = 0;\n    std::vector<int32_t> toks, ctoks;', '    std::vector<int> sq_base;'),
         between('    void seq_park()', '    void seq_point('),
+        '    int short_seq_count() const { return 0; }',
+        between('    int seq_count() const {', '    int64_t seq_capacity(int s)'),
         between('    void seq_bind(int s)', '    std::string gpu_reset_err_'),
         between('    Check* mark_room(', '    // checkpoint i of'),
         between('    struct Run {', '        void snaps('), '    };',

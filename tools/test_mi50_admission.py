@@ -51,15 +51,21 @@ MODEL = r'''
 #include <cstdlib>
 #include <deque>
 #include <iostream>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 
 struct Input {
     std::atomic<bool> stop_all{false};
+    std::mutex mu;
+    std::vector<long long> stop_rids;
+    std::atomic<uint64_t> stop_epoch{0};
     long long cancelled = -1;
     bool stopped(long long rid) const { return stop_all || rid == cancelled; }
     void forget(long long rid) { if (cancelled == rid) cancelled = -1; }
 };
+
+int cpipe_k_cfg() { return 0; }
 
 struct Model {
     Input& in;
@@ -83,6 +89,12 @@ struct Model {
         return mode == "burst" || mode == "slow-burst" || mode == "save-burst" ||
                mode == "pair" || mode == "overflow" || mode == "guest17-burst" || sustained() ? 8 : 3;
     }
+    // Admission tests use only the ordinary contexts, including SIDE17 guests.
+    int short_seq_count() const { return 0; }
+    int short_seq_capacity() const { return 0; }
+    bool can_pipe_multi() const { return false; }
+    bool reset_short_seq(int, std::string&) { std::abort(); }
+    int vocab() const { return 129280; }
     int seq_bound() const { return slot; }
     void seq_bind(int s) { slot = s; }
     const auto& seq_tokens(int s) const { return decoding || mode == "save-burst" ? parked_history[s] : empty; }

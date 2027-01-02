@@ -222,6 +222,11 @@ public:
     /// --parallel's conversations (Options::seqs): each its own state.  seq_bind(s): every call of this class acts on
     /// conversation s from here - feed, step, draft / verify, sample, checkpoints, slots, reset, tokens (0 at load).
     int seq_count() const;
+    /// Optional bounded text windows immediately after the ordinary conversations.
+    /// Bind first, then reset before each use. No snapshots or chunked prompts.
+    int short_seq_count() const;
+    int short_seq_capacity() const;
+    bool reset_short_seq(int s, std::string& err);
     void seq_bind(int s);
     int seq_bound() const;
     int64_t seq_pos(int s) const;

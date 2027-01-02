@@ -141,6 +141,7 @@ struct Lines {
     std::atomic<bool> stop{false};
     // --parallel: `STOP <rid>` ends that request alone (stop_rids), a bare STOP, QUIT or the input's end all of them
     std::vector<long long> stop_rids;
+    std::atomic<uint64_t> stop_epoch{0};   // targeted STOP bypasses the engine's line queue
     std::atomic<bool> stop_all{false};
     bool stopped(long long rid) {
         if (stop_all.load()) return true;
@@ -193,7 +194,10 @@ struct Lines {
                 if (l == "STOP" || l.rfind("STOP ", 0) == 0) {
                     stop.store(true);
                     if (l == "STOP") stop_all.store(true);
-                    else stop_rids.push_back(std::atoll(l.c_str() + 5));
+                    else {
+                        stop_rids.push_back(std::atoll(l.c_str() + 5));
+                        stop_epoch.fetch_add(1, std::memory_order_release);
+                    }
                     cv.notify_all();
                     continue;
                 }
@@ -2177,12 +2181,16 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             bool ended = false;     // it ended while its prompt was read (its DONE written)
             unsigned long long counter = 0;   // (its own: its picks the same alone or beside others)
             int tok = -1;                     // written next, not fed yet
+            // A compact text row initially consumes its own prompt alongside
+            // decode. Its current input is never a token for the client.
+            size_t input_left = 0;
             std::vector<int> got;             // a round's tokens still to write, the last first
         };
         const int nseq = m.seq_count();
+        const int extra = m.short_seq_count();
         std::vector<long long> seq_rid((size_t) nseq, -1);   // the request in each conversation (-1: idle)
         std::vector<uint64_t> seq_used((size_t) nseq, 0);    // (the least recently used goes first)
-        std::vector<std::vector<Pic>> held_of((size_t) nseq);   // the pictures each one holds (`held`: the bound one's)
+        std::vector<std::vector<Pic>> held_of((size_t) (nseq + extra));   // the pictures each one holds (`held`: the bound one's)
         uint64_t use_clock = 0;
         std::vector<std::unique_ptr<Act>> acts;
         std::deque<std::string> waiting;   // GEN lines no conversation is free for yet
@@ -2240,6 +2248,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // DS4_MI50_SIDE17: a solo long read keeps its workers and reuse, and a
         // short line is answered while they are parked instead of draining.
         const bool side17 = short_rounds && nseq > 1 && env_count("DS4_MI50_SIDE17", 0) == 1;
+        const bool short17 = side17 && nseq == 8 && extra == 2 && m.can_pipe_multi() && cpipe_k_cfg() != 0;
+        int short_live = 0;
+        bool short_used = false;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2259,6 +2270,53 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         long long short_taken = 0;
         int rounds = 0;   // rounds since the last piece
         bool expedited = false, interrupted = false;
+        // A STOP may beat its own GEN through the two input queues. Check
+        // new lines too, but never scan waiting on an ordinary decode turn.
+        uint64_t retired_epoch17 = 0;
+        long long inspected_lines17 = 0;
+        const auto stop_pending17 = [&] {
+            return short17 && !waiting.empty() && in.stop_epoch.load(std::memory_order_acquire) != retired_epoch17;
+        };
+        const auto retire_waiting17 = [&] {
+            if (!short17 || waiting.empty() || in.stop_all.load()) return;
+            const uint64_t epoch = in.stop_epoch.load(std::memory_order_acquire);
+            if (!epoch || (epoch == retired_epoch17 && inspected_lines17 == lines_taken)) return;
+            size_t count = waiting.size();
+            std::vector<long long> stopped;
+            {
+                std::lock_guard<std::mutex> lk(in.mu);
+                stopped = in.stop_rids;
+                // Only acknowledge the snapshot. A concurrent STOP during
+                // parsing or output must still drain the next pipe.
+                const uint64_t snapshot = in.stop_epoch.load(std::memory_order_relaxed);
+                // on_line appends. With the same STOP set only the new
+                // suffix can match, even if a stale STOP persists.
+                if (snapshot == retired_epoch17)
+                    count = std::min(count, (size_t) (lines_taken - inspected_lines17));
+                retired_epoch17 = snapshot;
+                inspected_lines17 = lines_taken;
+            }
+            if (stopped.empty()) return;
+            std::sort(stopped.begin(), stopped.end());
+            const auto cancelled = [&](const std::string& ln) {
+                // Check the header first. Never tokenize an unrelated 256K
+                // prompt, and let the normal parser confirm the exact rid.
+                const size_t key = ln.find(" rid=");
+                if (key == std::string::npos ||
+                    !std::binary_search(stopped.begin(), stopped.end(), std::atoll(ln.c_str() + key + 5))) return false;
+                Req r;
+                if (!parse_gen(ln, r, ln.rfind("GENI ", 0) == 0) || r.rid < 0 ||
+                    !std::binary_search(stopped.begin(), stopped.end(), r.rid)) return false;
+                std::printf("DONE %lld 0 %zu 0.0 0.0 cancel 0 0 0 0 0\n", r.rid, r.ids.size());
+                in.forget(r.rid);
+                return true;
+            };
+            auto end = std::remove_if(waiting.end() - count, waiting.end(), cancelled);
+            if (end != waiting.end()) {
+                waiting.erase(end, waiting.end());
+                std::fflush(stdout);
+            }
+        };
         // the Monitor's counters: over everything written since the engine was last idle
         double busy_t1 = 0;
         long long busy_n = 0, busy_io = -1;
@@ -2287,13 +2345,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             std::isfinite(r.pen_present) ? r.pen_present : 0.0f);
         };
         const auto release = [&](const Act& a) {   // (its conversation free for the next request)
-            seq_rid[(size_t) a.seq] = -1;
-            seq_used[(size_t) a.seq] = ++use_clock;
+            if (a.seq >= nseq) {
+                --short_live;
+                if (m.seq_bound() == a.seq) bind(0);
+            } else {
+                seq_rid[(size_t) a.seq] = -1;
+                seq_used[(size_t) a.seq] = ++use_clock;
+                short_used = false;
+            }
             in.forget(a.r.rid);
         };
         const auto finish_act = [&](Act& a) {
             spill.finish(a.r.rid);   // no successful DONE before this request's eviction has completed
             const double t2 = now_ms();
+            if (a.input_left) a.t1 = t2;   // cancelled before the first prediction
             if (std::getenv("DS4_REQ_STATS") != nullptr) {   // what a request's rounds cost
                 static strata::ds4::Stats p;
                 const strata::ds4::Stats& s = m.stats();
@@ -2331,6 +2396,22 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 else finish_act(*a);
             }
         };
+        // Called only after the current input was fed successfully. Force
+        // the next input until the final row, then sample exactly once.
+        const auto next_input = [&](Act& a) {
+            if (!a.input_left) return false;
+            ++a.P.done;
+            if (--a.input_left) {
+                a.tok = a.r.ids[a.P.done];
+                return true;
+            }
+            a.t1 = now_ms();
+            const double ms = a.t1 - a.P.t0;
+            std::printf("PP %lld %zu %zu %.1f %.1f 0\n", a.r.rid, a.P.done, a.r.ids.size(), ms,
+                        ms > 0 ? 1000.0 * (double) a.P.done / ms : 0.0);
+            std::fflush(stdout);
+            return false;
+        };
         // one round of the running requests: each writes its next token, the model makes the next ones (a plain step, its rounds with
         // drafts alone, or one multi step for several)
         const auto round_turn = [&](bool during_prefill = false, int* remaining = nullptr) {
@@ -2351,6 +2432,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (in.stopped(a.r.rid)) {
                     a.finish = "cancel";
                     a.done = true;
+                    break;
+                }
+                if (a.input_left) {
+                    need.push_back(&a);
                     break;
                 }
                 std::printf("T %lld %d\n", a.r.rid, a.tok);
@@ -2383,7 +2468,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::printf("%s\n", st.c_str());
         }
         std::fflush(stdout);
-        if (need.size() == 1) {   // alone (or the last of several still running): its rounds, as with one conversation
+        if (need.size() == 1 && !need[0]->input_left) {   // alone (or the last of several still running)
             Act& a = *need[0];
             bind(a.seq);
             const int room = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.pos());
@@ -2403,7 +2488,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 a.tok = a.got.back();
                 a.got.pop_back();
             }
-        } else if (need.size() > 1) {   // several: a round of each through the model together
+        } else if (!need.empty()) {   // also covers a lone compact row that is still reading
             // each one's drafts (DSpark, in one drafter pass where they fit one, else a conversation at a time: its
             // own drafter rings) while their confidence holds, its share of a window at most; then every one's token
             // and drafts through the model at once (step_multi_spec) and each its verdict (verify_multi).  No drafts
@@ -2500,7 +2585,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     if (!ap->reading && (ap->done || !ap->got.empty())) all_in_need = false;
                 if (k_cfg != 0 && K >= 2 && nn <= 16 && m.can_pipe_multi() && read_line.empty() &&
                     lines_posted.load(std::memory_order_acquire) == lines_taken &&
-                    !in.stop_all.load(std::memory_order_relaxed) && all_in_need) {
+                    !in.stop_all.load(std::memory_order_relaxed) && all_in_need &&
+                    (during_prefill || !stop_pending17())) {
                     // Parked prefill owns slots 0 and 1. Split up to three
                     // answering streams across the remaining slots 2 and 3.
                     const int pipe_base = during_prefill ? 2 : 0;
@@ -2531,7 +2617,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             tv[(size_t) c][(size_t) i] = a.tok;
                             // pen_rows reuses the same pinned history buffer. Keep the serialized path if
                             // any request in this cohort needs its own penalty history (including pen_n=-1).
-                            if (a.r.pen_n != 0 && (a.r.pen_repeat != 1.0f || a.r.pen_freq != 0.0f || a.r.pen_present != 0.0f))
+                            if (a.input_left || (a.r.pen_n != 0 && (a.r.pen_repeat != 1.0f || a.r.pen_freq != 0.0f || a.r.pen_present != 0.0f)))
                                 batch[c] = false;
                             if (batch[c]) picks[(size_t) (r0[(size_t) c] + i)] = {
                                 a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
@@ -2557,6 +2643,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         }
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
                             Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            if (next_input(a)) continue;
                             if (batch[c]) {
                                 a.tok = tv[(size_t) c][(size_t) i];
                                 picks[(size_t) (r0[(size_t) c] + i)].counter = ++a.counter;
@@ -2578,11 +2665,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         // go on only while no line / stop is pending and every request of this cohort can take one
                         // more token after this one (a STOP of any request drains the whole pipe at once)
                         bool cont = !draining && lines_posted.load(std::memory_order_acquire) == lines_taken &&
-                                    !in.stop_all.load(std::memory_order_relaxed);
+                                    !in.stop_all.load(std::memory_order_relaxed) &&
+                                    (during_prefill || !stop_pending17());
                         for (const Act* a : need)
                             if (in.stopped(a->r.rid)) cont = false;
                         for (int i = 0; cont && i < n_c[(size_t) c]; ++i) {
                             const Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            if (a.input_left) continue;
                             bool eos_tok = false;
                             for (int e : eos) eos_tok = eos_tok || a.tok == e;
                             if (eos_tok || a.produced + 1 >= a.limit || m.seq_pos(a.seq) >= m.max_context()) cont = false;
@@ -2595,9 +2684,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             if (remaining && c == 0) --*remaining;
                             for (int i = 0; i < n_c[(size_t) c]; ++i) {
                                 Act& a = *need[(size_t) (r0[(size_t) c] + i)];
-                                std::printf("T %lld %d\n", a.r.rid, a.tok);
-                                ++a.produced;
-                                ++busy_n;
+                                if (!a.input_left) {
+                                    std::printf("T %lld %d\n", a.r.rid, a.tok);
+                                    ++a.produced;
+                                    ++busy_n;
+                                }
                                 tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
                             }
                             std::fflush(stdout);
@@ -2645,6 +2736,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 else
                     for (int i = 0; i < nn; ++i) {
                         Act& a = *need[(size_t) i];
+                        if (next_input(a)) continue;
                         penalties(a.r);
                         a.tok = m.sample_multi(i, a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed,
                                                a.counter++);
@@ -2805,10 +2897,54 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         bool staging_lines = false;
         bool turn_queued = false;   // (one turn in the queue at a time: each queues the next as it ends)
         const auto admit_waiting = [&] {
+            if (!quit) retire_waiting17();
+            // Prompt workers and checkpoint selection only see full contexts.
+            if (short_live) return;
             while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
                 const std::string g = waiting.front();
                 waiting.pop_front();
                 admit(g);
+            }
+        };
+        // After the ordinary pipe drains, accept up to two queued, bounded
+        // text rows. Do this at most once until a full context is released.
+        // No prompt worker, checkpoint, shared prefix or slot spill belongs
+        // to an extra row. Its input advances along with the other answers.
+        const auto admit_short = [&] {
+            if (!short17 || quit || short_used || short_live || waiting.empty() || staging_lines ||
+                !read_line.empty() || acts.size() != (size_t) nseq || !m.can_pipe_multi() ||
+                lines_posted.load(std::memory_order_acquire) != lines_taken) return;
+            for (const auto& ap : acts)
+                if (ap->reading || ap->done || !ap->got.empty() || ap->seq >= nseq ||
+                    ap->limit - ap->produced < 64 || in.stopped(ap->r.rid)) return;
+            const int home = m.seq_bound();
+            for (int i = 0; i < extra && !waiting.empty() && short_line(waiting.front()); ++i) {
+                auto a = std::make_unique<Act>();
+                Req& r = a->r;
+                if (!parse_gen(waiting.front(), r, false) || r.rid < 0 || in.stopped(r.rid) ||
+                    r.ids.size() >= (size_t) std::min(batch_min, strata::ds4::kPromptFlowMin) ||
+                    r.max_new <= 0 || r.max_new > std::min(32, short_rounds) || r.spec > 0 ||
+                    r.pin > 0 || r.shared > 0 || !r.marks.empty() || r.tail > 0 ||
+                    r.ids.size() + (size_t) r.max_new > (size_t) m.short_seq_capacity() ||
+                    std::any_of(r.ids.begin(), r.ids.end(), [&](int id) { return id < 0 || id >= m.vocab(); }) ||
+                    std::any_of(acts.begin(), acts.end(), [&](const auto& p) { return p->r.rid == r.rid; })) break;
+                a->seq = nseq + i;
+                bind(a->seq);
+                std::string why;
+                const bool ready = m.seq_bound() == a->seq && m.reset_short_seq(a->seq, why);
+                bind(home);
+                if (!ready) {
+                    check_gpu_clean();
+                    break;
+                }
+                a->P.t0 = now_ms();
+                a->limit = r.max_new;
+                a->input_left = r.ids.size();
+                a->tok = r.ids.front();
+                waiting.pop_front();
+                acts.push_back(std::move(a));
+                ++short_live;
+                short_used = true;
             }
         };
         // the next prompt in line reads a piece (its first token picked once it is all read), then goes to the back.
@@ -3151,6 +3287,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 }
                 turn_queued = false;
                 if (acts.empty()) return;
+                admit_short();
                 const bool answering = std::any_of(acts.begin(), acts.end(),
                                                    [](const std::unique_ptr<Act>& a) { return !a->reading; });
                 // One short group and one bounded decode budget per waiting

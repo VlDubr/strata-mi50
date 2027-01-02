@@ -32,6 +32,7 @@ TEST = r'''
 // REQUEST
 struct Act {
     Req r;
+    size_t input_left = 0;
     int seq, tok, limit, produced = 1;
     bool reading = false, done = false, cool = false;
     uint64_t counter = 0;
@@ -134,6 +135,8 @@ void run(int limit, int budget, int expected, int cancel_at = 0, bool during_pre
     int busy_n = n0 + nn, extra = budget-1;
     int* remaining = budget ? &extra : nullptr;
     const auto cancel_all = [] { std::abort(); };
+    const auto stop_pending17 = [] { return false; };
+    const auto next_input = [](Act& a) { assert(!a.input_left); return false; };
     [&] {
         // RING
     }();
@@ -178,9 +181,12 @@ int main() {
 @unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
 class PairPipeTest(unittest.TestCase):
     def test_round_budget_and_drain(self):
+        flags = ['-std=c++17', '-I', str(SOURCE)]
+        if os.environ.get('UBSAN') == '1':
+            flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
         with tempfile.TemporaryDirectory(prefix='strata-pair-pipe-') as tmp:
             binary = Path(tmp) / 'pair'
-            subprocess.run([CXX, '-std=c++17', '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(binary)],
+            subprocess.run([CXX, *flags, '-x', 'c++', '-', '-o', str(binary)],
                            input=harness(), text=True, check=True)
             result = subprocess.run([str(binary)], cwd=tmp, capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
