@@ -49,6 +49,17 @@ class FakeBench:
 
 
 class EngramTest(unittest.TestCase):
+    def test_new_kv_prefixes_keep_the_same_document_body(self):
+        starts = set()
+        for i in range(6):
+            docs, code, blocks = e.documents(count, 4096, 73, "restart", i)
+            content = [item.split("\n", 1)[1] for item in docs]
+            if i == 0:
+                reference = content, code, blocks
+            self.assertEqual((content, code, blocks), reference)
+            starts.update(item.split()[0] for item in docs)
+        self.assertEqual(len(starts), 24)
+
     def test_pairs(self):
         for size in e.SIZES:
             prompts, code, blocks = e.documents(count, size, 13, "audit")

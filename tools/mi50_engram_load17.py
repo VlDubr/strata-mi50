@@ -52,12 +52,16 @@ def block(rng):
     return " ".join(sentences)
 
 
-def documents(count, size, seed, salt):
+def documents(count, size, seed, salt, prefix_set=0):
     rng = random.Random(digest(json.dumps([salt, seed, size])))
     code = str(rng.randrange(10000000, 100000000))
     # Permute the same four single-letter route names. Each starts a distinct
     # user message even if the tokenizer splits the shared session identifier.
-    labels = rng.sample("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 4)
+    # Keep the document body and the number of RNG draws independent of
+    # the prefix set. New runs can reuse Engram rows without a KV hit.
+    alphabet = rng.sample("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 24)
+    labels = alphabet[4 * prefix_set:4 * (prefix_set + 1)]
+    require(len(labels) == 4, "Invalid prefix set")
     session = "".join(rng.choices("abcdefghijklmnopqrstuvwxyz", k=16))
     headers = [" / ".join(labels[i:] + labels[:i]) + " survey " + session for i in range(4)]
     question = "Return only the eight digits of the dispatch code. No other text."
@@ -119,7 +123,7 @@ def validate(row, text, messages, size, code):
 def run(bench, args):
     require(bench.model in [m["id"] for m in bench.get("models")["data"]], "Model mismatch")
     require(bench.active() == 0, "Server busy")
-    prompts, code, blocks = documents(bench.count, args.size, args.seed, args.salt)
+    prompts, code, blocks = documents(bench.count, args.size, args.seed, args.salt, args.prefix_set)
     order = (1, 0, 3, 2) if args.reverse else (0, 1, 2, 3)
     for step, i in enumerate(order):
         require(bench.active() == 0, "Server busy")
@@ -142,6 +146,8 @@ def parse_args(argv=None):
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--salt", default="engram17")
+    parser.add_argument("--prefix-set", type=int, choices=range(6), default=0,
+                        help="Use four new leading letters for the same document body")
     parser.add_argument("--reverse", action="store_true", help="Run B, A, B2, A2")
     parser.set_defaults(reference=None)
     args = parser.parse_args(argv)
