@@ -43,7 +43,17 @@ DRIVER = r"""
             return (a->seq >= 8 || a->input_left) && !a->done && !a->reading;
         });
     };
+    if (m.mode == "context-edge") m.position[7] = m.max_context() - 47;
+    if (m.mode == "survivor-edge") m.position[1] = m.max_context() - 127;
+    if (m.mode == "prestop" || m.mode == "prestop-release") {
+        in.stop_rids.push_back(m.mode == "prestop" ? 9 : 8);
+        ++in.stop_epoch;
+    }
     m.interrupt = [&] {
+        if ((m.mode == "stop-release" || m.mode == "stop-arrival") && m.position[8] == 2) {
+            in.stop_rids.push_back(m.mode == "stop-release" ? 8 : 9);
+            ++in.stop_epoch;
+        }
         if (m.mode == "prefix-stop" && follow_live17 && m.position[8] == 2) {
             in.stop_rids.push_back(11);
             ++in.stop_epoch;
@@ -172,11 +182,14 @@ class Late17(unittest.TestCase):
         subprocess.run([s17.CXX, *flags, '-I', str(s17.SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0, age=0, split=False):
+    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0, age=0, split=False,
+                 early=None, cohorts='auto'):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_', 'LATE_'))}
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS='32', DS4_MI50_SIDE17='1',
-                   DS4_CPIPE_K='auto', DS4_PIPE_SAMPLE_BATCH='1', DS4_MI50_PAIR17=str(int(pair)),
+                   DS4_CPIPE_K=cohorts, DS4_PIPE_SAMPLE_BATCH='1', DS4_MI50_PAIR17=str(int(pair)),
                    DS4_MI50_SHORT17=str(int(short)), DS4_MI50_LATE17=str(int(late)), LATE_LONG=str(long))
+        if early is not None:
+            env["DS4_MI50_EARLY17"] = str(early)
         env['LATE_AGE'] = str(age)
         env['DS4_MI50_PREFIX_SPLIT17'] = str(int(split))
         if limits:
@@ -238,6 +251,126 @@ class Late17(unittest.TestCase):
         args = dict(limits="1:96", long=220, late=2, pair=True, width=2)
         args.update(options)
         return self.simulate(*lines, **args)
+
+    def test_early_release_two_arrivals(self):
+        # The model already delivered about twelve tokens per full row.
+        # Test all residual lengths around a release at token 72, including
+        # skew during the initial pipe drain. R has rid 8 and compact A,B use 9,10.
+        x, y = list(range(5, 89)), list(range(101, 184))
+        a, b = gen(9, x, 32, 8), gen(10, y, 32, 9)
+        for left in (48, 54, 58, 59, 60, 63, 64):
+            for split in (False, True):
+                with self.subTest(left=left, split=split):
+                    self.assertEqual(self.follow(a, "@8 "+b, limits=f"8:{left}", long=372,
+                                                 early=1, split=split), [])
+                    self.assertEqual(self.ordinary(), [])
+                    self.assertEqual(self.values("RESET"), [8, 9])
+                    self.assertLess(self.at("PP 9 "), self.at("DONE 8 "))
+                    self.assertLess(self.at("DONE 8 "), self.at("RESET 9"))
+                    self.assertLess(self.at("RESET 9"), self.at("DONE 9 "))
+                    self.assertLess(self.at("PP 10 "), self.at("T 10 "))
+                    self.compact(9, 8, 0, x, 32)
+                    self.compact(10, 9, 0, y, 32)
+                    self.full(8, left, "length")
+                    for i in range(1, 8):
+                        self.full(i, 372, "length")
+                        for rid in (9, 10):
+                            seg = self.lines[self.at(f"RESET {rid-1}"):self.at(f"PP {rid} ")]
+                            self.assertTrue(any(line.startswith(f"T {i} ") for line in seg))
+
+    def test_early_no_retroactive_admission(self):
+        a = gen(9, list(range(5, 89)), 32, 8)
+        # With no compact grant, an already released full row is ordinary.
+        self.follow("@8 "+a, limits="8:60", long=372, early=1)
+        self.assertEqual(self.ordinary(), [a])
+        self.assertEqual(self.values("RESET"), [])
+        self.assertLess(self.at("DONE 8 "), self.at("ORDINARY "))
+        for split in (False, True):
+            self.follow(a, limits="8:60", long=372, split=split)
+            self.assertEqual(self.ordinary(), [a])
+            self.assertEqual(self.values("RESET"), [])
+            self.assertLess(self.at("DONE 8 "), self.at("ORDINARY "))
+
+        self.follow(a, limits="8:60", long=372, early=1, mode="prestop-release")
+        self.assertEqual(self.done_rows(8)[0][6], "cancel")
+        self.assertEqual(self.ordinary(), [a])
+        self.assertEqual(self.values("RESET"), [])
+
+    def test_early_late_line_after_both_leave(self):
+        # R leaves with A still active. Its late credit expires when A
+        # finishes, so a delayed B takes the free full context exactly once.
+        x = list(range(5, 89))
+        self.follow(gen(9, x, 32, 8), "@9 "+B, limits="8:60", long=372,
+                    early=1, cohorts="4", split=True)
+        self.assertLess(self.at("DONE 8 "), self.at("DONE 9 "))
+        self.assertLess(self.at("DONE 9 "), self.at("ORDINARY "))
+        self.assertEqual(self.values("RESET"), [8])
+        self.assertEqual(self.ordinary(), [B])
+        self.compact(9, 8, 0, x, 32)
+        for i in range(1, 8):
+            self.full(i, 372, "length")
+
+    def test_early_guards(self):
+        a = gen(9, list(range(5, 89)), 32, 8)
+        for change in (dict(early=None), dict(early=0), dict(early="01"), dict(early="1x"),
+                       dict(limits="8:47"), dict(limits="7:55,8:60"), dict(limits="7:127,8:60"),
+                       dict(cohorts="2"), dict(late=1), dict(width=4), dict(width="2x"), dict(pair=False),
+                       dict(short=False), dict(mode="reset-fail"), dict(mode="context-edge"),
+                       dict(mode="survivor-edge")):
+            with self.subTest(**change):
+                options = dict(early=1, limits="8:60", long=372)
+                options.update(change)
+                self.follow(a, **options)
+                self.assertEqual(self.ordinary(), [a])
+                self.assertEqual(self.values("T", 9), [])
+        for lines in ((a, B), (a, LONG), (LONG, a), (gen(9, list(range(89)), 32, 8),),
+                      (gen(9, [9], 33, 8),), (gen(9, [9], 32, 8, "spec=1"),)):
+            with self.subTest(lines=lines):
+                wait = self.follow(*lines, limits="8:48", long=372, early=1)
+                self.assertEqual(self.values("RESET"), [])
+                self.assertEqual(self.ordinary()+wait, list(lines))
+
+    def test_early_stops(self):
+        x, y = list(range(5, 89)), list(range(101, 184))
+        a, b = gen(9, x, 32, 8), gen(10, y, 32, 9)
+        for mode in ("prestop", "stop-arrival"):
+            self.follow(a, limits="8:60", long=372, early=1, mode=mode)
+            self.assertEqual(self.values("RESET"), [] if mode == "prestop" else [8])
+            self.assertEqual(self.values("T", 9), [])
+            self.assertEqual(len(self.done_rows(9)), 1)
+            self.assertEqual(self.done_rows(9)[0][6], "cancel")
+            self.assertEqual(self.ordinary(), [])
+            for i in range(1, 8):
+                self.full(i, 372, "length")
+        # A is still reading when R stops. B joins after the release.
+        for split in (False, True):
+            self.follow(a, "@8 "+b, limits="8:60", long=372, early=1, mode="stop-release", split=split)
+            self.assertEqual(self.ordinary(), [])
+            self.assertEqual(self.done_rows(8)[0][6], "cancel")
+            self.assertLess(self.at("DONE 8 "), self.at("RESET 9"))
+            self.assertLess(self.at("RESET 9"), self.at("PP 9 "))
+            self.compact(9, 8, 0, x, 32)
+            self.compact(10, 9, 0, y, 32)
+            for i in range(1, 8):
+                self.full(i, 372, "length")
+
+    def test_early_follow_and_unchanged_96(self):
+        x, y = list(range(5, 89)), list(range(101, 184))
+        for left, ids in ((60, x[:8]), (84, x)):
+            for enabled in (None, 1):
+                if left == 60 and enabled is None:
+                    continue
+                self.follow(gen(9, ids, 32, 8), "@8 "+gen(10, y, 32, 8), limits=f"8:{left}",
+                            long=372, early=enabled, split=True)
+                self.assertEqual(self.ordinary(), [])
+                self.assertLess(self.at("DONE 9 "), self.at("DONE 8 "))
+                self.assertEqual(self.values("RESET"), [8, 8])
+                self.compact(9, 8, 0, ids, 32)
+                self.compact(10, 8, 1, y, 32)
+                if enabled is None:
+                    unchanged = self.lines
+                elif left == 84:
+                    self.assertEqual(unchanged, self.lines)
 
     def test_turn_96_after_12(self):
         # The first twelve ordinary tokens have already reached the client.

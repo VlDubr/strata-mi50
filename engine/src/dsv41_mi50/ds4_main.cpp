@@ -2402,6 +2402,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                               exact17("DS4_MI50_LATE17", "2");
         const bool late17 = follow17 || (short17 && env_count("DS4_MI50_SHORT17", 0) == 1 &&
                                          env_count("DS4_MI50_LATE17", 0) == 1);
+        // A single short line may start while one full context approaches
+        // release. No reservation or extra credit. Keep the existing late
+        // and follow-up paths once any full context has actually left.
+        const bool early17 = follow17 && prefix17 == 2 && exact17("DS4_MI50_EARLY17", "1") &&
+                             exact17("DS4_MI50_PREFIX17", "2") &&
+                             (exact17("DS4_CPIPE_K", "auto") || exact17("DS4_CPIPE_K", "4")) &&
+                             m.verify_max() >= 10;
         bool follow_done17 = false, follow_live17 = false;
         long long follow_at17 = -1;
         bool late_open17 = false;
@@ -3172,14 +3179,29 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 lines_posted.load(std::memory_order_acquire) != lines_taken) return;
             std::vector<char> busy((size_t) extra, 0);
             size_t longs = 0;
+            long long early_left = 0;
             for (const auto& ap : acts) {
                 if (ap->seq >= nseq) {
                     busy[(size_t) (ap->seq - nseq)] = 1;
                     continue;
                 }
                 ++longs;
-                if (ap->reading || ap->done || !ap->got.empty() || ap->limit - ap->produced < 64 ||
-                    in.stopped(ap->r.rid)) return;
+                if (ap->reading || ap->done || !ap->got.empty()) return;
+                const long long left = ap->limit - ap->produced;
+                if (left < 64) {
+                    if (!early17 || early_left || left < 48) return;
+                    early_left = std::min<long long>(left, m.max_context() - m.seq_pos(ap->seq));
+                    if (early_left < 48) return;
+                }
+                if (in.stopped(ap->r.rid)) return;
+            }
+            if (early_left) {
+                if (follow || short_live || short_granted || longs != 8 || waiting.size() != 1) return;
+                // Keep at least 64 turns on each survivor after the release.
+                for (const auto& ap : acts) {
+                    const long long left = ap->limit - ap->produced;
+                    if (left >= 64 && (left < 128 || m.max_context() - m.seq_pos(ap->seq) < 128)) return;
+                }
             }
             // LATE17: the released full context stays free for the next long
             // line. Meanwhile a queue of compact candidates only may use an
@@ -3204,6 +3226,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     r.ids.size() + (size_t) r.max_new > (size_t) m.short_seq_capacity() ||
                     std::any_of(r.ids.begin(), r.ids.end(), [&](int id) { return id < 0 || id >= m.vocab(); }) ||
                     std::any_of(acts.begin(), acts.end(), [&](const auto& p) { return p->r.rid == r.rid; })) break;
+                // Allow width two and leave room for the sampled final input
+                // and a drain. All existing FIFO and request guards still apply.
+                if (early_left && r.ids.size() > size_t(2 * (early_left - 4))) break;
                 a->seq = nseq + i;
                 bind(a->seq);
                 std::string why;
