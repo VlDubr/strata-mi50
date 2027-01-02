@@ -1,0 +1,8 @@
+gpu=0 arch=gfx906:sramecc+:xnack-
+rows=512 unique=1 projected=256 input=ffffffff kv=ffffffff hidden=ffffffff
+rows=768 unique=256 projected=256 input=ffffffff kv=ffffffff hidden=ffffffff
+rows=768 unique=257 projected=512 input=ffffffff kv=ffffffff hidden=ffffffff
+rows=1024 unique=765 projected=768 input=ffffffff kv=ffffffff hidden=ffffffff
+rows=3072 unique=931 projected=1024 input=ffffffff kv=ffffffff hidden=ffffffff
+rows=4096 unique=2150 projected=2304 input=ffffffff kv=ffffffff hidden=ffffffff
+exact 6 cases elapsed=1.893s

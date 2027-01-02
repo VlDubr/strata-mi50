@@ -1,0 +1,10 @@
+fat17ep gpu=0 arch=gfx906 hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 seed=5719 ns=256 m=1280 k=6144 lda=6144 ldb=6144 ldc=25600 tiles=20
+screen n=256 ids=93 exact=37 mismatch=56 guards=0
+shortlist n=256 id=-605559679 single_ms=0.64464
+shortlist n=256 id=-605559663 single_ms=0.64480
+parity seed=5719 exact=2 active=6553600 guards=0
+parity seed=2654433262 exact=2 active=6553600 guards=0
+trial ns=256 mode=group_id id=-605559679 group=256 status=exact hip_ms=19.21571 sol_ms=13.06314 median_pct=+32.098 abba_pct=+31.977 baab_pct=+32.098 min_pct=+31.609
+trial ns=256 mode=group_id id=-605559663 group=256 status=exact hip_ms=17.34803 sol_ms=12.95482 median_pct=+25.003 abba_pct=+25.293 baab_pct=+25.003 min_pct=+24.721
+recommend ns=256 mode=group_id id=-605559679 group=256 median_pct=+32.098
+done elapsed_s=1.956

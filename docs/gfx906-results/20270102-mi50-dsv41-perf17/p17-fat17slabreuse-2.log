@@ -1,0 +1,13 @@
+slabreuse17 device=2 arch=gfx906:sramecc+:xnack- rocblas=5.6.0.8d1ae90eff7 hipblas=3.6.0 T=3047 tail=743 seed=37203 seed2=2654464234 K=8192 D=5120 Q5_K rounds=4
+reject mode=wide first_word=1024
+reject mode=wide3 first_word=64
+reject mode=wide679 first_word=1024
+reject mode=wide663 first_word=1024
+parity seed=37203 plans=5 fp16=66904064 fp32=15600640 guards=0
+parity seed=2654464234 plans=5 fp16=66904064 fp32=15600640 guards=0
+trial T=3047 mode=same m=1024 group=1 id=0 exact=2 guards=0 base_ms=32.9561 candidate_ms=32.0678 saved_ms=+0.9388 median_pct=+2.849 abba_pct=+2.675 baab_pct=+2.849 worst_pct=+2.233
+trial T=3047 mode=prefix m=1024 group=3 id=0 exact=2 guards=0 base_ms=33.0624 candidate_ms=30.1647 saved_ms=+2.8952 median_pct=+8.771 abba_pct=+8.835 baab_pct=+8.715 worst_pct=+8.350
+trial T=3047 mode=tiled663 m=1024 group=4 id=-605559663 exact=2 guards=0 base_ms=33.1007 candidate_ms=27.1627 saved_ms=+5.9263 median_pct=+17.914 abba_pct=+17.770 baab_pct=+17.934 worst_pct=+17.328
+trial T=3047 mode=tiled m=1024 group=4 id=0 exact=2 guards=0 base_ms=33.0898 candidate_ms=29.0624 saved_ms=+4.0376 median_pct=+12.202 abba_pct=+11.944 baab_pct=+12.287 worst_pct=+11.678
+trial T=3047 mode=tiled679 m=1024 group=4 id=-605559679 exact=2 guards=0 base_ms=33.0777 candidate_ms=29.0792 saved_ms=+4.0232 median_pct=+12.159 abba_pct=+12.159 baab_pct=+12.078 worst_pct=+11.839
+done elapsed_s=4.579

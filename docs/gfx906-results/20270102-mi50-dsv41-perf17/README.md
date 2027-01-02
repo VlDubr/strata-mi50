@@ -1,0 +1,60 @@
+# DeepSeek V4.1 Flash 1214 on four MI50s, perf17
+
+The [perf16e](../20270101-mi50-dsv41-cold16/README.md) service is the control for this series. The model is `deepseek-v4.1-flash-1214-uncensored-iq2_xs`. Four 32 GiB MI50s split the 40 layers. The EPYC 7302 has 16 CPU expert workers, 4,719 host experts and 10,641 GPU experts. All runs keep five routed experts, eight simultaneous conversations and a 262,144-token context. [Profiles](profiles.json) record the build digests and environment differences. Each letter is a complete experiment with several settings changing together.
+
+## Decode and cold prefill through J
+
+The [loopback client](../../../tools/mi50_gaps17.py) measured 128 output tokens per request. N1 is client decode speed after first content. The other columns give total output tokens divided by the wall time of each wave. All rates are tokens/s. Values are medians of five waves per level on the [control](p17base-decode.jsonl) and ten per level on A–J, pooled across two passes. The gap column includes every interval between consecutive nonempty SSE chunks. A chunk can hold several tokens. Each of the 1,500 timed answers on A–J matched the corresponding control hash and usage checks.
+
+| Profile | N1 | Sum 2 | Sum 4 | Sum 8 | Max gap, ms | 131,072 TTFT, s | Cold hash |
+|:--|--:|--:|--:|--:|--:|--:|:--|
+| perf16e | 40.63 | 79.32 | 142.84 | 211.22 | 112 | 306.87 | Control |
+| A | 40.37 | 78.88 | 142.45 | 211.17 | 129 | 293.69 | Same |
+| B | 40.40 | 79.48 | 143.47 | 210.31 | 21,222 | 291.31 | Same |
+| C | 40.45 | 79.62 | 143.74 | 212.50 | 87 | 288.91 | Changed |
+| D | 40.72 | 79.97 | 144.19 | 214.45 | 83 | 289.11 | Same |
+| E | 41.09 | 80.71 | 145.88 | 214.37 | 487 | 285.90 | Same |
+| F | 42.36 | 83.20 | 150.28 | 222.07 | 96 | 278.48 | Same |
+| G | 43.06 | 84.36 | 151.94 | 220.19 | 82 | 277.27 | Same |
+| [H](p17h-decode.jsonl) | 44.63 | 87.29 | 156.36 | 229.91 | 110 | 273.73 | Same |
+| [I](p17i-decode.jsonl) | 45.31 | 88.73 | 159.38 | 236.32 | 75 | 271.04 | Same |
+| [J](p17j-decode.jsonl) | 45.98 | 90.26 | 162.87 | 243.35 | 117 | 269.80 | Same |
+
+J increased N1 by 13.2% and eight-client throughput by 15.2% over the control recorded in this series. The earlier perf16e report pooled two passes and reported 40.33 and 213.13 tok/s. The separate [saturation and release tests](arrivals.md) show how late arrivals changed the gaps between chunks.
+
+Decode used the standard 225 W per-card limit. Each cold test used 105 W per card. Cold means zero prompt tokens reused by the model. The server was already running, and the OS page cache could be warm. Each length was measured once per build with 96 output tokens. TTFT measures wall time from request start through first content. The server prefill rate excludes some client overhead. Client decode uses the remaining 95 tokens. See the [clock and power events](power-events.json) and the per-run thermal files. Power entries record the setting and restoration of the limit in microwatts. They do not measure energy.
+
+| Input | perf16e TTFT, s | H, s | I, s | J, s | J change | Real prefill, perf16e → J | Decode, perf16e → J |
+|--:|--:|--:|--:|--:|--:|--:|--:|
+| [131,072](p17j-131072.jsonl) | 306.87 | 273.73 | 271.04 | 269.80 | −12.1% | 427.62 → 486.45 | 34.12 → 37.68 |
+| [196,608](p17j-196608.jsonl) | 435.45 | 399.71 | 400.22 | 400.63 | −8.0% | 452.06 → 491.41 | 33.98 → 37.83 |
+| [262,040](p17j-262040.jsonl) | 584.98 | 543.80 | 539.24 | 535.73 | −8.4% | 448.48 → 489.78 | 33.83 → 37.87 |
+
+All nine answer hashes matched the three controls. The longest control included 2.07 s for cooling. H, I and J recorded zero cooling pauses on all three inputs. J took 0.41 s longer than I on the middle input. Single cold samples cannot resolve that difference. The model has room for 104 more tokens at the longest input. The [scheduler report](scheduling.md) also tests cold retrieval while serving other users, bursts of short arrivals, full pipelines and 512-token generation. Some latency metrics move in opposite directions. In H a second late request after a slot release waited 3.21 s versus 2.26 s on G.
+
+## Checks and exceptions
+
+* C changed the long chunk to 4,096 and produced a different answer on the 131,072 speed test. D returned to 3,072. The [kernel report](kernels.md) records the arithmetic and shape checks.
+* F changed one response in each of four [sampling and penalty waves](p17f-smoke.jsonl). It also failed additional [seeded sampling](p17f-seed.jsonl) and [512-token tests](p17f-series.jsonl). The first saturation wave also contained changed answers. G restored the original reduction order in the QK kernel. G through J each match all 78 arithmetic, sampling, penalty and reordered-seed checks. The [small retrieval set](p17h-small.jsonl) still has one wrong answer out of 15, the same as the control. Hash equality covers only the tested inputs.
+* [B](p17b-decode.jsonl) had a 21.22 s SSE gap. The [repeat](p17b-repeat-decode.jsonl) completed without a gap of that size. The full range includes the outlier. CPU and queue samples are in [cpu.py](cpu.py).
+* A monitoring exception ended the first A wear attempt at startup. The successful retry is in the [storage report](storage.md). The first G cold run stopped after a transient GPU telemetry read failure. Its [partial record](p17g-partial-131072-thermal.json) is separate. The completed retry used the same binary and a cold prompt. Subsequent runs retry only transient telemetry reads and retain the thermal cutoffs.
+* A separate continuous 38-wave late-arrival experiment on H reached the 100 °C junction guard at the standard limit. Its first seven waves are excluded. The comparison for this workload uses a 105 W cap on each card throughout.
+
+## Recheck the measurements
+
+Run these commands from this directory in the checkout. The scripts use the Python standard library and local evidence files. Host-to-device byte counts refer to expert copies. Estimates for alternative slot counts come from replay of the same access order.
+
+```sh
+python3 -B overview.py p17a p17b p17c p17d p17e p17f p17g p17h p17i p17j
+python3 -B overview.py --full --reject-changes p17h p17i p17j
+python3 -B summary17.py p17h p17i p17j
+python3 -B answers.py --seed --report p17f p17g p17h p17i p17j
+python3 -B answers.py --seed p17g p17h p17i p17j
+python3 -B mixed.py p17a p17b p17c p17d p17e p17f p17g p17h p17i p17j
+python3 -B transfers.py --contexts p17h p17i p17j
+python3 -B pipeline.py --contexts p17h p17i p17j
+python3 -B waits.py p17j:131072 p17j:196608 p17j:262040
+python3 -B storage.py p17a p17h
+```
+
+[Storage and RAM](storage.md) separates server writes during the timed replay from the final KV flush and whole-device write counters. Delayed writes can lose recent cache updates if the service crashes. The tests use orderly shutdowns. These counters do not measure physical NAND wear.

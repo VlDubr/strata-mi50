@@ -1,0 +1,110 @@
+fat17path3 device=1 arch=gfx906 rocblas=5.6.0.8d1ae90eff7 hipblas=3.6.0 seed=19784 seed2=2654418161 limit=10 FAT17=3 packet=4
+parity type=IQ2_XXS ns=24,25,28,32 seed=19784 id=0 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=33,35,39,47 seed=19784 id=0 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=49,51,56,64 seed=19784 id=0 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=65,66,67,68 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=69,70,71,72 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=73,74,75,76 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=77,78,79,80 seed=19784 id=-605559662 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=81,82,83,84 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=85,86,87,88 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=89,90,91,92 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=92,93,94,95 seed=19784 id=-605559662 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=96,100,110,128 seed=19784 id=-605559664 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=131,152,166,192 seed=19784 id=-605559664 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=193,201,228,247 seed=19784 id=0 rows=1 down=1 exact=1 guards=0
+parity type=IQ2_XXS ns=257,282,312,384 seed=19784 id=-605559681 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=488,521,599,640 seed=19784 id=-605559681 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=645,661,682,704 seed=19784 id=-605559681 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=706,714,740,762 seed=19784 id=-605559682 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=773,833,920,1008 seed=19784 id=-605559681 rows=0 down=0 exact=1 guards=0
+parity type=IQ2_XXS ns=24,25,28,32 seed=2654418161 id=0 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=24,25,28,32 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=2.450636 candidate_packet_ms=2.298477 median_pct=+6.246 abba_pct=+6.246 baab_pct=+4.825 min_pct=+2.234
+trial type=IQ2_XXS phase=down ns=24,25,28,32 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=1.132558 candidate_packet_ms=1.411918 median_pct=-26.153 abba_pct=-23.099 baab_pct=-27.866 min_pct=-29.301
+parity type=IQ2_XXS ns=33,35,39,47 seed=2654418161 id=0 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=33,35,39,47 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.103516 candidate_packet_ms=4.733914 median_pct=-52.427 abba_pct=-56.459 baab_pct=-47.009 min_pct=-56.738
+trial type=IQ2_XXS phase=down ns=33,35,39,47 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=1.546958 candidate_packet_ms=1.710798 median_pct=-10.749 abba_pct=-8.407 baab_pct=-13.215 min_pct=-13.438
+parity type=IQ2_XXS ns=49,51,56,64 seed=2654418161 id=0 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=49,51,56,64 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.273435 candidate_packet_ms=3.944795 median_pct=-20.593 abba_pct=-23.105 baab_pct=-16.394 min_pct=-23.627
+trial type=IQ2_XXS phase=down ns=49,51,56,64 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=2.156957 candidate_packet_ms=2.328717 median_pct=-7.692 abba_pct=-7.820 baab_pct=-5.874 min_pct=-7.825
+parity type=IQ2_XXS ns=65,66,67,68 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=65,66,67,68 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=4.437274 candidate_packet_ms=5.321193 median_pct=-19.713 abba_pct=-21.231 baab_pct=-18.679 min_pct=-23.054
+parity type=IQ2_XXS ns=69,70,71,72 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=69,70,71,72 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=5.239193 candidate_packet_ms=5.212713 median_pct=-0.259 abba_pct=-0.259 baab_pct=-0.400 min_pct=-2.235
+parity type=IQ2_XXS ns=73,74,75,76 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=73,74,75,76 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=5.484473 candidate_packet_ms=5.208073 median_pct=+3.962 abba_pct=+3.962 baab_pct=+3.712 min_pct=+2.324
+parity type=IQ2_XXS ns=77,78,79,80 seed=2654418161 id=-605559662 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=77,78,79,80 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.100791 candidate_packet_ms=5.135753 median_pct=+13.696 abba_pct=+14.485 baab_pct=+13.643 min_pct=+12.819
+trial type=IQ2_XXS phase=gu ns=77,78,79,80 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=5.756151 candidate_packet_ms=7.097430 median_pct=-23.538 abba_pct=-23.720 baab_pct=-22.177 min_pct=-23.854
+trial type=IQ2_XXS phase=gu ns=77,78,79,80 mode=idrows id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.087432 candidate_packet_ms=5.389032 median_pct=+12.750 abba_pct=+13.402 baab_pct=+9.308 min_pct=+6.207
+trial type=IQ2_XXS phase=down ns=77,78,79,80 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=2.469996 candidate_packet_ms=2.515996 median_pct=-0.772 abba_pct=-3.393 baab_pct=+0.049 min_pct=-5.740
+parity type=IQ2_XXS ns=81,82,83,84 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=81,82,83,84 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.269271 candidate_packet_ms=5.233752 median_pct=+14.647 abba_pct=+15.318 baab_pct=+14.465 min_pct=+13.952
+parity type=IQ2_XXS ns=85,86,87,88 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=85,86,87,88 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.586551 candidate_packet_ms=5.195353 median_pct=+19.159 abba_pct=+19.257 baab_pct=+18.962 min_pct=+18.601
+parity type=IQ2_XXS ns=89,90,91,92 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=89,90,91,92 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.957430 candidate_packet_ms=5.182153 median_pct=+23.568 abba_pct=+23.062 baab_pct=+24.451 min_pct=+23.029
+parity type=IQ2_XXS ns=92,93,94,95 seed=2654418161 id=-605559662 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=92,93,94,95 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.683111 candidate_packet_ms=5.249673 median_pct=+19.638 abba_pct=+19.638 baab_pct=+19.979 min_pct=+18.948
+parity type=IQ2_XXS ns=96,100,110,128 seed=2654418161 id=-605559664 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=96,100,110,128 mode=id id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.866473 candidate_packet_ms=4.895913 median_pct=-2.079 abba_pct=-1.423 baab_pct=-2.735 min_pct=-2.735
+trial type=IQ2_XXS phase=gu ns=96,100,110,128 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=4.677274 candidate_packet_ms=4.540314 median_pct=+2.937 abba_pct=+2.947 baab_pct=+2.926 min_pct=+2.926
+trial type=IQ2_XXS phase=gu ns=96,100,110,128 mode=idrows id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.883193 candidate_packet_ms=4.790233 median_pct=+0.891 abba_pct=+0.402 baab_pct=+1.380 min_pct=+0.402
+trial type=IQ2_XXS phase=down ns=96,100,110,128 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=3.340396 candidate_packet_ms=3.266876 median_pct=+2.379 abba_pct=+2.651 baab_pct=+2.107 min_pct=+2.107
+parity type=IQ2_XXS ns=131,152,166,192 seed=2654418161 id=-605559664 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=131,152,166,192 mode=id id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=6.540551 candidate_packet_ms=6.259751 median_pct=+2.558 abba_pct=+0.339 baab_pct=+4.777 min_pct=+0.339
+trial type=IQ2_XXS phase=gu ns=131,152,166,192 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=6.180792 candidate_packet_ms=5.949512 median_pct=+3.297 abba_pct=+2.671 baab_pct=+3.923 min_pct=+2.671
+trial type=IQ2_XXS phase=gu ns=131,152,166,192 mode=idrows id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=6.559911 candidate_packet_ms=6.090791 median_pct=+5.523 abba_pct=+6.409 baab_pct=+4.638 min_pct=+4.638
+trial type=IQ2_XXS phase=down ns=131,152,166,192 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=5.487432 candidate_packet_ms=5.359032 median_pct=+1.792 abba_pct=+1.610 baab_pct=+1.975 min_pct=+1.610
+parity type=IQ2_XXS ns=193,201,228,247 seed=2654418161 id=0 rows=1 down=1 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=193,201,228,247 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=8.133589 candidate_packet_ms=7.997589 median_pct=+1.624 abba_pct=+1.703 baab_pct=+1.544 min_pct=+1.544
+trial type=IQ2_XXS phase=down ns=193,201,228,247 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=6.500072 candidate_packet_ms=6.463351 median_pct=+0.749 abba_pct=+0.546 baab_pct=+0.951 min_pct=+0.546
+parity type=IQ2_XXS ns=257,282,312,384 seed=2654418161 id=-605559681 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=257,282,312,384 mode=id id=-605559681 rounds=2 seeds=2 guards=0 base_packet_ms=10.466226 candidate_packet_ms=9.907347 median_pct=+5.958 abba_pct=+6.408 baab_pct=+5.509 min_pct=+5.509
+parity type=IQ2_XXS ns=488,521,599,640 seed=2654418161 id=-605559681 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=488,521,599,640 mode=id id=-605559681 rounds=2 seeds=2 guards=0 base_packet_ms=18.470696 candidate_packet_ms=16.516458 median_pct=+10.880 abba_pct=+10.580 baab_pct=+11.180 min_pct=+10.580
+parity type=IQ2_XXS ns=645,661,682,704 seed=2654418161 id=-605559681 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=645,661,682,704 mode=id id=-605559681 rounds=2 seeds=2 guards=0 base_packet_ms=22.210610 candidate_packet_ms=19.712454 median_pct=+11.021 abba_pct=+11.012 baab_pct=+11.030 min_pct=+11.012
+parity type=IQ2_XXS ns=706,714,740,762 seed=2654418161 id=-605559682 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=706,714,740,762 mode=id id=-605559682 rounds=2 seeds=2 guards=0 base_packet_ms=24.178048 candidate_packet_ms=21.260612 median_pct=+12.351 abba_pct=+12.881 baab_pct=+11.821 min_pct=+11.821
+parity type=IQ2_XXS ns=773,833,920,1008 seed=2654418161 id=-605559681 rows=0 down=0 exact=1 guards=0
+trial type=IQ2_XXS phase=gu ns=773,833,920,1008 mode=id id=-605559681 rounds=2 seeds=2 guards=0 base_packet_ms=29.487000 candidate_packet_ms=25.197648 median_pct=+14.728 abba_pct=+14.930 baab_pct=+14.525 min_pct=+14.525
+parity type=IQ2_XS ns=24,25,28,32 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_XS ns=33,35,39,47 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_XS ns=49,51,56,64 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_XS ns=77,78,79,80 seed=19784 id=-605559662 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_XS ns=96,100,110,128 seed=19784 id=-605559664 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_XS ns=24,25,28,32 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_XS phase=gu ns=24,25,28,32 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=2.200317 candidate_packet_ms=3.577435 median_pct=-52.081 abba_pct=-73.808 baab_pct=-34.083 min_pct=-88.031
+parity type=IQ2_XS ns=33,35,39,47 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_XS phase=gu ns=33,35,39,47 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.074636 candidate_packet_ms=5.523673 median_pct=-74.714 abba_pct=-75.902 baab_pct=-74.500 min_pct=-78.020
+parity type=IQ2_XS ns=49,51,56,64 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_XS phase=gu ns=49,51,56,64 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.321436 candidate_packet_ms=4.273514 median_pct=-26.199 abba_pct=-28.994 baab_pct=-25.784 min_pct=-32.074
+parity type=IQ2_XS ns=77,78,79,80 seed=2654418161 id=-605559662 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_XS phase=gu ns=77,78,79,80 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.968230 candidate_packet_ms=5.072714 median_pct=+25.771 abba_pct=+24.932 baab_pct=+26.763 min_pct=+23.992
+trial type=IQ2_XS phase=gu ns=77,78,79,80 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=6.694231 candidate_packet_ms=7.124551 median_pct=-6.678 abba_pct=-6.620 baab_pct=-6.678 min_pct=-7.282
+trial type=IQ2_XS phase=gu ns=77,78,79,80 mode=idrows id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=6.917590 candidate_packet_ms=5.990552 median_pct=+12.767 abba_pct=+14.023 baab_pct=+12.666 min_pct=+12.031
+parity type=IQ2_XS ns=96,100,110,128 seed=2654418161 id=-605559664 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_XS phase=gu ns=96,100,110,128 mode=id id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.831914 candidate_packet_ms=4.811754 median_pct=-1.042 abba_pct=+0.032 baab_pct=-2.115 min_pct=-2.115
+trial type=IQ2_XS phase=gu ns=96,100,110,128 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=4.659194 candidate_packet_ms=4.558714 median_pct=+2.111 abba_pct=+2.138 baab_pct=+2.085 min_pct=+2.085
+trial type=IQ2_XS phase=gu ns=96,100,110,128 mode=idrows id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.803593 candidate_packet_ms=4.757034 median_pct=+0.291 abba_pct=-0.986 baab_pct=+1.568 min_pct=-0.986
+parity type=IQ2_S ns=24,25,28,32 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_S ns=33,35,39,47 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_S ns=49,51,56,64 seed=19784 id=0 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_S ns=77,78,79,80 seed=19784 id=-605559662 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_S ns=96,100,110,128 seed=19784 id=-605559664 rows=1 down=0 exact=1 guards=0
+parity type=IQ2_S ns=24,25,28,32 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_S phase=gu ns=24,25,28,32 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=2.255837 candidate_packet_ms=3.884235 median_pct=-69.519 abba_pct=-73.306 baab_pct=-59.226 min_pct=-77.092
+parity type=IQ2_S ns=33,35,39,47 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_S phase=gu ns=33,35,39,47 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.131116 candidate_packet_ms=5.565193 median_pct=-71.117 abba_pct=-72.186 baab_pct=-69.797 min_pct=-72.343
+parity type=IQ2_S ns=49,51,56,64 seed=2654418161 id=0 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_S phase=gu ns=49,51,56,64 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=3.359276 candidate_packet_ms=4.364954 median_pct=-28.031 abba_pct=-28.426 baab_pct=-28.017 min_pct=-28.816
+parity type=IQ2_S ns=77,78,79,80 seed=2654418161 id=-605559662 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_S phase=gu ns=77,78,79,80 mode=id id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=7.072951 candidate_packet_ms=5.215433 median_pct=+24.194 abba_pct=+23.562 baab_pct=+25.017 min_pct=+23.557
+trial type=IQ2_S phase=gu ns=77,78,79,80 mode=rows id=0 rounds=4 seeds=2 guards=0 base_packet_ms=6.796231 candidate_packet_ms=7.097671 median_pct=-4.388 abba_pct=-4.388 baab_pct=-4.682 min_pct=-5.377
+trial type=IQ2_S phase=gu ns=77,78,79,80 mode=idrows id=-605559662 rounds=4 seeds=2 guards=0 base_packet_ms=7.068951 candidate_packet_ms=5.932632 median_pct=+15.755 abba_pct=+15.529 baab_pct=+15.938 min_pct=+15.287
+parity type=IQ2_S ns=96,100,110,128 seed=2654418161 id=-605559664 rows=1 down=0 exact=1 guards=0
+trial type=IQ2_S phase=gu ns=96,100,110,128 mode=id id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.950954 candidate_packet_ms=5.049273 median_pct=-2.511 abba_pct=-2.494 baab_pct=-2.527 min_pct=-2.527
+trial type=IQ2_S phase=gu ns=96,100,110,128 mode=rows id=0 rounds=2 seeds=2 guards=0 base_packet_ms=4.806954 candidate_packet_ms=4.587274 median_pct=+4.528 abba_pct=+4.347 baab_pct=+4.709 min_pct=+4.347
+trial type=IQ2_S phase=gu ns=96,100,110,128 mode=idrows id=-605559664 rounds=2 seeds=2 guards=0 base_packet_ms=4.930554 candidate_packet_ms=4.809274 median_pct=+1.639 abba_pct=+0.741 baab_pct=+2.536 min_pct=+0.741
+done elapsed_s=10.176

@@ -1,0 +1,10 @@
+GPU0 gfx906:sramecc+:xnack- seed=1214 3 raw Q5_K maps 9 ABBA x 12 GEMV13+hc_post, Q8 outside events
+T=1 lane0 base_us=47.600 us=46.807 saved_us=+0.907 wins=9/9 exact=1
+T=1 quad  base_us=47.907 us=45.373 saved_us=+2.553 wins=9/9 exact=1
+T=1 lds   base_us=48.240 us=48.207 saved_us=+0.020 wins=5/9 exact=1
+T=1 exact=48/48
+T=2 lane0 base_us=50.800 us=53.887 saved_us=-3.073 wins=0/9 exact=1
+T=2 quad  base_us=51.880 us=50.780 saved_us=+1.060 wins=8/9 exact=1
+T=2 lds   base_us=51.327 us=56.347 saved_us=-4.827 wins=0/9 exact=1
+T=2 exact=48/48
+elapsed=0.672s

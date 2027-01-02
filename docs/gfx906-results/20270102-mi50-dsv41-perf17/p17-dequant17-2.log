@@ -1,0 +1,4 @@
+meta device=2 arch=gfx906:sramecc+:xnack- type=Q5_K rows=3072 reps=5 seed=39 fat_r=1024 slots=8 decodes=32 cached=8
+timing mode=dequant base_ms=1.272961 reuse_ms=0.322560 paired_saved_ms=0.950401
+timing mode=dequant_gemm base_ms=27.513603 reuse_ms=27.324486 paired_saved_ms=0.294079
+pass decoded_fp16=33554432 compared_fp32=25165824

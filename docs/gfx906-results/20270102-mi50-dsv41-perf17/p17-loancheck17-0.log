@@ -1,0 +1,96 @@
+gfx906:sramecc+:xnack- GPU0 seed=1702 mode0=q8-32 mode1=Q8_K mode2=CPU bytes before both products and CPU parts before sum
+ty=17 x[32]=1/512 CPU=0*-0x1.020408p-7 GPU=127*0x1.020408p-16
+ty=17 T=1 n=1 pat=0 mode=0 diffs xq=2 xd=8 h=2304 hq=1987 hd=72 part=5120 sum=5120
+ty=17 T=1 n=1 pat=0 mode=1 diffs xq=0 xd=0 h=439 hq=0 hd=8 part=3857 sum=3652
+ty=17 T=1 n=1 pat=0 mode=2 diffs xq=0 xd=0 h=439 hq=0 hd=0 part=3637 sum=0
+ty=17 T=1 n=2 pat=0 mode=0 diffs xq=2 xd=8 h=4608 hq=3857 hd=144 part=10240 sum=5120
+ty=17 T=1 n=2 pat=0 mode=1 diffs xq=0 xd=0 h=878 hq=0 hd=24 part=7628 sum=3988
+ty=17 T=1 n=2 pat=0 mode=2 diffs xq=0 xd=0 h=878 hq=0 hd=0 part=7294 sum=1513
+ty=17 T=2 n=1 pat=0 mode=0 diffs xq=3 xd=15 h=4608 hq=4004 hd=144 part=10240 sum=10240
+ty=17 T=2 n=1 pat=0 mode=1 diffs xq=0 xd=0 h=881 hq=0 hd=24 part=7594 sum=7179
+ty=17 T=2 n=1 pat=0 mode=2 diffs xq=0 xd=0 h=881 hq=0 hd=0 part=7299 sum=0
+ty=17 T=2 n=2 pat=0 mode=0 diffs xq=3 xd=15 h=9216 hq=7740 hd=288 part=20480 sum=10240
+ty=17 T=2 n=2 pat=0 mode=1 diffs xq=0 xd=0 h=1758 hq=0 hd=56 part=15195 sum=7957
+ty=17 T=2 n=2 pat=0 mode=2 diffs xq=0 xd=0 h=1758 hq=0 hd=0 part=14646 sum=2988
+ty=17 T=1 n=1 pat=1 mode=0 diffs xq=3867 xd=149 h=2304 hq=2033 hd=72 part=5120 sum=5120
+ty=17 T=1 n=1 pat=1 mode=1 diffs xq=0 xd=0 h=1991 hq=0 hd=32 part=4235 sum=4098
+ty=17 T=1 n=1 pat=1 mode=2 diffs xq=0 xd=0 h=1991 hq=0 hd=0 part=3634 sum=0
+first xq idx=0 cpu=-0x1.b8p+5 gpu=0x1.cp+5
+first h idx=0 cpu=-0x1.0106ecp-4 gpu=-0x1.02e4a4p-4
+first part idx=0 cpu=-0x1.1dcdb2p-3 gpu=-0x1.1c4c5ep-3
+first sum idx=0 cpu=-0x1.359de8p-4 gpu=-0x1.2ef29ap-4
+ty=17 T=1 n=2 pat=1 mode=0 diffs xq=4519 xd=156 h=4608 hq=3985 hd=144 part=10240 sum=5120
+first h idx=0 cpu=-0x1.0106ecp-4 gpu=-0x1.0106f2p-4
+first part idx=0 cpu=-0x1.1dcdb2p-3 gpu=-0x1.1dcdb4p-3
+first sum idx=0 cpu=-0x1.359de8p-4 gpu=-0x1.359dfp-4
+ty=17 T=1 n=2 pat=1 mode=1 diffs xq=0 xd=0 h=3995 hq=0 hd=104 part=8875 sum=4576
+first h idx=0 cpu=-0x1.0106ecp-4 gpu=-0x1.0106f2p-4
+first part idx=0 cpu=-0x1.1dcdb2p-3 gpu=-0x1.1dcdb4p-3
+first sum idx=0 cpu=-0x1.359de8p-4 gpu=-0x1.359deap-4
+ty=17 T=1 n=2 pat=1 mode=2 diffs xq=0 xd=0 h=3995 hq=0 hd=0 part=7326 sum=1505
+ty=17 T=2 n=1 pat=1 mode=0 diffs xq=8846 xd=309 h=4608 hq=4120 hd=144 part=10240 sum=10240
+ty=17 T=2 n=1 pat=1 mode=1 diffs xq=1 xd=0 h=4285 hq=10 hd=120 part=9211 sum=9041
+ty=17 T=2 n=1 pat=1 mode=2 diffs xq=0 xd=0 h=4006 hq=0 hd=0 part=7318 sum=0
+ty=17 T=2 n=2 pat=1 mode=0 diffs xq=8125 xd=299 h=9216 hq=8089 hd=288 part=20480 sum=10240
+ty=17 T=2 n=2 pat=1 mode=1 diffs xq=0 xd=0 h=7964 hq=0 hd=208 part=17028 sum=8846
+ty=17 T=2 n=2 pat=1 mode=2 diffs xq=0 xd=0 h=7964 hq=0 hd=0 part=14714 sum=3015
+ty=17 T=1 n=1 pat=2 mode=0 diffs xq=4443 xd=140 h=2304 hq=2012 hd=72 part=5120 sum=5120
+ty=17 T=1 n=1 pat=2 mode=1 diffs xq=0 xd=0 h=1952 hq=0 hd=40 part=4019 sum=3856
+ty=17 T=1 n=1 pat=2 mode=2 diffs xq=0 xd=0 h=1952 hq=0 hd=0 part=3624 sum=0
+ty=17 T=1 n=2 pat=2 mode=0 diffs xq=4450 xd=140 h=4608 hq=4048 hd=144 part=10240 sum=5120
+ty=17 T=1 n=2 pat=2 mode=1 diffs xq=0 xd=0 h=4020 hq=0 hd=88 part=8738 sum=4507
+ty=17 T=1 n=2 pat=2 mode=2 diffs xq=0 xd=0 h=4020 hq=0 hd=0 part=7265 sum=1456
+ty=17 T=2 n=1 pat=2 mode=0 diffs xq=8897 xd=280 h=4608 hq=4296 hd=144 part=10240 sum=10240
+ty=17 T=2 n=1 pat=2 mode=1 diffs xq=0 xd=0 h=4039 hq=0 hd=88 part=8846 sum=8606
+ty=17 T=2 n=1 pat=2 mode=2 diffs xq=0 xd=0 h=4039 hq=0 hd=0 part=7380 sum=0
+ty=17 T=2 n=2 pat=2 mode=0 diffs xq=8889 xd=280 h=9216 hq=8091 hd=288 part=20479 sum=10240
+ty=17 T=2 n=2 pat=2 mode=1 diffs xq=0 xd=0 h=8025 hq=0 hd=200 part=17014 sum=8817
+ty=17 T=2 n=2 pat=2 mode=2 diffs xq=0 xd=0 h=8025 hq=0 hd=0 part=14619 sum=3052
+ty=16 x[32]=1/512 CPU=0*-0x1.020408p-7 GPU=127*0x1.020408p-16
+ty=16 T=1 n=1 pat=0 mode=0 diffs xq=2 xd=8 h=2304 hq=1841 hd=72 part=5120 sum=5120
+ty=16 T=1 n=1 pat=0 mode=1 diffs xq=0 xd=0 h=435 hq=0 hd=16 part=3732 sum=3523
+ty=16 T=1 n=1 pat=0 mode=2 diffs xq=0 xd=0 h=435 hq=0 hd=0 part=3640 sum=0
+ty=16 T=1 n=2 pat=0 mode=0 diffs xq=2 xd=8 h=4608 hq=3799 hd=144 part=10240 sum=5120
+ty=16 T=1 n=2 pat=0 mode=1 diffs xq=0 xd=0 h=848 hq=0 hd=48 part=7606 sum=4013
+ty=16 T=1 n=2 pat=0 mode=2 diffs xq=0 xd=0 h=848 hq=0 hd=0 part=7318 sum=1479
+ty=16 T=2 n=1 pat=0 mode=0 diffs xq=3 xd=15 h=4608 hq=3748 hd=144 part=10240 sum=10240
+ty=16 T=2 n=1 pat=0 mode=1 diffs xq=0 xd=0 h=859 hq=0 hd=32 part=7782 sum=7400
+ty=16 T=2 n=1 pat=0 mode=2 diffs xq=0 xd=0 h=859 hq=0 hd=0 part=7264 sum=0
+ty=16 T=2 n=2 pat=0 mode=0 diffs xq=3 xd=15 h=9216 hq=7653 hd=288 part=20480 sum=10240
+ty=16 T=2 n=2 pat=0 mode=1 diffs xq=0 xd=0 h=1695 hq=0 hd=112 part=15852 sum=8288
+ty=16 T=2 n=2 pat=0 mode=2 diffs xq=0 xd=0 h=1695 hq=0 hd=0 part=14602 sum=3008
+ty=16 T=1 n=1 pat=1 mode=0 diffs xq=4415 xd=153 h=2304 hq=1941 hd=72 part=5120 sum=5120
+ty=16 T=1 n=1 pat=1 mode=1 diffs xq=0 xd=0 h=1980 hq=0 hd=56 part=4225 sum=4095
+ty=16 T=1 n=1 pat=1 mode=2 diffs xq=0 xd=0 h=1980 hq=0 hd=0 part=3625 sum=0
+first xq idx=0 cpu=-0x1.74p+6 gpu=0x1.8p+6
+first h idx=0 cpu=0x1.200b6p-3 gpu=0x1.1aec88p-3
+first part idx=0 cpu=-0x1.0f845cp-2 gpu=-0x1.0e550ep-2
+first sum idx=0 cpu=-0x1.22bb3p-3 gpu=-0x1.22e9cp-3
+ty=16 T=1 n=2 pat=1 mode=0 diffs xq=4243 xd=153 h=4608 hq=3956 hd=144 part=10240 sum=5120
+first h idx=2 cpu=-0x1.8b1684p-5 gpu=-0x1.8b1682p-5
+first part idx=1 cpu=-0x1.1a6048p-6 gpu=-0x1.1a605p-6
+first sum idx=0 cpu=-0x1.22bb3p-3 gpu=-0x1.22bb2cp-3
+ty=16 T=1 n=2 pat=1 mode=1 diffs xq=0 xd=0 h=4024 hq=0 hd=104 part=8479 sum=4383
+first h idx=2 cpu=-0x1.8b1684p-5 gpu=-0x1.8b1682p-5
+first part idx=0 cpu=-0x1.0f845cp-2 gpu=-0x1.0f845ep-2
+first sum idx=1 cpu=0x1.9b1834p-5 gpu=0x1.9b1836p-5
+ty=16 T=1 n=2 pat=1 mode=2 diffs xq=0 xd=0 h=4024 hq=0 hd=0 part=7287 sum=1519
+ty=16 T=2 n=1 pat=1 mode=0 diffs xq=7736 xd=300 h=4608 hq=3944 hd=144 part=10240 sum=10240
+ty=16 T=2 n=1 pat=1 mode=1 diffs xq=1 xd=0 h=4300 hq=13 hd=120 part=9343 sum=9180
+ty=16 T=2 n=1 pat=1 mode=2 diffs xq=0 xd=0 h=4010 hq=0 hd=0 part=7326 sum=0
+ty=16 T=2 n=2 pat=1 mode=0 diffs xq=7705 xd=294 h=9216 hq=8160 hd=288 part=20480 sum=10240
+ty=16 T=2 n=2 pat=1 mode=1 diffs xq=1 xd=0 h=8629 hq=14 hd=224 part=18564 sum=9515
+ty=16 T=2 n=2 pat=1 mode=2 diffs xq=0 xd=0 h=7980 hq=0 hd=0 part=14711 sum=3033
+ty=16 T=1 n=1 pat=2 mode=0 diffs xq=4437 xd=140 h=2304 hq=2086 hd=72 part=5120 sum=5120
+ty=16 T=1 n=1 pat=2 mode=1 diffs xq=0 xd=0 h=1993 hq=0 hd=56 part=4293 sum=4147
+ty=16 T=1 n=1 pat=2 mode=2 diffs xq=0 xd=0 h=1993 hq=0 hd=0 part=3643 sum=0
+ty=16 T=1 n=2 pat=2 mode=0 diffs xq=4443 xd=140 h=4608 hq=4172 hd=144 part=10239 sum=5120
+ty=16 T=1 n=2 pat=2 mode=1 diffs xq=0 xd=0 h=4006 hq=0 hd=80 part=8280 sum=4322
+ty=16 T=1 n=2 pat=2 mode=2 diffs xq=0 xd=0 h=4006 hq=0 hd=0 part=7354 sum=1476
+ty=16 T=2 n=1 pat=2 mode=0 diffs xq=8901 xd=280 h=4608 hq=4117 hd=144 part=10240 sum=10240
+ty=16 T=2 n=1 pat=2 mode=1 diffs xq=0 xd=0 h=3979 hq=0 hd=96 part=8827 sum=8581
+ty=16 T=2 n=1 pat=2 mode=2 diffs xq=0 xd=0 h=3979 hq=0 hd=0 part=7330 sum=0
+ty=16 T=2 n=2 pat=2 mode=0 diffs xq=8895 xd=280 h=9216 hq=8234 hd=288 part=20479 sum=10240
+ty=16 T=2 n=2 pat=2 mode=1 diffs xq=0 xd=0 h=7984 hq=0 hd=160 part=16830 sum=8723
+ty=16 T=2 n=2 pat=2 mode=2 diffs xq=0 xd=0 h=7984 hq=0 hd=0 part=14624 sum=3007
+DIAGNOSTIC default incompatible h/part/sum=24/24. Counts report bitwise differences. No timing.

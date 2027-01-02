@@ -1,0 +1,26 @@
+fat17hz gpu=3 arch=gfx906 hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 seed=6217 slots=4
+parity=exact shape_n=369 rotated_cases=558 guards=0
+warm_ms=2325.03 down_pairs=10 last5_spread_pct=0.85 stable=1 measured_ms=11249.23
+mix shape=down n=24-481 jobs=64 mean_n=127.8 weight=101972 id=-605559675 hip_us=2729.49 sol_us=914.93 saved_pct=+66.48 abba_pct=+66.38 baab_pct=+66.48 hip_spread_pct=1.43 sol_spread_pct=0.52
+mix shape=gateup n=24-48 jobs=48 mean_n=34.2 weight=30262 id=-605559662 hip_us=1078.90 sol_us=492.86 saved_pct=+54.32 abba_pct=+54.23 baab_pct=+54.21 hip_spread_pct=0.57 sol_spread_pct=2.15
+mix shape=gateup n=49-64 jobs=48 mean_n=56.1 weight=10555 id=-605559662 hip_us=810.29 sol_us=587.73 saved_pct=+27.47 abba_pct=+27.69 baab_pct=+26.85 hip_spread_pct=0.42 sol_spread_pct=2.36
+mix shape=gateup n=1024-1024 jobs=32 mean_n=1024.0 weight=3082 id=-605559681 hip_us=5275.69 sol_us=4529.06 saved_pct=+14.15 abba_pct=+13.73 baab_pct=+14.58 hip_spread_pct=1.03 sol_spread_pct=1.51
+band shape=down n=24-32 jobs=32 mean_n=27.6 weight=13991 id=-605559675 hip_us=657.15 sol_us=613.49 saved_pct=+6.64 abba_pct=+6.98 baab_pct=+6.44 hip_spread_pct=0.83 sol_spread_pct=0.23
+band shape=down n=33-48 jobs=32 mean_n=39.8 weight=16271 id=-605559675 hip_us=961.75 sol_us=814.90 saved_pct=+15.27 abba_pct=+15.41 baab_pct=+15.03 hip_spread_pct=0.39 sol_spread_pct=0.46
+band shape=down n=49-64 jobs=32 mean_n=56.1 weight=10555 id=-605559675 hip_us=1258.75 sol_us=889.90 saved_pct=+29.30 abba_pct=+29.30 baab_pct=+29.32 hip_spread_pct=0.65 sol_spread_pct=0.46
+band shape=down n=65-80 jobs=32 mean_n=72.2 weight=8095 id=-605559675 hip_us=1555.83 sol_us=907.53 saved_pct=+41.67 abba_pct=+41.37 baab_pct=+41.96 hip_spread_pct=0.36 sol_spread_pct=1.39
+band shape=down n=81-96 jobs=32 mean_n=88.1 weight=6188 id=-605559675 hip_us=1862.71 sol_us=680.56 saved_pct=+63.46 abba_pct=+63.46 baab_pct=+63.42 hip_spread_pct=0.43 sol_spread_pct=4.40
+band shape=down n=97-128 jobs=32 mean_n=111.8 weight=9537 id=-605559675 hip_us=2376.70 sol_us=584.06 saved_pct=+75.43 abba_pct=+75.48 baab_pct=+75.34 hip_spread_pct=0.35 sol_spread_pct=2.28
+band shape=down n=129-160 jobs=32 mean_n=145.5 weight=9464 id=-605559675 hip_us=3081.78 sol_us=738.42 saved_pct=+76.04 abba_pct=+75.95 baab_pct=+76.04 hip_spread_pct=0.61 sol_spread_pct=4.60
+band shape=down n=161-192 jobs=32 mean_n=175.9 weight=5774 id=-605559675 hip_us=3705.99 sol_us=902.67 saved_pct=+75.64 abba_pct=+75.64 baab_pct=+75.59 hip_spread_pct=0.88 sol_spread_pct=3.59
+band shape=down n=193-224 jobs=32 mean_n=207.6 weight=4406 id=-605559675 hip_us=4391.05 sol_us=1011.62 saved_pct=+76.96 abba_pct=+77.04 baab_pct=+76.89 hip_spread_pct=0.79 sol_spread_pct=4.14
+band shape=down n=225-256 jobs=32 mean_n=240.0 weight=3512 id=-605559675 hip_us=5066.52 sol_us=1129.45 saved_pct=+77.71 abba_pct=+77.74 baab_pct=+77.57 hip_spread_pct=1.32 sol_spread_pct=3.52
+band shape=down n=257-320 jobs=32 mean_n=287.6 weight=5328 id=-605559675 hip_us=6009.82 sol_us=1463.52 saved_pct=+75.65 abba_pct=+75.69 baab_pct=+75.62 hip_spread_pct=2.27 sol_spread_pct=3.50
+band shape=down n=321-384 jobs=32 mean_n=351.0 weight=3757 id=-605559675 hip_us=7282.51 sol_us=1652.93 saved_pct=+77.30 abba_pct=+77.28 baab_pct=+77.31 hip_spread_pct=2.82 sol_spread_pct=2.82
+band shape=down n=385-481 jobs=32 mean_n=433.8 weight=5094 id=-605559675 hip_us=8801.29 sol_us=2098.80 saved_pct=+76.15 abba_pct=+75.90 baab_pct=+76.39 hip_spread_pct=3.39 sol_spread_pct=2.80
+band shape=gateup n=24-32 jobs=32 mean_n=27.6 weight=13991 id=-605559662 hip_us=1067.88 sol_us=354.79 saved_pct=+66.78 abba_pct=+66.82 baab_pct=+66.76 hip_spread_pct=0.41 sol_spread_pct=0.02
+band shape=gateup n=33-48 jobs=32 mean_n=39.8 weight=16271 id=-605559662 hip_us=1105.58 sol_us=606.59 saved_pct=+45.13 abba_pct=+45.99 baab_pct=+44.25 hip_spread_pct=3.08 sol_spread_pct=0.40
+band shape=gateup n=49-58 jobs=32 mean_n=53.3 weight=6917 id=-605559662 hip_us=909.27 sol_us=589.50 saved_pct=+35.17 abba_pct=+35.25 baab_pct=+34.44 hip_spread_pct=0.84 sol_spread_pct=2.42
+band shape=gateup n=59-64 jobs=32 mean_n=61.5 weight=3638 id=-605559662 hip_us=637.43 sol_us=584.09 saved_pct=+8.37 abba_pct=+9.67 baab_pct=+8.02 hip_spread_pct=0.54 sol_spread_pct=2.92
+proxy selected_only mode1_saved_pct=+62.67 mode2_saved_pct=+61.77 mode1_saved_gpu_ms=205070.8 extra49_64_gpu_ms=2349.1
+done elapsed_s=16.618

@@ -1,0 +1,42 @@
+gfx906:sramecc+:xnack- GPU0, 9 pairs x 24 launches; GU k=5120 n=2304 DOWN k=2304 n=5120, baseline DS4_MI50_F16_ROWS=1
+FAIL IQ2_XS half64 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS half128 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS half256 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS half512 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS half128x2 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS half256x2 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS xor64 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS xor128 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS xor256 pattern=1 half=0 ref=0000 got=8000
+FAIL IQ2_XS xor128x2 pattern=1 half=0 ref=0000 got=8000
+IQ2_XS compared=11 modes, 3 patterns x 11796480 half values, guards, exact_all=0
+IQ2_XS sign32        baseline_us=38.893 us=38.780 paired_us=-0.053 wins=6/9 logical_GBs=696.31 exact=1
+best IQ2_XS sign32 paired_us=-0.053
+FAIL IQ2_XXS half64 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS half128 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS half256 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS half512 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS half128x2 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS half256x2 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS xor64 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS xor128 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS xor256 pattern=1 half=3 ref=0000 got=8000
+FAIL IQ2_XXS xor128x2 pattern=1 half=3 ref=0000 got=8000
+IQ2_XXS compared=11 modes, 3 patterns x 11796480 half values, guards, exact_all=0
+IQ2_XXS sign32        baseline_us=39.153 us=39.087 paired_us=-0.060 wins=6/9 logical_GBs=681.41 exact=1
+best IQ2_XXS sign32 paired_us=-0.060
+FAIL Q3_K half64 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K half128 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K half256 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K half512 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K half128x2 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K half256x2 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K reuse8-64 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K reuse8-128 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K reuse8-256 pattern=1 half=0 ref=0000 got=8000
+FAIL Q3_K reuse4-128 pattern=1 half=0 ref=0000 got=8000
+Q3_K compared=12 modes, 3 patterns x 11796480 half values, guards, exact_all=0
+Q3_K sign32        baseline_us=47.800 us=48.587 paired_us=+0.760 wins=0/9 logical_GBs=589.91 exact=1
+Q3_K fp32-reuse8   baseline_us=47.860 us=46.787 paired_us=-1.047 wins=9/9 logical_GBs=612.60 exact=1
+best Q3_K fp32-reuse8 paired_us=-1.047
+elapsed 0.762s, all_exact=0

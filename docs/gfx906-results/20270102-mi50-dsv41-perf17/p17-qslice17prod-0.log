@@ -1,0 +1,6 @@
+qslice17 gfx906 GPU0 9 ABBA rounds 1 launches per sample, us/input
+na=512 pos=261632 rd=64 baseline_us=883.761 us=112.320 saved_us=+771.201 wins=9/9 exact=1
+na=768 pos=129792 rd=32 baseline_us=1154.561 us=141.040 saved_us=+1013.602 wins=9/9 exact=1
+na=768 pos=129792 rd=64 baseline_us=1154.402 us=140.160 saved_us=+1014.081 wins=9/9 exact=1
+na=768 pos=129792 rd=128 baseline_us=1173.682 us=255.280 saved_us=+918.881 wins=9/9 exact=1
+qslice17 exact=8 full buffer comparisons, elapsed 1.167s

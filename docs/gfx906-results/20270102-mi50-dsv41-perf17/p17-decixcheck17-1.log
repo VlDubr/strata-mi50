@@ -1,0 +1,30 @@
+gfx906:sramecc+:xnack- GPU1, 7 ABBA/BAAB rounds, microseconds, bytes=113602096
+pick seed=1214 T=1 n=16384 n2=0 blk=1 variant=front A_us=29.794 B_us=24.960 delta_pct=-16.23 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=16384 n2=0 blk=8 variant=front A_us=30.777 B_us=26.057 delta_pct=-15.31 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=32768 n2=0 blk=1 variant=front A_us=33.520 B_us=27.120 delta_pct=-19.20 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=32769 n2=0 blk=1 variant=front A_us=36.891 B_us=33.051 delta_pct=-10.44 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=65510 n2=0 blk=1 variant=front A_us=39.863 B_us=34.011 delta_pct=-14.74 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=65536 n2=0 blk=1 variant=front A_us=39.806 B_us=33.977 delta_pct=-14.52 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=1 n=131072 n2=0 blk=1 variant=front A_us=47.920 B_us=36.560 delta_pct=-23.60 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1214 T=2 n=16384 n2=16377 blk=1 variant=front A_us=31.086 B_us=26.423 delta_pct=-15.05 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=16384 n2=197 blk=8 variant=front A_us=31.703 B_us=26.914 delta_pct=-15.11 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=32768 n2=32761 blk=1 variant=front A_us=34.583 B_us=27.851 delta_pct=-19.46 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=32769 n2=32762 blk=1 variant=front A_us=37.829 B_us=34.857 delta_pct=-7.85 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=65510 n2=65503 blk=1 variant=front A_us=41.806 B_us=36.526 delta_pct=-12.58 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=65536 n2=65529 blk=1 variant=front A_us=41.874 B_us=36.480 delta_pct=-12.88 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1214 T=2 n=131072 n2=131065 blk=1 variant=front A_us=51.371 B_us=40.469 delta_pct=-21.24 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=1 n=16384 n2=0 blk=1 variant=front A_us=29.669 B_us=25.166 delta_pct=-15.20 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=16384 n2=0 blk=8 variant=front A_us=30.617 B_us=26.217 delta_pct=-14.37 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=32768 n2=0 blk=1 variant=front A_us=33.783 B_us=27.303 delta_pct=-19.32 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=32769 n2=0 blk=1 variant=front A_us=37.097 B_us=33.120 delta_pct=-10.56 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=65510 n2=0 blk=1 variant=front A_us=39.909 B_us=33.874 delta_pct=-15.06 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=65536 n2=0 blk=1 variant=front A_us=39.874 B_us=33.840 delta_pct=-15.13 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=1 n=131072 n2=0 blk=1 variant=front A_us=47.726 B_us=37.863 delta_pct=-20.66 wins=4/4,3/3 exact=2119 scratch=ok
+pick seed=1515853450 T=2 n=16384 n2=16377 blk=1 variant=front A_us=31.269 B_us=26.240 delta_pct=-16.02 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=16384 n2=197 blk=8 variant=front A_us=31.520 B_us=27.177 delta_pct=-13.62 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=32768 n2=32761 blk=1 variant=front A_us=34.514 B_us=28.594 delta_pct=-17.09 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=32769 n2=32762 blk=1 variant=front A_us=37.566 B_us=33.086 delta_pct=-12.01 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=65510 n2=65503 blk=1 variant=front A_us=40.617 B_us=34.389 delta_pct=-15.32 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=65536 n2=65529 blk=1 variant=front A_us=40.617 B_us=34.400 delta_pct=-15.28 wins=4/4,3/3 exact=4174 scratch=ok
+pick seed=1515853450 T=2 n=131072 n2=131065 blk=1 variant=front A_us=49.120 B_us=41.314 delta_pct=-15.93 wins=4/4,3/3 exact=4174 scratch=ok
+guarded score=30 pick=184 split=368

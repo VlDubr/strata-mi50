@@ -1,0 +1,30 @@
+gfx906:sramecc+:xnack- GPU1 seed=1214 us for pick+unpack+att13 mode=0 existing,1 identity,2 identity+cand
+T=1 R=1 p=43,0 n=43,0 mode=1 base=34.853 prod=27.660
+T=1 R=1 p=128,0 n=128,0 mode=1 base=45.427 prod=37.920
+T=1 R=1 p=512,0 n=512,0 mode=1 base=89.240 prod=81.160
+T=1 R=2 p=43,0 n=21,0 mode=1 base=29.267 prod=21.993
+T=1 R=2 p=128,0 n=64,0 mode=1 base=38.053 prod=30.720
+T=1 R=2 p=512,0 n=256,0 mode=1 base=60.007 prod=52.507
+T=1 R=1 p=43,0 n=43,0 mode=2 base=39.567 prod=27.627
+T=1 R=1 p=128,0 n=128,0 mode=2 base=50.187 prod=38.040
+T=1 R=1 p=512,0 n=512,0 mode=2 base=94.926 prod=81.233
+T=1 R=2 p=43,0 n=21,0 mode=2 base=34.373 prod=22.060
+T=1 R=2 p=128,0 n=64,0 mode=2 base=42.893 prod=30.727
+T=1 R=2 p=512,0 n=256,0 mode=2 base=65.486 prod=52.413
+T=2 R=1 p=43,43 n=43,43 mode=1 base=40.067 prod=33.780
+T=2 R=1 p=128,128 n=128,128 mode=1 base=62.700 prod=56.040
+T=2 R=1 p=512,512 n=512,512 mode=1 base=136.313 prod=127.480
+T=2 R=1 p=511,0 n=511,512 mode=1 base=134.053 prod=123.913
+T=2 R=2 p=43,43 n=21,21 mode=1 base=33.767 prod=27.520
+T=2 R=2 p=128,128 n=64,64 mode=1 base=50.840 prod=44.633
+T=2 R=2 p=512,512 n=256,256 mode=1 base=88.000 prod=80.153
+T=2 R=2 p=511,0 n=255,256 mode=1 base=87.207 prod=78.826
+T=2 R=1 p=43,43 n=43,43 mode=2 base=44.807 prod=33.760
+T=2 R=1 p=128,128 n=128,128 mode=2 base=67.627 prod=56.400
+T=2 R=1 p=512,512 n=512,512 mode=2 base=141.720 prod=127.286
+T=2 R=1 p=511,0 n=511,512 mode=2 base=139.700 prod=124.326
+T=2 R=2 p=43,43 n=21,21 mode=2 base=38.547 prod=27.493
+T=2 R=2 p=128,128 n=64,64 mode=2 base=55.693 prod=44.500
+T=2 R=2 p=512,512 n=256,256 mode=2 base=93.120 prod=80.440
+T=2 R=2 p=511,0 n=255,256 mode=2 base=92.733 prod=78.960
+PASS shortcheck17 exact 420 guarded cases per mode 0.972s

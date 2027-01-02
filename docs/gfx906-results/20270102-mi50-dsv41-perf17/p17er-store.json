@@ -1,0 +1,18 @@
+{
+  "run": "p17er",
+  "page_bytes": 4096,
+  "read": 2464327,
+  "written": 0,
+  "held": 2464327,
+  "capacity": 8388608,
+  "flushed_slots": 0,
+  "cache": {
+    "hit": 0,
+    "miss": 0,
+    "insert": 34,
+    "evict": 0,
+    "invalidated": 0,
+    "bypassed": 0,
+    "entries": 34
+  }
+}

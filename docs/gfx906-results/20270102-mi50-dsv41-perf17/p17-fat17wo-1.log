@@ -1,0 +1,40 @@
+fat17wo gpu=1 arch=gfx906 hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 seed=3721 mode=all
+shape=wo_a m=1024 n=768 k=4096 lda=4096 ldb=32768 ldc=8192 tiles=8 bstep=4096 cstep=1024 available=93 shortlist=4
+parity shape=wo_a ranges=3 tiles=8 exact=4 mismatch=0 guards=0
+trial shape=wo_a T=768 slabs=1 id=-605559679 status=exact hip_ms=6.67720 sol_ms=6.62192 median_pct=+0.845 abba_pct=+0.936 baab_pct=+0.251 min_pct=-0.513
+trial shape=wo_a T=768 slabs=1 id=-605559680 status=exact hip_ms=6.56432 sol_ms=7.26560 median_pct=-10.691 abba_pct=-9.999 baab_pct=-11.443 min_pct=-11.613
+trial shape=wo_a T=768 slabs=1 id=-605559671 status=exact hip_ms=6.65728 sol_ms=7.34592 median_pct=-10.123 abba_pct=-10.123 baab_pct=-10.137 min_pct=-11.733
+trial shape=wo_a T=768 slabs=1 id=-605559663 status=exact hip_ms=6.66480 sol_ms=7.15616 median_pct=-7.539 abba_pct=-6.965 baab_pct=-7.539 min_pct=-7.934
+pick shape=wo_a T=768 id=0 median_pct=+0.000
+trial shape=wo_a T=3072 slabs=4 id=-605559679 status=exact hip_ms=26.98234 sol_ms=27.00642 median_pct=-0.055 abba_pct=-0.289 baab_pct=+0.015 min_pct=-0.469
+trial shape=wo_a T=3072 slabs=4 id=-605559680 status=exact hip_ms=26.65994 sol_ms=29.10866 median_pct=-8.799 abba_pct=-9.098 baab_pct=-8.506 min_pct=-9.190
+trial shape=wo_a T=3072 slabs=4 id=-605559671 status=exact hip_ms=27.06754 sol_ms=29.43794 median_pct=-8.865 abba_pct=-8.719 baab_pct=-8.878 min_pct=-8.925
+trial shape=wo_a T=3072 slabs=4 id=-605559663 status=exact hip_ms=26.96474 sol_ms=28.55946 median_pct=-5.920 abba_pct=-5.626 baab_pct=-6.232 min_pct=-6.433
+pick shape=wo_a T=3072 id=0 median_pct=+0.000
+recommend shape=wo_a id=0 zero_means_default=1
+shape=wo_b m=1024 n=768 k=8192 lda=8192 ldb=8192 ldc=5120 tiles=5 bstep=0 cstep=1024 available=93 shortlist=3
+parity shape=wo_b ranges=3 tiles=5 exact=3 mismatch=0 guards=0
+trial shape=wo_b T=768 slabs=1 id=-605559679 status=exact hip_ms=7.65760 sol_ms=7.62872 median_pct=+0.375 abba_pct=+0.542 baab_pct=+0.375 min_pct=-0.129
+trial shape=wo_b T=768 slabs=1 id=-605559663 status=exact hip_ms=7.70441 sol_ms=7.76417 median_pct=-0.441 abba_pct=-0.878 baab_pct=-0.441 min_pct=-2.100
+trial shape=wo_b T=768 slabs=1 id=-605559680 status=exact hip_ms=7.62737 sol_ms=8.03673 median_pct=-5.270 abba_pct=-4.747 baab_pct=-5.659 min_pct=-5.973
+pick shape=wo_b T=768 id=0 median_pct=+0.000
+trial shape=wo_b T=3072 slabs=4 id=-605559679 status=exact hip_ms=31.02834 sol_ms=30.87970 median_pct=+0.238 abba_pct=+0.563 baab_pct=+0.080 min_pct=+0.078
+trial shape=wo_b T=3072 slabs=4 id=-605559663 status=exact hip_ms=31.02026 sol_ms=31.01786 median_pct=+0.128 abba_pct=-0.019 baab_pct=+0.128 min_pct=-0.351
+trial shape=wo_b T=3072 slabs=4 id=-605559680 status=exact hip_ms=30.78738 sol_ms=32.09546 median_pct=-4.040 abba_pct=-4.040 baab_pct=-4.288 min_pct=-4.626
+pick shape=wo_b T=3072 id=0 median_pct=+0.000
+recommend shape=wo_b id=0 zero_means_default=1
+shape=wq_a m=1280 n=3072 k=5120 lda=5120 ldb=5120 ldc=1280 tiles=1 bstep=0 cstep=1280 available=61 shortlist=3
+parity shape=wq_a ranges=3 tiles=1 exact=3 mismatch=0 guards=0
+trial shape=wq_a T=3072 slabs=1 id=-605559663 status=exact hip_ms=4.22840 sol_ms=3.79144 median_pct=+8.822 abba_pct=+10.480 baab_pct=+8.111 min_pct=+7.964
+trial shape=wq_a T=3072 slabs=1 id=-605559680 status=exact hip_ms=4.09736 sol_ms=3.75840 median_pct=+7.521 abba_pct=+7.521 baab_pct=+7.397 min_pct=+6.442
+trial shape=wq_a T=3072 slabs=1 id=-605559679 status=exact hip_ms=4.12912 sol_ms=4.11640 median_pct=+1.318 abba_pct=+1.318 baab_pct=+0.063 min_pct=-1.581
+pick shape=wq_a T=3072 id=-605559663 median_pct=+8.822
+recommend shape=wq_a id=-605559663 zero_means_default=1
+shape=wkv m=512 n=3072 k=5120 lda=5120 ldb=5120 ldc=512 tiles=1 bstep=0 cstep=512 available=83 shortlist=3
+parity shape=wkv ranges=3 tiles=1 exact=3 mismatch=0 guards=0
+trial shape=wkv T=3072 slabs=1 id=-605559679 status=exact hip_ms=1.82960 sol_ms=1.61336 median_pct=+12.039 abba_pct=+12.039 baab_pct=+11.049 min_pct=+8.328
+trial shape=wkv T=3072 slabs=1 id=-605559663 status=exact hip_ms=1.83024 sol_ms=1.79784 median_pct=+2.301 abba_pct=+1.878 baab_pct=+2.301 min_pct=+0.254
+trial shape=wkv T=3072 slabs=1 id=-605559680 status=exact hip_ms=1.82936 sol_ms=1.78688 median_pct=+0.441 abba_pct=+2.308 baab_pct=-0.715 min_pct=-1.399
+pick shape=wkv T=3072 id=-605559679 median_pct=+12.039
+recommend shape=wkv id=-605559679 zero_means_default=1
+done elapsed_s=7.667

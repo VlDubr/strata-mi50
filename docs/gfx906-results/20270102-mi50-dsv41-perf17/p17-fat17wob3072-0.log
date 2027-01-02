@@ -1,0 +1,6 @@
+slabreuse17 device=0 arch=gfx906:sramecc+:xnack- rocblas=5.6.0.8d1ae90eff7 hipblas=3.6.0 T=3072 tail=768 seed=48213 seed2=2654455276 K=8192 D=5120 Q5_K rounds=4
+parity seed=48213 plans=2 fp16=67108864 fp32=15728640 guards=0
+parity seed=2654455276 plans=2 fp16=67108864 fp32=15728640 guards=0
+trial T=3072 mode=same m=1024 group=1 id=0 exact=2 guards=0 base_ms=45.9642 candidate_ms=44.8764 saved_ms=+1.1315 median_pct=+2.461 abba_pct=+2.461 baab_pct=+2.323 worst_pct=+1.993
+trial T=3072 mode=tiled663 m=1024 group=4 id=-605559663 exact=2 guards=0 base_ms=46.8453 candidate_ms=43.3278 saved_ms=+3.5997 median_pct=+7.650 abba_pct=+7.650 baab_pct=+7.669 worst_pct=+7.230
+done elapsed_s=3.167

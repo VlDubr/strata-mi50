@@ -1,0 +1,11 @@
+WOA17 gfx906 GPU1 mode=2 limit=2 9 ABBA rounds 16 calls per sample, us/input
+T=1 pos=131071,-1 rd=32 baseline_us=16.060 us=4.410 saved_us=+11.650 wins=9/9 exact=1
+T=1 pos=131071,-1 rd=64 baseline_us=15.490 us=4.355 saved_us=+11.140 wins=9/9 exact=1
+T=1 pos=131071,-1 rd=128 baseline_us=15.595 us=4.505 saved_us=+11.100 wins=9/9 exact=1
+T=2 pos=131071,-1 rd=32 baseline_us=19.590 us=5.980 saved_us=+13.605 wins=9/9 exact=1
+T=2 pos=131071,-1 rd=64 baseline_us=19.605 us=5.970 saved_us=+13.625 wins=9/9 exact=1
+T=2 pos=131071,-1 rd=128 baseline_us=19.680 us=6.140 saved_us=+13.545 wins=9/9 exact=1
+T=2 pos=131071,47 rd=32 baseline_us=19.140 us=5.395 saved_us=+13.745 wins=9/9 exact=1
+T=2 pos=131071,47 rd=64 baseline_us=19.145 us=5.395 saved_us=+13.750 wins=9/9 exact=1
+T=2 pos=131071,47 rd=128 baseline_us=19.215 us=5.565 saved_us=+13.660 wins=9/9 exact=1
+woa2 exact=1056 full buffer comparisons, elapsed 0.982s

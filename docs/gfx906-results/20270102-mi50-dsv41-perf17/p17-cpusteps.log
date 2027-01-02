@@ -1,0 +1,27 @@
+gcc version 15.2.0 (Ubuntu 15.2.0-16ubuntu1)
+a9d9d53822517fd9ed9d5f5e3abc3fb61edcbe022910c1c9184ffbd0eb047567  cpusteps17.cpp
+START 160 18 1 0
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+mode=0 nt=1 gap=0 p50_us=265.14 p95_us=426.21 mean_us=279.47 paired_delta=+0.00% wins=0/18
+mode=1 nt=1 gap=0 p50_us=265.20 p95_us=427.46 mean_us=279.95 paired_delta=+0.03% wins=9/18
+mode=2 nt=1 gap=0 p50_us=264.19 p95_us=426.41 mean_us=279.03 paired_delta=-0.49% wins=11/18
+FINISH 160 18 1 0
+START 160 18 2 0
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+mode=0 nt=2 gap=0 p50_us=311.26 p95_us=383.00 mean_us=317.40 paired_delta=+0.00% wins=0/18
+mode=1 nt=2 gap=0 p50_us=311.31 p95_us=382.39 mean_us=317.25 paired_delta=+0.02% wins=8/18
+mode=2 nt=2 gap=0 p50_us=311.19 p95_us=380.61 mean_us=316.74 paired_delta=+0.04% wins=9/18
+FINISH 160 18 2 0
+START 160 18 1 300
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+mode=0 nt=1 gap=300 p50_us=293.73 p95_us=422.56 mean_us=311.73 paired_delta=+0.00% wins=0/18
+mode=1 nt=1 gap=300 p50_us=294.71 p95_us=427.09 mean_us=312.67 paired_delta=+0.14% wins=8/18
+mode=2 nt=1 gap=300 p50_us=293.00 p95_us=421.14 mean_us=311.82 paired_delta=-0.13% wins=13/18
+FINISH 160 18 1 300
+START 160 18 2 300
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+mode=0 nt=2 gap=300 p50_us=321.44 p95_us=384.43 mean_us=325.25 paired_delta=+0.00% wins=0/18
+mode=1 nt=2 gap=300 p50_us=323.16 p95_us=383.00 mean_us=325.79 paired_delta=+0.44% wins=5/18
+mode=2 nt=2 gap=300 p50_us=320.24 p95_us=380.94 mean_us=323.71 paired_delta=-0.42% wins=15/18
+FINISH 160 18 2 300
+rc=0

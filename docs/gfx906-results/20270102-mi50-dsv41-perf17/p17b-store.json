@@ -1,0 +1,9 @@
+{
+  "run": "p17b",
+  "page_bytes": 4096,
+  "read": 2464327,
+  "written": 166562,
+  "held": 2630889,
+  "capacity": 8388608,
+  "flushed_slots": 31
+}

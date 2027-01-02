@@ -1,0 +1,12 @@
+GPU1 gfx906:sramecc+:xnack-
+T=2 parity random=32 ok
+T=2 parity forced=resident/cpu1/cpu2 ok
+T=2 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+T=1 parity random=32 ok
+T=1 parity forced=resident/cpu1/cpu2 ok
+T=1 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+T=2 scenario=resident-only separate=22.456 fused512=18.836 v4=18.917 v2=18.824 lead=17.951 v4lead=17.990 v2lead=17.986 us
+T=2 scenario=cpu-1row separate=28.853 fused512=30.844 v4=22.465 v2=25.375 lead=29.986 v4lead=21.538 v2lead=24.474 us
+T=2 scenario=cpu-2rows separate=29.445 fused512=31.818 v4=22.649 v2=25.466 lead=30.926 v4lead=21.780 v2lead=24.708 us
+T=1 scenario=resident-only separate=22.464 fused512=20.626 v4=20.635 v2=20.604 lead=16.100 v4lead=16.091 v2lead=16.081 us
+T=1 scenario=cpu-1row separate=28.919 fused512=26.954 v4=22.930 v2=24.042 lead=22.329 v4lead=18.299 v2lead=19.434 us

@@ -1,0 +1,2 @@
+ds4 slotstat17 slots=40 bytes=1293666096 stored=1293737984 zero_pages=0 duplicate_pages=915 zero64=1293737984 page_map=1290838016 skipped=0 scan_us=298347
+ds4 slotstat17 header=61120 token_bytes=3568912 window=108134400 comp=983040 source=820828960 marks=360089664 count=132 same_final=0 same_prev=40 mark64=989290496 invalid=0

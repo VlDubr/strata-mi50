@@ -1,0 +1,6 @@
+GPU3 gfx906 shared w2, FP32 + Q8/sums, 9 ABBA x 32 calls
+T=1 lim=0 baseline_us=10.738 us=2.995 saved_us=+7.723 wins=9/9
+T=1 lim=8 baseline_us=10.257 us=4.470 saved_us=+5.925 wins=9/9
+T=2 lim=0 baseline_us=10.778 us=4.932 saved_us=+5.918 wins=9/9
+T=2 lim=8 baseline_us=10.270 us=3.073 saved_us=+7.020 wins=9/9
+exact=1792 full buffer comparisons, elapsed 0.636s

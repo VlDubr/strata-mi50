@@ -1,0 +1,17 @@
+GPU2 gfx906:sramecc+:xnack-
+T=2 parity random=96 ok
+T=2 parity forced=resident/cpu1/cpu2 ok
+T=2 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+T=1 parity random=96 ok
+T=1 parity forced=resident/cpu1/cpu2 ok
+T=1 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+parity +/-0 Inf NaN repeated -FLT_MAX extreme tie ok
+T=1 cpuMask=0 cpuPicksPerCpuRow=0 v4lead=16.125 wave64=13.885 wave256=14.175 stage384=12.115 stage384min=11.070 us
+T=1 cpuMask=1 cpuPicksPerCpuRow=1 v4lead=18.397 wave64=25.870 wave256=17.683 stage384=15.155 stage384min=14.048 us
+T=1 cpuMask=1 cpuPicksPerCpuRow=2 v4lead=18.393 wave64=25.852 wave256=17.690 stage384=15.123 stage384min=14.095 us
+T=2 cpuMask=0 cpuPicksPerCpuRow=0 v4lead=18.090 wave64=14.247 wave256=17.338 stage384=12.572 stage384min=11.485 us
+T=2 cpuMask=1 cpuPicksPerCpuRow=1 v4lead=21.660 wave64=26.498 wave256=20.907 stage384=15.505 stage384min=14.417 us
+T=2 cpuMask=2 cpuPicksPerCpuRow=1 v4lead=21.642 wave64=26.560 wave256=20.918 stage384=15.248 stage384min=14.145 us
+T=2 cpuMask=3 cpuPicksPerCpuRow=1 v4lead=22.055 wave64=27.383 wave256=21.198 stage384=16.073 stage384min=15.028 us
+T=2 cpuMask=3 cpuPicksPerCpuRow=2 v4lead=22.048 wave64=27.383 wave256=21.200 stage384=16.087 stage384min=15.043 us
+T=2 cpuMask=2 cpuPicksPerCpuRow=2 v4lead=21.643 wave64=26.553 wave256=20.922 stage384=15.247 stage384min=14.135 us

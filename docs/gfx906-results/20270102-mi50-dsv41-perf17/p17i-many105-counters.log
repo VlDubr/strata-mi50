@@ -1,0 +1,124 @@
+ds4 stage17 gpu=0 chunks=22 invalid=0 middle_ms=32809.70 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=30 rows=833304 cpu_ms=205706.356 wall_ms=1604649.129 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=22 invalid=0 middle_ms=32868.59 handoff_ms=3153.00
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=30 rows=833304 cpu_ms=209769.022 wall_ms=1673371.943 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=22 invalid=0 middle_ms=32949.82 handoff_ms=2405.49
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=30 rows=833304 cpu_ms=209071.990 wall_ms=1711467.243 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=22 invalid=0 middle_ms=32953.13 handoff_ms=3199.62
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=30 rows=833304 cpu_ms=218641.483 wall_ms=1745665.841 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=22 invalid=0 middle_ms=34817.38 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=31 rows=849688 cpu_ms=241051.635 wall_ms=1642657.934 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=22 invalid=0 middle_ms=34826.52 handoff_ms=2853.66
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=31 rows=849688 cpu_ms=242316.469 wall_ms=1711420.711 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=22 invalid=0 middle_ms=34794.26 handoff_ms=2107.22
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=31 rows=849688 cpu_ms=242385.032 wall_ms=1749530.334 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=22 invalid=0 middle_ms=33041.30 handoff_ms=2944.87
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=31 rows=849688 cpu_ms=251093.364 wall_ms=1783739.653 polls=0 drained=0 sleeps=0
+ds4 batch transfers, CUDA0: requests 2, H2D 108201646080 bytes, 9639 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA1: requests 2, H2D 127489259520 bytes, 11131 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA2: requests 2, H2D 200130785280 bytes, 17150 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA3: requests 2, H2D 160712663040 bytes, 13996 copies, 0 local hits, 0 fills, 0 restores
+ds4 stage17 gpu=0 chunks=11 invalid=0 middle_ms=14918.87 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=32 rows=857880 cpu_ms=259165.780 wall_ms=1660781.576 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=11 invalid=0 middle_ms=14975.67 handoff_ms=1292.72
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=32 rows=857880 cpu_ms=259175.986 wall_ms=1731195.462 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=11 invalid=0 middle_ms=15001.55 handoff_ms=1295.89
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=32 rows=857880 cpu_ms=259543.291 wall_ms=1770956.003 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=11 invalid=0 middle_ms=14984.64 handoff_ms=1487.38
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=32 rows=857880 cpu_ms=267990.980 wall_ms=1806770.745 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=11 invalid=0 middle_ms=16613.57 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=33 rows=866072 cpu_ms=276313.494 wall_ms=1680580.624 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=11 invalid=0 middle_ms=16586.03 handoff_ms=1162.08
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=33 rows=866072 cpu_ms=275096.293 wall_ms=1751000.755 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=11 invalid=0 middle_ms=16551.00 handoff_ms=994.01
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=33 rows=866072 cpu_ms=275624.587 wall_ms=1790765.904 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=11 invalid=0 middle_ms=14778.27 handoff_ms=1265.71
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=33 rows=866072 cpu_ms=283756.523 wall_ms=1826581.831 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=11 invalid=0 middle_ms=16617.68 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=34 rows=874264 cpu_ms=293454.384 wall_ms=1700399.081 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=11 invalid=0 middle_ms=16592.02 handoff_ms=1029.05
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=34 rows=874264 cpu_ms=291158.692 wall_ms=1770818.487 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=11 invalid=0 middle_ms=16617.30 handoff_ms=1208.46
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=34 rows=874264 cpu_ms=292457.338 wall_ms=1810591.219 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=11 invalid=0 middle_ms=14820.22 handoff_ms=1301.14
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=34 rows=874264 cpu_ms=299534.883 wall_ms=1846404.888 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=11 invalid=0 middle_ms=16542.28 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=35 rows=882456 cpu_ms=310566.693 wall_ms=1720115.698 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=11 invalid=0 middle_ms=16503.69 handoff_ms=425.38
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=35 rows=882456 cpu_ms=307605.470 wall_ms=1790547.912 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=11 invalid=0 middle_ms=16509.41 handoff_ms=647.80
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=35 rows=882456 cpu_ms=308730.688 wall_ms=1830314.600 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=11 invalid=0 middle_ms=14629.68 handoff_ms=1107.48
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=35 rows=882456 cpu_ms=315290.836 wall_ms=1866123.927 polls=0 drained=0 sleeps=0
+ds4 batch transfers, CUDA0: requests 4, H2D 105428736000 bytes, 9391 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA1: requests 4, H2D 119634462720 bytes, 10445 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA2: requests 4, H2D 187885578240 bytes, 16113 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA3: requests 4, H2D 152108513280 bytes, 13251 copies, 0 local hits, 0 fills, 0 restores
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=6742.06 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=36 rows=886552 cpu_ms=320276.813 wall_ms=1729835.007 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=6803.58 handoff_ms=478.46
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=36 rows=886552 cpu_ms=316861.946 wall_ms=1801804.378 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=6304.23 handoff_ms=725.42
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=36 rows=886552 cpu_ms=317970.450 wall_ms=1843088.262 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6287.95 handoff_ms=748.05
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=36 rows=886552 cpu_ms=324124.895 wall_ms=1880380.109 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=7924.95 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=37 rows=890648 cpu_ms=328606.949 wall_ms=1740737.738 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=8013.91 handoff_ms=1183.55
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=37 rows=890648 cpu_ms=324936.899 wall_ms=1812731.256 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=8010.36 handoff_ms=1375.80
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=37 rows=890648 cpu_ms=325806.604 wall_ms=1854030.344 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6161.23 handoff_ms=593.89
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=37 rows=890648 cpu_ms=331731.706 wall_ms=1891345.897 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=6204.56 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=38 rows=894744 cpu_ms=337775.141 wall_ms=1749912.903 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=6190.41 handoff_ms=338.92
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=38 rows=894744 cpu_ms=333649.454 wall_ms=1821901.159 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=6143.00 handoff_ms=572.33
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=38 rows=894744 cpu_ms=334231.597 wall_ms=1863179.861 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6098.35 handoff_ms=582.57
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=38 rows=894744 cpu_ms=340077.933 wall_ms=1900468.562 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=8053.18 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=39 rows=898840 cpu_ms=346973.669 wall_ms=1760967.394 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=8051.78 handoff_ms=425.12
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=39 rows=898840 cpu_ms=342287.241 wall_ms=1832934.804 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=8036.00 handoff_ms=2389.78
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=39 rows=898840 cpu_ms=342752.383 wall_ms=1874227.934 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6170.63 handoff_ms=571.77
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=39 rows=898840 cpu_ms=348547.068 wall_ms=1911541.056 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=6325.06 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=40 rows=902936 cpu_ms=356304.571 wall_ms=1770307.207 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=6356.54 handoff_ms=509.61
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=40 rows=902936 cpu_ms=351010.219 wall_ms=1842292.603 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=6353.91 handoff_ms=738.00
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=40 rows=902936 cpu_ms=351246.708 wall_ms=1883592.176 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6310.57 handoff_ms=756.59
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=40 rows=902936 cpu_ms=356955.816 wall_ms=1920896.941 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=8004.83 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=41 rows=907032 cpu_ms=365448.337 wall_ms=1781297.253 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=8073.31 handoff_ms=2128.42
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=41 rows=907032 cpu_ms=359816.979 wall_ms=1853295.741 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=8039.39 handoff_ms=2407.29
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=41 rows=907032 cpu_ms=359740.663 wall_ms=1894589.117 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6084.00 handoff_ms=515.00
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=41 rows=907032 cpu_ms=365369.370 wall_ms=1931912.775 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=6309.34 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=42 rows=911128 cpu_ms=374757.590 wall_ms=1790611.619 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=6303.66 handoff_ms=512.23
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=42 rows=911128 cpu_ms=368474.176 wall_ms=1862593.228 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=6280.57 handoff_ms=639.29
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=42 rows=911128 cpu_ms=368238.780 wall_ms=1903874.416 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6250.88 handoff_ms=687.04
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=42 rows=911128 cpu_ms=373784.199 wall_ms=1941190.298 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=0 chunks=6 invalid=0 middle_ms=7939.08 handoff_ms=0.00
+ds4 submit17 gpu=0 mode=3 scope=prompt calls=43 rows=915224 cpu_ms=383841.638 wall_ms=1801531.502 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=1 chunks=6 invalid=0 middle_ms=8030.07 handoff_ms=2064.91
+ds4 submit17 gpu=1 mode=3 scope=prompt calls=43 rows=915224 cpu_ms=377320.770 wall_ms=1873558.899 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=2 chunks=6 invalid=0 middle_ms=8013.02 handoff_ms=2364.23
+ds4 submit17 gpu=2 mode=3 scope=prompt calls=43 rows=915224 cpu_ms=376752.874 wall_ms=1914847.494 polls=0 drained=0 sleeps=0
+ds4 stage17 gpu=3 chunks=6 invalid=0 middle_ms=6090.95 handoff_ms=502.99
+ds4 submit17 gpu=3 mode=3 scope=prompt calls=43 rows=915224 cpu_ms=382213.894 wall_ms=1952170.936 polls=0 drained=0 sleeps=0
+ds4 batch transfers, CUDA0: requests 8, H2D 104203468800 bytes, 9280 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA1: requests 8, H2D 122252359680 bytes, 10675 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA2: requests 8, H2D 191631421440 bytes, 16438 copies, 0 local hits, 0 fills, 0 restores
+ds4 batch transfers, CUDA3: requests 8, H2D 152311910400 bytes, 13266 copies, 0 local hits, 0 fills, 0 restores

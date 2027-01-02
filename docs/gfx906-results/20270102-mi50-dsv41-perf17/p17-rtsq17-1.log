@@ -1,0 +1,17 @@
+gfx906:sramecc+:xnack- gpu=1 seed=1214 RT17 shared Q8 reuse, 4 weight sets, ABBA 9 x 48
+T=1 scope=hc+rt+bothpacks mode=reuse exact=24 base_us=41.217 test_us=38.588 paired_saved_us=2.605 range=[2.287 2.748] wins=9/9
+T=1 scope=hc+rt+bothpacks mode=hc exact=24 base_us=41.178 test_us=34.480 paired_saved_us=6.613 range=[6.410 6.825] wins=9/9
+T=1 scope=hc+rt+bothpacks mode=separate exact=24 base_us=41.147 test_us=30.485 paired_saved_us=10.663 range=[10.288 10.777] wins=9/9
+T=1 scope=hc+rt+bothpacks mode=inline exact=24 base_us=41.240 test_us=30.403 paired_saved_us=10.835 range=[10.602 11.240] wins=9/9
+T=1 scope=hc+rt+shared+iqpack mode=reuse exact=24 base_us=86.762 test_us=83.910 paired_saved_us=2.783 range=[2.303 3.557] wins=9/9
+T=1 scope=hc+rt+shared+iqpack mode=hc exact=24 base_us=86.832 test_us=78.812 paired_saved_us=8.010 range=[7.585 8.170] wins=9/9
+T=1 scope=hc+rt+shared+iqpack mode=separate exact=24 base_us=86.833 test_us=74.805 paired_saved_us=12.062 range=[11.118 13.067] wins=9/9
+T=1 scope=hc+rt+shared+iqpack mode=inline exact=24 base_us=86.793 test_us=76.138 paired_saved_us=10.663 range=[10.000 10.862] wins=9/9
+T=2 scope=hc+rt+bothpacks mode=reuse exact=24 base_us=39.658 test_us=37.027 paired_saved_us=2.637 range=[2.555 2.788] wins=9/9
+T=2 scope=hc+rt+bothpacks mode=hc exact=24 base_us=39.698 test_us=33.077 paired_saved_us=6.597 range=[6.503 6.653] wins=9/9
+T=2 scope=hc+rt+bothpacks mode=separate exact=24 base_us=39.662 test_us=29.003 paired_saved_us=10.643 range=[10.127 11.365] wins=9/9
+T=2 scope=hc+rt+bothpacks mode=inline exact=24 base_us=39.697 test_us=28.792 paired_saved_us=10.900 range=[10.800 11.125] wins=9/9
+T=2 scope=hc+rt+shared+iqpack mode=reuse exact=24 base_us=89.742 test_us=87.088 paired_saved_us=2.533 range=[2.212 3.297] wins=9/9
+T=2 scope=hc+rt+shared+iqpack mode=hc exact=24 base_us=89.773 test_us=82.067 paired_saved_us=7.780 range=[6.903 8.138] wins=9/9
+T=2 scope=hc+rt+shared+iqpack mode=separate exact=24 base_us=89.727 test_us=78.248 paired_saved_us=11.498 range=[10.897 11.970] wins=9/9
+T=2 scope=hc+rt+shared+iqpack mode=inline exact=24 base_us=89.718 test_us=77.918 paired_saved_us=11.800 range=[11.092 13.100] wins=9/9

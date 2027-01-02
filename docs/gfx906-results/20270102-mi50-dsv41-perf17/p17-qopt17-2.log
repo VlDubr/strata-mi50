@@ -1,0 +1,10 @@
+gfx906:sramecc+:xnack- GPU2, 9 pairs x 32 calls, us per input, both FP32 and Q8 outputs
+exact=155 candidate comparisons including all guards
+wq_b T=1 multi=0 rd=64 fused separate_us=16.935 us=6.930 paired_us=-9.975 wins=9/9 exact=1
+wq_b T=1 multi=0 rd=64 swz separate_us=17.030 us=6.270 paired_us=-10.760 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 fused separate_us=15.340 us=5.480 paired_us=-9.860 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 swz separate_us=15.375 us=5.075 paired_us=-10.320 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 swz256 separate_us=15.210 us=4.140 paired_us=-11.065 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 fused separate_us=15.470 us=5.555 paired_us=-9.930 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 swz separate_us=15.620 us=5.220 paired_us=-10.435 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 swz256 separate_us=15.325 us=4.300 paired_us=-11.025 wins=9/9 exact=1

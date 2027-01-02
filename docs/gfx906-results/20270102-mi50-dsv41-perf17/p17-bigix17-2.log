@@ -1,0 +1,37 @@
+gfx906:sramecc+:xnack- GPU2, 6 alternating rounds, microseconds, bytes=131450672
+resource index16 vgpr=122 lds=4740 private=0
+resource packLDS vgpr=122 lds=4752 private=0
+resource packSG vgpr=83 lds=0 private=0
+resource packFlip vgpr=83 lds=0 private=0
+resource pack128 vgpr=83 lds=0 private=0
+T=192 pos=128058 n=128250 pitch=131072 R=1 index16 us=9640.140 exact=1
+T=192 pos=128058 n=128250 pitch=131072 R=1 packLDS us=9026.619 paired_saved_us=575.439 wins=6/6 exact=1
+T=192 pos=128058 n=128250 pitch=131072 R=1 packSG us=7504.464 paired_saved_us=2135.435 wins=6/6 exact=1
+T=192 pos=128058 n=128250 pitch=131072 R=1 packFlip us=7471.904 paired_saved_us=2159.117 wins=6/6 exact=1
+T=192 pos=128058 n=128250 pitch=131072 R=1 pack128 us=7435.264 paired_saved_us=2205.115 wins=6/6 exact=1
+T=192 pos=128058 n=128250 pitch=131072 R=1 pickWide us=890.798 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 index16 us=9833.979 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 packLDS us=9190.701 paired_saved_us=607.198 wins=6/6 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 packSG us=7656.703 paired_saved_us=2175.516 wins=6/6 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 packFlip us=7599.262 paired_saved_us=2212.715 wins=6/6 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 pack128 us=7595.423 paired_saved_us=2227.436 wins=6/6 exact=1
+T=128 pos=196480 n=196608 pitch=196608 R=1 pickWide us=1148.718 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 index16 us=9834.859 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 packLDS us=9171.101 paired_saved_us=628.318 wins=6/6 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 packSG us=7657.264 paired_saved_us=2152.475 wins=6/6 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 packFlip us=7606.784 paired_saved_us=2228.155 wins=6/6 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 pack128 us=7617.744 paired_saved_us=2217.115 wins=6/6 exact=1
+T=256 pos=196352 n=98304 pitch=98304 R=2 pickWide us=928.238 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 index16 us=9833.898 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 packLDS us=9176.460 paired_saved_us=631.439 wins=6/6 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 packSG us=7648.304 paired_saved_us=2184.715 wins=6/6 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 packFlip us=7611.902 paired_saved_us=2221.995 wins=6/6 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 pack128 us=7597.663 paired_saved_us=2247.754 wins=6/6 exact=1
+T=96 pos=261875 n=261971 pitch=262080 R=1 pickWide us=873.518 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 index16 us=9832.858 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 packLDS us=9235.100 paired_saved_us=590.718 wins=6/6 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 packSG us=7685.343 paired_saved_us=2147.515 wins=6/6 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 packFlip us=7634.303 paired_saved_us=2199.115 wins=6/6 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 pack128 us=7628.143 paired_saved_us=2204.715 wins=6/6 exact=1
+T=192 pos=261683 n=130937 pitch=131072 R=2 pickWide us=909.118 exact=1
+PASS bigix17 cases=27 tie=1 score=index14 pick=topk seed=7331 seconds=1.801

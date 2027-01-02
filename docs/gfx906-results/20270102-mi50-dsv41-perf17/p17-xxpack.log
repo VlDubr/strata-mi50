@@ -1,0 +1,15 @@
+made=36 initial_us=7795302.59
+PASS bitwise XXS ordinates, -128 and h/hq/y nt=1,2 both 106 and 138 bytes
+mode=0 nt=1 gap=0 p50_us=223.64 p95_us=240.27 mean_us=223.38 paired_delta=+0.00% wins=0/14
+mode=1 nt=1 gap=0 p50_us=275.66 p95_us=297.53 mean_us=275.65 paired_delta=+23.67% wins=0/14
+mode=2 nt=1 gap=0 p50_us=326.55 p95_us=349.65 mean_us=325.03 paired_delta=+47.10% wins=0/14
+made=36 initial_us=7827569.68
+PASS bitwise XXS ordinates, -128 and h/hq/y nt=1,2 both 106 and 138 bytes
+mode=0 nt=1 gap=300 p50_us=253.13 p95_us=273.20 mean_us=253.29 paired_delta=+0.00% wins=0/14
+mode=1 nt=1 gap=300 p50_us=320.07 p95_us=347.90 mean_us=318.53 paired_delta=+26.50% wins=0/14
+mode=2 nt=1 gap=300 p50_us=378.26 p95_us=427.19 mean_us=378.71 paired_delta=+49.43% wins=0/14
+made=36 initial_us=7821540.85
+PASS bitwise XXS ordinates, -128 and h/hq/y nt=1,2 both 106 and 138 bytes
+mode=0 nt=2 gap=0 p50_us=249.07 p95_us=264.12 mean_us=249.00 paired_delta=+0.00% wins=0/14
+mode=1 nt=2 gap=0 p50_us=297.14 p95_us=320.26 mean_us=298.17 paired_delta=+19.51% wins=0/14
+mode=2 nt=2 gap=0 p50_us=343.33 p95_us=365.76 mean_us=341.79 paired_delta=+37.76% wins=0/14

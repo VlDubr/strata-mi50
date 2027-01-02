@@ -1,0 +1,14 @@
+gfx906:sramecc+:xnack- GPU0, 11 samples x 36 calls, timing in us
+matrix NC nj n k mode median min max vs_original
+wq_b       1 1 32768 1280 sub8-original     48.298    48.187    48.773 +0.00% exact=32768
+wq_b       1 1 32768 1280 sub8-mode2        45.458    45.182    45.756 -5.88% exact=32768
+wq_b       1 1 32768 1280 generic           77.911    77.720    79.853 +61.31% exact=32768
+w2         1 1  5120 2304 sub8-original     16.271    16.187    16.707 +0.00% exact=5120
+w2         1 1  5120 2304 sub8-mode2        16.222    16.124    16.471 -0.30% exact=5120
+w2         1 1  5120 2304 generic           23.578    23.471    23.884 +44.91% exact=5120
+wq_b       2 1 32768 1280 sub8-original     47.480    47.018    48.147 +0.00% exact=65536
+wq_b       2 1 32768 1280 sub8-mode2        47.822    47.116    48.160 +0.72% exact=65536
+wq_b       2 1 32768 1280 generic          104.267   103.022   106.982 +119.60% exact=65536
+w2         2 1  5120 2304 sub8-original     19.724    19.684    20.138 +0.00% exact=10240
+w2         2 1  5120 2304 sub8-mode2        19.738    19.564    19.880 +0.07% exact=10240
+w2         2 1  5120 2304 generic           31.142    31.031    31.213 +57.89% exact=10240

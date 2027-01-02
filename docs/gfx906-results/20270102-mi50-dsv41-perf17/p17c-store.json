@@ -1,0 +1,22 @@
+{
+  "run": "p17c",
+  "page_bytes": 4096,
+  "read": 2546951,
+  "written": 83938,
+  "held": 2630889,
+  "capacity": 8388608,
+  "flushed_slots": 3,
+  "dedup": {
+    "count": 24,
+    "bytes": 290329440
+  },
+  "cache": {
+    "hit": 48,
+    "miss": 0,
+    "insert": 54,
+    "evict": 0,
+    "invalidated": 0,
+    "bypassed": 0,
+    "entries": 54
+  }
+}

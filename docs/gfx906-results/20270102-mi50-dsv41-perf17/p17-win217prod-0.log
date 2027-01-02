@@ -1,0 +1,28 @@
+gfx906:sramecc+:xnack- gpu=0 seed=1702 q8k=0 T2 k5 IQ17=1 us across group+quant+GU+quant+DN
+IQ2_XS case=0 entries=10 pairs=0 max_group=1 exact=1 us group=258.856(+0.0%) direct=248.560(-4.0%)
+IQ2_XS case=1 entries=10 pairs=1 max_group=2 exact=1 us group=248.800(+0.0%) direct=237.432(-4.6%)
+IQ2_XS case=2 entries=10 pairs=3 max_group=2 exact=1 us group=209.056(+0.0%) direct=197.312(-5.6%)
+IQ2_XS case=3 entries=10 pairs=5 max_group=2 exact=1 us group=169.368(+0.0%) direct=158.176(-6.6%)
+IQ2_XS case=4 entries=8 pairs=1 max_group=2 exact=1 us group=198.048(+0.0%) direct=187.976(-5.1%)
+IQ2_XS case=5 entries=9 pairs=0 max_group=1 exact=1 us group=244.024(+0.0%) direct=232.432(-4.8%)
+IQ2_XS case=8 entries=10 pairs=1 max_group=10 exact=1 us group=179.928(+0.0%) direct=222.904(+23.9%)
+IQ2_XS case=10 entries=10 pairs=2 max_group=5 exact=1 us group=186.664(+0.0%) direct=216.120(+15.8%)
+IQ2_XS ordinary pairs=0 saved_us=10.296
+IQ2_XS ordinary pairs=1 saved_us=11.368
+IQ2_XS ordinary pairs=3 saved_us=11.744
+IQ2_XS ordinary pairs=5 saved_us=11.192
+IQ2_XS full parity maps=42 modes=group,direct,direct-null
+IQ2_XXS case=0 entries=10 pairs=0 max_group=1 exact=1 us group=252.496(+0.0%) direct=233.640(-7.5%)
+IQ2_XXS case=1 entries=10 pairs=1 max_group=2 exact=1 us group=239.976(+0.0%) direct=224.656(-6.4%)
+IQ2_XXS case=2 entries=10 pairs=3 max_group=2 exact=1 us group=200.624(+0.0%) direct=187.400(-6.6%)
+IQ2_XXS case=3 entries=10 pairs=5 max_group=2 exact=1 us group=164.496(+0.0%) direct=151.584(-7.8%)
+IQ2_XXS case=4 entries=8 pairs=1 max_group=2 exact=1 us group=191.840(+0.0%) direct=178.448(-7.0%)
+IQ2_XXS case=5 entries=9 pairs=0 max_group=1 exact=1 us group=233.528(+0.0%) direct=220.528(-5.6%)
+IQ2_XXS case=8 entries=10 pairs=1 max_group=10 exact=1 us group=165.488(+0.0%) direct=213.064(+28.7%)
+IQ2_XXS case=10 entries=10 pairs=2 max_group=5 exact=1 us group=175.016(+0.0%) direct=203.216(+16.1%)
+IQ2_XXS ordinary pairs=0 saved_us=18.856
+IQ2_XXS ordinary pairs=1 saved_us=15.320
+IQ2_XXS ordinary pairs=3 saved_us=13.224
+IQ2_XXS ordinary pairs=5 saved_us=12.912
+IQ2_XXS full parity maps=42 modes=group,direct,direct-null
+PASS T2 k5; FP32 H/part, Q8 and scales, gaps, guards

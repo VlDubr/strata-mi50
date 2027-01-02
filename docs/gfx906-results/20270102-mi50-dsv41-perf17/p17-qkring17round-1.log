@@ -1,0 +1,60 @@
+gfx906:sramecc+:xnack- GPU1 B=16384 seed=1214 batches=16 MiB=176.9; pat=0 random,1 wide,2 tiny,3 midpoint,4 scale
+batch=0 pat=0 rd=64 legacy ties=0 norm=1205/455739 ext=3/3 ring=3/3
+witness legacy seed=1214 pat=0 row=1923 pos=132995 rd=64 n=0 e=141 x=0x1.af758p-4 norm=0x1.ac2506p-5/0x1.ac2504p-5 ext=3f60/3f50
+ real_T1=legacy ext_equal=0 ring_equal=0
+ real_T1=ordered ext_equal=1 ring_equal=1
+ real_T1=looped ext_equal=1 ring_equal=1
+batch=0 pat=0 rd=64 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=0 pat=0 rd=64 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=1 pat=1 rd=64 legacy ties=0 norm=1087/500056 ext=1/1 ring=1/1
+batch=1 pat=1 rd=64 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=1 pat=1 rd=64 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=2 pat=2 rd=64 legacy ties=0 norm=288/111609 ext=0/0 ring=0/0
+witness legacy seed=1013905456 pat=2 row=53 pos=131125 rd=64 n=0 e=512 x=-0x1.db0e8p-11 norm=-0x1.3324c6p-2/-0x1.3324c4p-2
+ real_T1=legacy ext_equal=1 ring_equal=1
+ real_T1=ordered ext_equal=1 ring_equal=1
+ real_T1=looped ext_equal=1 ring_equal=1
+batch=2 pat=2 rd=64 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=2 pat=2 rd=64 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=3 pat=3 rd=64 legacy ties=16384 norm=1218/457961 ext=412/412 ring=412/412
+batch=3 pat=3 rd=64 ordered ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=3 pat=3 rd=64 looped ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=4 pat=4 rd=64 legacy ties=9775 norm=1231/463987 ext=3/3 ring=3/3
+batch=4 pat=4 rd=64 ordered ties=9775 norm=0/0 ext=0/0 ring=0/0
+batch=4 pat=4 rd=64 looped ties=9775 norm=0/0 ext=0/0 ring=0/0
+batch=5 pat=0 rd=128 legacy ties=0 norm=1176/447668 ext=0/0 ring=0/0
+batch=5 pat=0 rd=128 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=5 pat=0 rd=128 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=6 pat=1 rd=32 legacy ties=0 norm=1077/497969 ext=0/0 ring=0/0
+batch=6 pat=1 rd=32 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=6 pat=1 rd=32 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=7 pat=2 rd=64 legacy ties=0 norm=288/111247 ext=0/0 ring=0/0
+batch=7 pat=2 rd=64 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=7 pat=2 rd=64 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=8 pat=3 rd=128 legacy ties=16384 norm=1274/477549 ext=414/416 ring=414/416
+batch=8 pat=3 rd=128 ordered ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=8 pat=3 rd=128 looped ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=9 pat=4 rd=32 legacy ties=9843 norm=1218/455920 ext=2/2 ring=2/2
+batch=9 pat=4 rd=32 ordered ties=9843 norm=0/0 ext=0/0 ring=0/0
+batch=9 pat=4 rd=32 looped ties=9843 norm=0/0 ext=0/0 ring=0/0
+batch=10 pat=0 rd=64 legacy ties=0 norm=1131/430088 ext=1/1 ring=1/1
+batch=10 pat=0 rd=64 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=10 pat=0 rd=64 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=11 pat=1 rd=128 legacy ties=0 norm=1100/506012 ext=0/0 ring=0/0
+batch=11 pat=1 rd=128 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=11 pat=1 rd=128 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=12 pat=2 rd=32 legacy ties=0 norm=285/110787 ext=0/0 ring=0/0
+batch=12 pat=2 rd=32 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=12 pat=2 rd=32 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=13 pat=3 rd=64 legacy ties=16384 norm=1229/459598 ext=432/432 ring=432/432
+batch=13 pat=3 rd=64 ordered ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=13 pat=3 rd=64 looped ties=16384 norm=0/0 ext=0/0 ring=0/0
+batch=14 pat=4 rd=128 legacy ties=9785 norm=1209/455278 ext=3/3 ring=3/3
+batch=14 pat=4 rd=128 ordered ties=9785 norm=0/0 ext=0/0 ring=0/0
+batch=14 pat=4 rd=128 looped ties=9785 norm=0/0 ext=0/0 ring=0/0
+batch=15 pat=0 rd=32 legacy ties=0 norm=1166/443608 ext=0/0 ring=0/0
+batch=15 pat=0 rd=32 ordered ties=0 norm=0/0 ext=0/0 ring=0/0
+batch=15 pat=0 rd=32 looped ties=0 norm=0/0 ext=0/0 ring=0/0
+TOTAL legacy rows=262144 normRows=16182 normWords=6385076 extRows=1271 extWords=1273 ringRows=1271 ringBytes=1273 elapsed=0.471s
+TOTAL ordered rows=262144 normRows=0 normWords=0 extRows=0 extWords=0 ringRows=0 ringBytes=0 elapsed=0.471s
+TOTAL looped rows=262144 normRows=0 normWords=0 extRows=0 extWords=0 ringRows=0 ringBytes=0 elapsed=0.471s

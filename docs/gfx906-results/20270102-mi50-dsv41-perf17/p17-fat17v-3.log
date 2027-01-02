@@ -1,0 +1,92 @@
+meta device=3 arch=gfx906 prod_api=hipblas hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 hip_runtime=71526333 hip_driver=71526333 reps=13 warmups=4 shapes=down n=24,27,32,33,40,47,48,53,64,65,66,79,80,81,88,96,112,127,128,152,153,154,192,224,255,256,320,457,480,481 seed=729 check_only=0
+case shape=down m=5120 k=2304 n=24 default_ms=0.694720 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=24 id=-605559675 status=exact ms=0.610559 gain=1.138
+best shape=down n=24 solution=-605559675 ms=0.610559 default_ms=0.694720 gain=1.138
+case shape=down m=5120 k=2304 n=27 default_ms=0.674880 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=27 id=-605559675 status=exact ms=0.629439 gain=1.072
+best shape=down n=27 solution=-605559675 ms=0.629439 default_ms=0.674880 gain=1.072
+case shape=down m=5120 k=2304 n=32 default_ms=0.699200 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=32 id=-605559675 status=exact ms=0.672799 gain=1.039
+best shape=down n=32 solution=-605559675 ms=0.672799 default_ms=0.699200 gain=1.039
+case shape=down m=5120 k=2304 n=33 default_ms=0.950079 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=33 id=-605559675 status=exact ms=0.798239 gain=1.190
+best shape=down n=33 solution=-605559675 ms=0.798239 default_ms=0.950079 gain=1.190
+case shape=down m=5120 k=2304 n=40 default_ms=1.010879 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=40 id=-605559675 status=exact ms=0.837280 gain=1.207
+best shape=down n=40 solution=-605559675 ms=0.837280 default_ms=1.010879 gain=1.207
+case shape=down m=5120 k=2304 n=47 default_ms=1.021119 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=47 id=-605559675 status=exact ms=0.885440 gain=1.153
+best shape=down n=47 solution=-605559675 ms=0.885440 default_ms=1.021119 gain=1.153
+case shape=down m=5120 k=2304 n=48 default_ms=1.041438 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=48 id=-605559675 status=exact ms=0.898399 gain=1.159
+best shape=down n=48 solution=-605559675 ms=0.898399 default_ms=1.041438 gain=1.159
+case shape=down m=5120 k=2304 n=53 default_ms=1.293759 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=53 id=-605559675 status=exact ms=0.862559 gain=1.500
+best shape=down n=53 solution=-605559675 ms=0.862559 default_ms=1.293759 gain=1.500
+case shape=down m=5120 k=2304 n=64 default_ms=1.339199 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=64 id=-605559675 status=exact ms=0.891039 gain=1.503
+best shape=down n=64 solution=-605559675 ms=0.891039 default_ms=1.339199 gain=1.503
+case shape=down m=5120 k=2304 n=65 default_ms=1.592318 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=65 id=-605559675 status=exact ms=0.916639 gain=1.737
+best shape=down n=65 solution=-605559675 ms=0.916639 default_ms=1.592318 gain=1.737
+case shape=down m=5120 k=2304 n=66 default_ms=1.596959 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=66 id=-605559675 status=exact ms=0.926080 gain=1.724
+best shape=down n=66 solution=-605559675 ms=0.926080 default_ms=1.596959 gain=1.724
+case shape=down m=5120 k=2304 n=79 default_ms=1.612639 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=79 id=-605559675 status=exact ms=0.946239 gain=1.704
+best shape=down n=79 solution=-605559675 ms=0.946239 default_ms=1.612639 gain=1.704
+case shape=down m=5120 k=2304 n=80 default_ms=1.641118 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=80 id=-605559675 status=exact ms=0.961759 gain=1.706
+best shape=down n=80 solution=-605559675 ms=0.961759 default_ms=1.641118 gain=1.706
+case shape=down m=5120 k=2304 n=81 default_ms=1.925917 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=81 id=-605559675 status=exact ms=0.701759 gain=2.744
+best shape=down n=81 solution=-605559675 ms=0.701759 default_ms=1.925917 gain=2.744
+case shape=down m=5120 k=2304 n=88 default_ms=1.946078 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=88 id=-605559675 status=exact ms=0.723199 gain=2.691
+best shape=down n=88 solution=-605559675 ms=0.723199 default_ms=1.946078 gain=2.691
+case shape=down m=5120 k=2304 n=96 default_ms=1.968797 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=96 id=-605559675 status=exact ms=0.805119 gain=2.445
+best shape=down n=96 solution=-605559675 ms=0.805119 default_ms=1.968797 gain=2.445
+case shape=down m=5120 k=2304 n=112 default_ms=2.329118 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=112 id=-605559675 status=exact ms=0.538720 gain=4.323
+best shape=down n=112 solution=-605559675 ms=0.538720 default_ms=2.329118 gain=4.323
+case shape=down m=5120 k=2304 n=127 default_ms=2.655357 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=127 id=-605559675 status=exact ms=0.576799 gain=4.604
+best shape=down n=127 solution=-605559675 ms=0.576799 default_ms=2.655357 gain=4.604
+case shape=down m=5120 k=2304 n=128 default_ms=2.688477 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=128 id=-605559675 status=exact ms=0.578880 gain=4.644
+best shape=down n=128 solution=-605559675 ms=0.578880 default_ms=2.688477 gain=4.644
+case shape=down m=5120 k=2304 n=152 default_ms=3.245116 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=152 id=-605559675 status=exact ms=0.737280 gain=4.401
+best shape=down n=152 solution=-605559675 ms=0.737280 default_ms=3.245116 gain=4.401
+case shape=down m=5120 k=2304 n=153 default_ms=2.840477 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=153 id=-605559675 status=exact ms=0.722239 gain=3.933
+best shape=down n=153 solution=-605559675 ms=0.722239 default_ms=2.840477 gain=3.933
+case shape=down m=5120 k=2304 n=154 default_ms=3.319996 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=154 id=-605559675 status=exact ms=0.741759 gain=4.476
+best shape=down n=154 solution=-605559675 ms=0.741759 default_ms=3.319996 gain=4.476
+case shape=down m=5120 k=2304 n=192 default_ms=2.126078 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=192 id=-605559675 status=exact ms=0.855519 gain=2.485
+best shape=down n=192 solution=-605559675 ms=0.855519 default_ms=2.126078 gain=2.485
+case shape=down m=5120 k=2304 n=224 default_ms=2.518557 dispatch_match=1 solutions=93 selected=1
+solution shape=down n=224 id=-605559675 status=exact ms=1.006399 gain=2.503
+best shape=down n=224 solution=-605559675 ms=1.006399 default_ms=2.518557 gain=2.503
+case shape=down m=5120 k=2304 n=255 default_ms=2.485437 dispatch_match=1 solutions=83 selected=1
+solution shape=down n=255 id=-605559675 status=exact ms=1.138238 gain=2.184
+best shape=down n=255 solution=-605559675 ms=1.138238 default_ms=2.485437 gain=2.184
+case shape=down m=5120 k=2304 n=256 default_ms=5.500634 dispatch_match=1 solutions=83 selected=1
+solution shape=down n=256 id=-605559675 status=exact ms=1.112479 gain=4.944
+best shape=down n=256 solution=-605559675 ms=1.112479 default_ms=5.500634 gain=4.944
+case shape=down m=5120 k=2304 n=320 default_ms=5.238554 dispatch_match=1 solutions=83 selected=1
+solution shape=down n=320 id=-605559675 status=exact ms=1.441439 gain=3.634
+best shape=down n=320 solution=-605559675 ms=1.441439 default_ms=5.238554 gain=3.634
+case shape=down m=5120 k=2304 n=457 default_ms=4.303515 dispatch_match=1 solutions=73 selected=1
+solution shape=down n=457 id=-605559675 status=exact ms=2.115997 gain=2.034
+best shape=down n=457 solution=-605559675 ms=2.115997 default_ms=4.303515 gain=2.034
+case shape=down m=5120 k=2304 n=480 default_ms=5.412793 dispatch_match=1 solutions=73 selected=1
+solution shape=down n=480 id=-605559675 status=exact ms=2.247677 gain=2.408
+best shape=down n=480 solution=-605559675 ms=2.247677 default_ms=5.412793 gain=2.408
+case shape=down m=5120 k=2304 n=481 default_ms=4.044155 dispatch_match=1 solutions=73 selected=1
+solution shape=down n=481 id=-605559675 status=exact ms=2.262877 gain=1.787
+best shape=down n=481 solution=-605559675 ms=2.262877 default_ms=4.044155 gain=1.787
+summary cases=30 solutions=30 exact=30 mismatch=0 guard_rejected=0 errors=0 cases_with_exact=30

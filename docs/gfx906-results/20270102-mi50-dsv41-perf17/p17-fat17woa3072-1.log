@@ -1,0 +1,6 @@
+woastage17 device=1 arch=gfx906:sramecc+:xnack- rocblas=5.6.0.8d1ae90eff7 hipblas=3.6.0 T=3072 tail=768 seed=48214 seed2=2654455279 K=4096 D=8192 M=1024 ldb=32768 ldc=8192 Q5_K rounds=4
+parity seed=48214 plans=2 fp16=134217728 fp32=25165824 guards=0
+parity seed=2654455279 plans=2 fp16=134217728 fp32=25165824 guards=0
+trial T=3072 mode=same dq=8 gemms=32 batched_slabs=0 exact=2 guards=0 base_ms=39.7851 candidate_ms=39.3908 saved_ms=+0.4412 median_pct=+1.107 abba_pct=+0.175 baab_pct=+1.831 worst_pct=-0.167
+trial T=3072 mode=batch521 dq=8 gemms=12 batched_slabs=4 exact=2 guards=0 base_ms=39.7072 candidate_ms=37.0068 saved_ms=+2.6975 median_pct=+6.794 abba_pct=+6.582 baab_pct=+7.311 worst_pct=+6.294
+done elapsed_s=2.640

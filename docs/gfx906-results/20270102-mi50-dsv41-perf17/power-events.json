@@ -1,0 +1,1288 @@
+{
+  "p17alive": {
+    "rc": 0,
+    "events": [
+      [
+        "01:11:12",
+        "start p17a"
+      ],
+      [
+        "01:12:47",
+        "power set 105000000"
+      ],
+      [
+        "01:14:09",
+        "begin p17a-131072"
+      ],
+      [
+        "01:19:06",
+        "timing p17a-131072"
+      ],
+      [
+        "01:19:07",
+        "power restored"
+      ],
+      [
+        "01:19:10",
+        "power set 105000000"
+      ],
+      [
+        "01:20:57",
+        "begin p17amix-131072"
+      ],
+      [
+        "01:25:50",
+        "timing p17amix-131072"
+      ],
+      [
+        "01:25:50",
+        "power restored"
+      ]
+    ]
+  },
+  "p17astress": {
+    "rc": 0,
+    "events": [
+      [
+        "01:38:08",
+        "power set 105000000"
+      ],
+      [
+        "01:38:10",
+        "begin p17astress-65536"
+      ],
+      [
+        "01:41:07",
+        "timing p17astress-65536"
+      ],
+      [
+        "01:41:08",
+        "power restored"
+      ]
+    ]
+  },
+  "p17asustain": {
+    "rc": 0,
+    "events": [
+      [
+        "01:35:00",
+        "start p17a-repeat"
+      ]
+    ]
+  },
+  "p17awear": {
+    "rc": 1,
+    "events": [
+      [
+        "01:26:04",
+        "power set 105000000"
+      ],
+      [
+        "01:27:56",
+        "begin p17a-wear"
+      ],
+      [
+        "01:27:56",
+        "power restored"
+      ]
+    ]
+  },
+  "p17awear2": {
+    "rc": 0,
+    "events": [
+      [
+        "01:28:19",
+        "power set 105000000"
+      ],
+      [
+        "01:28:21",
+        "begin p17a-wear"
+      ],
+      [
+        "01:29:59",
+        "timing p17a-wear"
+      ],
+      [
+        "01:30:08",
+        "power restored"
+      ]
+    ]
+  },
+  "p17base": {
+    "rc": 0,
+    "events": [
+      [
+        "00:45:57",
+        "start p17base"
+      ]
+    ]
+  },
+  "p17blive": {
+    "rc": 0,
+    "events": [
+      [
+        "02:05:09",
+        "start p17b"
+      ],
+      [
+        "02:07:05",
+        "power set 105000000"
+      ],
+      [
+        "02:08:17",
+        "begin p17b-131072"
+      ],
+      [
+        "02:13:12",
+        "timing p17b-131072"
+      ],
+      [
+        "02:13:13",
+        "power restored"
+      ],
+      [
+        "02:13:15",
+        "power set 105000000"
+      ],
+      [
+        "02:14:52",
+        "begin p17bmix-131072"
+      ],
+      [
+        "02:19:42",
+        "timing p17bmix-131072"
+      ],
+      [
+        "02:19:42",
+        "power restored"
+      ],
+      [
+        "02:19:55",
+        "power set 105000000"
+      ],
+      [
+        "02:22:12",
+        "begin p17b-wear"
+      ],
+      [
+        "02:23:48",
+        "timing p17b-wear"
+      ],
+      [
+        "02:23:56",
+        "power restored"
+      ],
+      [
+        "02:25:49",
+        "start p17b-repeat"
+      ],
+      [
+        "02:27:12",
+        "power set 105000000"
+      ],
+      [
+        "02:28:49",
+        "begin p17bstress-65536"
+      ],
+      [
+        "02:31:26",
+        "timing p17bstress-65536"
+      ],
+      [
+        "02:31:27",
+        "power restored"
+      ]
+    ]
+  },
+  "p17bpins2": {
+    "rc": 0,
+    "events": [
+      [
+        "02:33:46",
+        "start p17bpina0"
+      ],
+      [
+        "02:36:28",
+        "start p17bpinb0"
+      ],
+      [
+        "02:38:51",
+        "start p17bpinb1"
+      ],
+      [
+        "02:41:23",
+        "start p17bpina1"
+      ],
+      [
+        "02:43:50",
+        "start p17bpina2c"
+      ],
+      [
+        "02:44:25",
+        "start p17bpinb2c"
+      ],
+      [
+        "02:44:42",
+        "start p17bpind3"
+      ],
+      [
+        "02:47:09",
+        "start p17bpind4c"
+      ]
+    ]
+  },
+  "p17clive": {
+    "rc": 0,
+    "events": [
+      [
+        "02:57:04",
+        "start p17c"
+      ],
+      [
+        "02:58:39",
+        "power set 105000000"
+      ],
+      [
+        "02:59:56",
+        "begin p17c-reload"
+      ],
+      [
+        "02:59:59",
+        "timing p17c-reload"
+      ],
+      [
+        "03:00:08",
+        "power restored"
+      ],
+      [
+        "03:00:11",
+        "power set 105000000"
+      ],
+      [
+        "03:00:12",
+        "begin p17c-131072"
+      ],
+      [
+        "03:05:05",
+        "timing p17c-131072"
+      ],
+      [
+        "03:05:06",
+        "power restored"
+      ],
+      [
+        "03:05:08",
+        "power set 105000000"
+      ],
+      [
+        "03:06:40",
+        "begin p17cmix-131072"
+      ],
+      [
+        "03:11:28",
+        "timing p17cmix-131072"
+      ],
+      [
+        "03:11:29",
+        "power restored"
+      ],
+      [
+        "03:11:42",
+        "power set 105000000"
+      ],
+      [
+        "03:13:19",
+        "begin p17cstress-65536"
+      ],
+      [
+        "03:15:58",
+        "timing p17cstress-65536"
+      ],
+      [
+        "03:15:59",
+        "power restored"
+      ],
+      [
+        "03:18:17",
+        "start p17c-repeat"
+      ]
+    ]
+  },
+  "p17dlive": {
+    "rc": 0,
+    "events": [
+      [
+        "03:30:05",
+        "start p17d"
+      ],
+      [
+        "03:31:39",
+        "power set 105000000"
+      ],
+      [
+        "03:33:01",
+        "begin p17d-131072"
+      ],
+      [
+        "03:37:53",
+        "timing p17d-131072"
+      ],
+      [
+        "03:37:54",
+        "power restored"
+      ],
+      [
+        "03:37:57",
+        "power set 105000000"
+      ],
+      [
+        "03:39:34",
+        "begin p17dmix-131072"
+      ],
+      [
+        "03:44:23",
+        "timing p17dmix-131072"
+      ],
+      [
+        "03:44:24",
+        "power restored"
+      ],
+      [
+        "03:44:36",
+        "power set 105000000"
+      ],
+      [
+        "03:46:28",
+        "begin p17d-wear"
+      ],
+      [
+        "03:48:03",
+        "timing p17d-wear"
+      ],
+      [
+        "03:48:12",
+        "power restored"
+      ],
+      [
+        "03:48:16",
+        "power set 105000000"
+      ],
+      [
+        "03:49:18",
+        "begin p17dstress-65536"
+      ],
+      [
+        "03:51:55",
+        "timing p17dstress-65536"
+      ],
+      [
+        "03:51:56",
+        "power restored"
+      ],
+      [
+        "03:54:12",
+        "start p17d-repeat"
+      ]
+    ]
+  },
+  "p17dsat": {
+    "rc": 0,
+    "events": [
+      [
+        "03:59:14",
+        "start p17d-sat"
+      ]
+    ]
+  },
+  "p17elive": {
+    "rc": 0,
+    "events": [
+      [
+        "04:12:26",
+        "start p17e"
+      ],
+      [
+        "04:14:00",
+        "power set 105000000"
+      ],
+      [
+        "04:15:17",
+        "begin p17e-131072"
+      ],
+      [
+        "04:20:07",
+        "timing p17e-131072"
+      ],
+      [
+        "04:20:08",
+        "power restored"
+      ],
+      [
+        "04:20:10",
+        "power set 105000000"
+      ],
+      [
+        "04:21:47",
+        "begin p17emix-131072"
+      ],
+      [
+        "04:26:28",
+        "timing p17emix-131072"
+      ],
+      [
+        "04:26:29",
+        "power restored"
+      ],
+      [
+        "04:26:41",
+        "power set 105000000"
+      ],
+      [
+        "04:28:28",
+        "begin p17e-wear"
+      ],
+      [
+        "04:30:02",
+        "timing p17e-wear"
+      ],
+      [
+        "04:30:11",
+        "power restored"
+      ],
+      [
+        "04:30:15",
+        "power set 105000000"
+      ],
+      [
+        "04:31:16",
+        "begin p17estress-65536"
+      ],
+      [
+        "04:33:50",
+        "timing p17estress-65536"
+      ],
+      [
+        "04:33:51",
+        "power restored"
+      ],
+      [
+        "04:35:55",
+        "start p17e-repeat"
+      ]
+    ]
+  },
+  "p17esat": {
+    "rc": 0,
+    "events": [
+      [
+        "04:39:48",
+        "start p17e-sat"
+      ]
+    ]
+  },
+  "p17flive": {
+    "rc": 0,
+    "events": [
+      [
+        "05:01:51",
+        "start p17f"
+      ],
+      [
+        "05:05:12",
+        "start p17f-sat"
+      ],
+      [
+        "05:05:40",
+        "power set 105000000"
+      ],
+      [
+        "05:06:27",
+        "begin p17f-131072"
+      ],
+      [
+        "05:11:08",
+        "timing p17f-131072"
+      ],
+      [
+        "05:11:09",
+        "power restored"
+      ],
+      [
+        "05:11:12",
+        "power set 105000000"
+      ],
+      [
+        "05:12:49",
+        "begin p17fmix-131072"
+      ],
+      [
+        "05:17:28",
+        "timing p17fmix-131072"
+      ],
+      [
+        "05:17:29",
+        "power restored"
+      ],
+      [
+        "05:17:40",
+        "power set 105000000"
+      ],
+      [
+        "05:19:22",
+        "begin p17f-wear"
+      ],
+      [
+        "05:20:56",
+        "timing p17f-wear"
+      ],
+      [
+        "05:21:05",
+        "power restored"
+      ],
+      [
+        "05:21:09",
+        "power set 105000000"
+      ],
+      [
+        "05:22:11",
+        "begin p17fstress-65536"
+      ],
+      [
+        "05:24:43",
+        "timing p17fstress-65536"
+      ],
+      [
+        "05:24:44",
+        "power restored"
+      ],
+      [
+        "05:26:57",
+        "start p17f-repeat"
+      ]
+    ]
+  },
+  "p17fseries": {
+    "rc": 0,
+    "events": [
+      [
+        "05:30:41",
+        "start p17f-series"
+      ]
+    ]
+  },
+  "p17glate": {
+    "rc": 0,
+    "events": [
+      [
+        "05:56:29",
+        "start p17g-tail"
+      ]
+    ]
+  },
+  "p17glive": {
+    "rc": 1,
+    "events": [
+      [
+        "05:46:16",
+        "start p17g"
+      ],
+      [
+        "05:49:40",
+        "start p17g-sat"
+      ],
+      [
+        "05:50:47",
+        "power set 105000000"
+      ],
+      [
+        "05:52:34",
+        "begin p17g-131072"
+      ],
+      [
+        "05:54:03",
+        "timing p17g-131072"
+      ],
+      [
+        "05:54:03",
+        "power restored"
+      ]
+    ]
+  },
+  "p17gralive": {
+    "rc": 0,
+    "events": [
+      [
+        "05:57:25",
+        "power set 105000000"
+      ],
+      [
+        "05:58:47",
+        "begin p17g-131072"
+      ],
+      [
+        "06:03:27",
+        "timing p17g-131072"
+      ],
+      [
+        "06:03:28",
+        "power restored"
+      ],
+      [
+        "06:03:31",
+        "power set 105000000"
+      ],
+      [
+        "06:09:13",
+        "begin p17gmix-131072"
+      ],
+      [
+        "06:13:48",
+        "timing p17gmix-131072"
+      ],
+      [
+        "06:13:49",
+        "power restored"
+      ],
+      [
+        "06:14:01",
+        "power set 105000000"
+      ],
+      [
+        "06:15:33",
+        "begin p17g-wear"
+      ],
+      [
+        "06:17:07",
+        "timing p17g-wear"
+      ],
+      [
+        "06:17:16",
+        "power restored"
+      ],
+      [
+        "06:17:19",
+        "power set 105000000"
+      ],
+      [
+        "06:18:16",
+        "begin p17gstress-65536"
+      ],
+      [
+        "06:20:47",
+        "timing p17gstress-65536"
+      ],
+      [
+        "06:20:48",
+        "power restored"
+      ],
+      [
+        "06:22:52",
+        "start p17g-repeat"
+      ],
+      [
+        "06:26:55",
+        "start p17g-series"
+      ],
+      [
+        "06:31:11",
+        "start p17g-delay0"
+      ],
+      [
+        "06:34:09",
+        "start p17g-delay50"
+      ],
+      [
+        "06:36:59",
+        "start p17g-delay200"
+      ],
+      [
+        "06:37:44",
+        "power set 105000000"
+      ],
+      [
+        "06:39:11",
+        "begin p17gblas-73728"
+      ],
+      [
+        "06:41:51",
+        "timing p17gblas-73728"
+      ],
+      [
+        "06:41:52",
+        "power restored"
+      ],
+      [
+        "06:41:53",
+        "power set 105000000"
+      ],
+      [
+        "06:43:10",
+        "begin p17gblas-81920"
+      ],
+      [
+        "06:46:12",
+        "timing p17gblas-81920"
+      ],
+      [
+        "06:46:12",
+        "power restored"
+      ]
+    ]
+  },
+  "p17hedge105run": {
+    "rc": 0,
+    "events": [
+      [
+        "08:15:51",
+        "start p17h-edge105"
+      ],
+      [
+        "08:15:52",
+        "power set 105000000"
+      ],
+      [
+        "08:24:08",
+        "timing p17h-edge105"
+      ],
+      [
+        "08:24:08",
+        "power restored"
+      ]
+    ]
+  },
+  "p17hedgerun": {
+    "rc": 1,
+    "events": [
+      [
+        "08:06:33",
+        "start p17h-edge"
+      ]
+    ]
+  },
+  "p17hlive": {
+    "rc": 0,
+    "events": [
+      [
+        "07:01:09",
+        "start p17h"
+      ],
+      [
+        "07:04:23",
+        "start p17h-sat"
+      ],
+      [
+        "07:05:28",
+        "power set 105000000"
+      ],
+      [
+        "07:07:14",
+        "begin p17h-131072"
+      ],
+      [
+        "07:11:52",
+        "timing p17h-131072"
+      ],
+      [
+        "07:11:52",
+        "power restored"
+      ],
+      [
+        "07:14:21",
+        "start p17h-tail"
+      ],
+      [
+        "07:15:09",
+        "power set 105000000"
+      ],
+      [
+        "07:16:41",
+        "begin p17hmix-131072"
+      ],
+      [
+        "07:21:14",
+        "timing p17hmix-131072"
+      ],
+      [
+        "07:21:14",
+        "power restored"
+      ],
+      [
+        "07:21:26",
+        "power set 105000000"
+      ],
+      [
+        "07:23:03",
+        "begin p17h-wear"
+      ],
+      [
+        "07:24:36",
+        "timing p17h-wear"
+      ],
+      [
+        "07:24:45",
+        "power restored"
+      ],
+      [
+        "07:24:49",
+        "power set 105000000"
+      ],
+      [
+        "07:25:46",
+        "begin p17hstress-65536"
+      ],
+      [
+        "07:28:15",
+        "timing p17hstress-65536"
+      ],
+      [
+        "07:28:16",
+        "power restored"
+      ],
+      [
+        "07:30:21",
+        "start p17h-repeat"
+      ],
+      [
+        "07:34:17",
+        "start p17h-series"
+      ],
+      [
+        "07:38:33",
+        "start p17h-delay0"
+      ],
+      [
+        "07:41:21",
+        "start p17h-delay50"
+      ],
+      [
+        "07:44:06",
+        "start p17h-delay200"
+      ],
+      [
+        "07:44:49",
+        "power set 105000000"
+      ],
+      [
+        "07:46:11",
+        "begin p17h-196608"
+      ],
+      [
+        "07:52:54",
+        "timing p17h-196608"
+      ],
+      [
+        "07:52:55",
+        "power restored"
+      ],
+      [
+        "07:52:57",
+        "power set 105000000"
+      ],
+      [
+        "07:54:39",
+        "begin p17h-262040"
+      ],
+      [
+        "08:03:47",
+        "timing p17h-262040"
+      ],
+      [
+        "08:03:48",
+        "power restored"
+      ]
+    ]
+  },
+  "p17hmany105run": {
+    "rc": 0,
+    "events": [
+      [
+        "08:27:03",
+        "start p17h-many105"
+      ],
+      [
+        "08:27:04",
+        "power set 105000000"
+      ],
+      [
+        "08:31:28",
+        "timing p17h-many105"
+      ],
+      [
+        "08:31:28",
+        "power restored"
+      ]
+    ]
+  },
+  "p17iedge105retry": {
+    "rc": 0,
+    "events": [
+      [
+        "09:49:21",
+        "start p17i-edge105"
+      ],
+      [
+        "09:49:22",
+        "power set 105000000"
+      ],
+      [
+        "09:57:49",
+        "timing p17i-edge105"
+      ],
+      [
+        "09:57:49",
+        "power restored"
+      ]
+    ]
+  },
+  "p17ilive": {
+    "rc": 1,
+    "events": [
+      [
+        "08:44:21",
+        "start p17i"
+      ],
+      [
+        "08:47:37",
+        "start p17i-sat"
+      ],
+      [
+        "08:48:42",
+        "power set 105000000"
+      ],
+      [
+        "08:50:23",
+        "begin p17i-131072"
+      ],
+      [
+        "08:54:58",
+        "timing p17i-131072"
+      ],
+      [
+        "08:54:59",
+        "power restored"
+      ],
+      [
+        "08:57:24",
+        "start p17i-tail"
+      ]
+    ]
+  },
+  "p17imany105retry": {
+    "rc": 0,
+    "events": [
+      [
+        "10:00:31",
+        "start p17i-many105"
+      ],
+      [
+        "10:00:32",
+        "power set 105000000"
+      ],
+      [
+        "10:04:50",
+        "timing p17i-many105"
+      ],
+      [
+        "10:04:50",
+        "power restored"
+      ]
+    ]
+  },
+  "p17imany64x105run": {
+    "rc": 0,
+    "events": [
+      [
+        "10:11:06",
+        "start p17i-many64x105"
+      ],
+      [
+        "10:11:07",
+        "power set 105000000"
+      ],
+      [
+        "10:19:27",
+        "timing p17i-many64x105"
+      ],
+      [
+        "10:19:27",
+        "power restored"
+      ]
+    ]
+  },
+  "p17iresume": {
+    "rc": 0,
+    "events": [
+      [
+        "09:00:03",
+        "power set 105000000"
+      ],
+      [
+        "09:00:05",
+        "begin p17imix-131072"
+      ],
+      [
+        "09:04:34",
+        "timing p17imix-131072"
+      ],
+      [
+        "09:04:34",
+        "power restored"
+      ],
+      [
+        "09:04:46",
+        "power set 105000000"
+      ],
+      [
+        "09:06:18",
+        "begin p17i-wear"
+      ],
+      [
+        "09:07:51",
+        "timing p17i-wear"
+      ],
+      [
+        "09:08:00",
+        "power restored"
+      ],
+      [
+        "09:08:03",
+        "power set 105000000"
+      ],
+      [
+        "09:09:00",
+        "begin p17istress-65536"
+      ],
+      [
+        "09:11:28",
+        "timing p17istress-65536"
+      ],
+      [
+        "09:11:29",
+        "power restored"
+      ],
+      [
+        "09:13:30",
+        "start p17i-repeat"
+      ],
+      [
+        "09:17:25",
+        "start p17i-series"
+      ],
+      [
+        "09:21:33",
+        "start p17i-delay0"
+      ],
+      [
+        "09:24:19",
+        "start p17i-delay50"
+      ],
+      [
+        "09:27:02",
+        "start p17i-delay200"
+      ],
+      [
+        "09:27:47",
+        "power set 105000000"
+      ],
+      [
+        "09:29:08",
+        "begin p17i-196608"
+      ],
+      [
+        "09:35:52",
+        "timing p17i-196608"
+      ],
+      [
+        "09:35:53",
+        "power restored"
+      ],
+      [
+        "09:35:56",
+        "power set 105000000"
+      ],
+      [
+        "09:37:33",
+        "begin p17i-262040"
+      ],
+      [
+        "09:46:36",
+        "timing p17i-262040"
+      ],
+      [
+        "09:46:37",
+        "power restored"
+      ]
+    ]
+  },
+  "p17iturn72run": {
+    "rc": 0,
+    "events": [
+      [
+        "10:08:06",
+        "start p17i72-tail"
+      ]
+    ]
+  },
+  "p17jedge105run": {
+    "rc": 0,
+    "events": [
+      [
+        "14:33:17",
+        "start p17j-edge105"
+      ],
+      [
+        "14:33:18",
+        "power set 105000000"
+      ],
+      [
+        "14:41:49",
+        "timing p17j-edge105"
+      ],
+      [
+        "14:41:49",
+        "power restored"
+      ]
+    ]
+  },
+  "p17jlive": {
+    "rc": 0,
+    "events": [
+      [
+        "13:11:48",
+        "power set 105000000"
+      ],
+      [
+        "13:12:40",
+        "power restored"
+      ],
+      [
+        "13:23:23",
+        "start p17j"
+      ],
+      [
+        "13:26:37",
+        "start p17j-sat"
+      ],
+      [
+        "13:27:39",
+        "power set 105000000"
+      ],
+      [
+        "13:29:26",
+        "begin p17j-131072"
+      ],
+      [
+        "13:33:59",
+        "timing p17j-131072"
+      ],
+      [
+        "13:34:00",
+        "power restored"
+      ],
+      [
+        "13:36:29",
+        "start p17j-tail"
+      ],
+      [
+        "13:37:15",
+        "power set 105000000"
+      ],
+      [
+        "13:38:47",
+        "begin p17jmix-131072"
+      ],
+      [
+        "13:43:14",
+        "timing p17jmix-131072"
+      ],
+      [
+        "13:43:15",
+        "power restored"
+      ],
+      [
+        "13:43:27",
+        "power set 105000000"
+      ],
+      [
+        "13:44:59",
+        "begin p17j-wear"
+      ],
+      [
+        "13:46:32",
+        "timing p17j-wear"
+      ],
+      [
+        "13:46:41",
+        "power restored"
+      ],
+      [
+        "13:46:44",
+        "power set 105000000"
+      ],
+      [
+        "13:47:46",
+        "begin p17jstress-65536"
+      ],
+      [
+        "13:50:13",
+        "timing p17jstress-65536"
+      ],
+      [
+        "13:50:14",
+        "power restored"
+      ],
+      [
+        "13:52:19",
+        "start p17j-repeat"
+      ],
+      [
+        "13:56:11",
+        "start p17j-series"
+      ],
+      [
+        "14:00:24",
+        "start p17j-delay0"
+      ],
+      [
+        "14:03:17",
+        "start p17j-delay50"
+      ],
+      [
+        "14:06:02",
+        "start p17j-delay200"
+      ],
+      [
+        "14:06:46",
+        "power set 105000000"
+      ],
+      [
+        "14:08:07",
+        "begin p17j-196608"
+      ],
+      [
+        "14:14:52",
+        "timing p17j-196608"
+      ],
+      [
+        "14:14:53",
+        "power restored"
+      ],
+      [
+        "14:14:55",
+        "power set 105000000"
+      ],
+      [
+        "14:16:42",
+        "begin p17j-262040"
+      ],
+      [
+        "14:25:42",
+        "timing p17j-262040"
+      ],
+      [
+        "14:25:43",
+        "power restored"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+gfx906:sramecc+:xnack- GPU1 seed=1710 Q5_K tight fp16 us/full slab
+PASS FP32 midpoint 1710:5297=432c 1712:3879=4b10
+wq_b dq2 checked=18 tiles=6 us=359.399 vs_dq2_saved_us=0.000 wins=0/7
+wq_b old checked=18 tiles=6 us=311.859 vs_dq2_saved_us=47.620 wins=7/7
+wq_b v4 checked=18 tiles=6 us=198.420 vs_dq2_saved_us=161.020 wins=7/7
+wq_b v8 checked=18 tiles=6 us=183.340 vs_dq2_saved_us=176.060 wins=7/7
+wq_b v16 checked=18 tiles=6 us=228.120 vs_dq2_saved_us=131.640 wins=7/7
+wq_b dual4 checked=18 tiles=6 us=167.540 vs_dq2_saved_us=191.740 wins=7/7
+wq_b dual8 checked=18 tiles=6 us=203.100 vs_dq2_saved_us=156.660 wins=7/7
+wo_a dq2 checked=24 tiles=8 us=317.020 vs_dq2_saved_us=0.000 wins=0/7
+wo_a old checked=24 tiles=8 us=275.160 vs_dq2_saved_us=41.800 wins=7/7
+wo_a v4 checked=24 tiles=8 us=168.280 vs_dq2_saved_us=148.560 wins=7/7
+wo_a v8 checked=24 tiles=8 us=187.580 vs_dq2_saved_us=128.660 wins=7/7
+wo_a v16 checked=24 tiles=8 us=291.880 vs_dq2_saved_us=25.140 wins=5/7
+wo_a dual4 checked=24 tiles=8 us=146.400 vs_dq2_saved_us=170.700 wins=7/7
+wo_a dual8 checked=24 tiles=8 us=220.520 vs_dq2_saved_us=96.820 wins=7/7
+wo_b dq2 checked=15 tiles=5 us=351.940 vs_dq2_saved_us=0.000 wins=0/7
+wo_b old checked=15 tiles=5 us=309.599 vs_dq2_saved_us=42.240 wins=7/7
+wo_b v4 checked=15 tiles=5 us=196.040 vs_dq2_saved_us=155.840 wins=7/7
+wo_b v8 checked=15 tiles=5 us=170.500 vs_dq2_saved_us=181.540 wins=7/7
+wo_b v16 checked=15 tiles=5 us=211.800 vs_dq2_saved_us=140.280 wins=7/7
+wo_b dual4 checked=15 tiles=5 us=169.740 vs_dq2_saved_us=182.120 wins=7/7
+wo_b dual8 checked=15 tiles=5 us=180.420 vs_dq2_saved_us=171.040 wins=7/7
+PASS Q5_K 19 output tiles x 3 maps x 7 variants

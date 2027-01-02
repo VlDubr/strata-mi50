@@ -1,0 +1,41 @@
+gfx906:sramecc+:xnack- GPU2, 9 pairs x 32 calls, us per input, both FP32 and Q8 outputs
+CPU diagnostic ordered rep=19 row=1 col=0 sum=45d36c0d arg=40a92340 inv=3edeb3cb y=be9e3df5
+CPU diagnostic swapped-first-two rep=19 row=1 col=0 sum=45d36c0c arg=40a9233f inv=3edeb3cc y=be9e3df6
+CPU diagnostic separate rep=19 row=1 col=0 sum=45d36c0c arg=40a9233f inv=3edeb3cc y=be9e3df6
+repro split rep=19 row=1 col=0 offset=10239552 bits=be9e3df5 all_exact=1
+repro legacy-control rep=19 row=1 col=0 offset=10239552 bits=be9e3df6 all_exact=0
+repro ordered rep=19 row=1 col=0 offset=10239552 bits=be9e3df5 all_exact=1
+repro ordered-swz rep=19 row=1 col=0 offset=10239552 bits=be9e3df5 all_exact=1
+repro runtime-loop rep=19 row=1 col=0 offset=10239552 bits=be9e3df5 all_exact=1
+audit exact=165 failed=0, 32 distinct FP32 + Q8 outputs per comparison including guards
+wq_b T=1 multi=0 rd=64 ordered separate_us=16.905 us=6.975 paired_us=-9.895 wins=9/9 exact=1
+wq_b T=1 multi=0 rd=64 ordered-swz separate_us=17.095 us=6.200 paired_us=-10.950 wins=9/9 exact=1
+wq_b T=1 multi=0 rd=64 runtime-loop separate_us=17.070 us=6.300 paired_us=-10.810 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 fused separate_us=15.330 us=5.500 paired_us=-9.845 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 swz separate_us=15.330 us=5.060 paired_us=-10.275 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=64 swz256 separate_us=15.345 us=4.165 paired_us=-11.205 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 fused separate_us=15.440 us=5.580 paired_us=-9.880 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 swz separate_us=15.380 us=5.205 paired_us=-10.185 wins=9/9 exact=1
+wo_a T=1 multi=0 rd=128 swz256 separate_us=15.320 us=4.305 paired_us=-11.010 wins=9/9 exact=1
+wq_b T=2 multi=0 rd=64 ordered separate_us=16.730 us=6.970 paired_us=-9.760 wins=9/9 exact=1
+wq_b T=2 multi=0 rd=64 ordered-swz separate_us=16.995 us=6.265 paired_us=-10.775 wins=9/9 exact=1
+wq_b T=2 multi=0 rd=64 runtime-loop separate_us=16.775 us=6.265 paired_us=-10.515 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=64 fused separate_us=19.450 us=6.820 paired_us=-12.630 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=64 swz separate_us=19.290 us=6.410 paired_us=-12.900 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=64 swz256 separate_us=19.275 us=5.820 paired_us=-13.460 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=128 fused separate_us=19.545 us=7.015 paired_us=-12.520 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=128 swz separate_us=20.010 us=6.545 paired_us=-13.480 wins=9/9 exact=1
+wo_a T=2 multi=0 rd=128 swz256 separate_us=19.900 us=6.035 paired_us=-13.835 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=64 fused separate_us=18.980 us=6.255 paired_us=-12.725 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=64 swz separate_us=18.865 us=5.885 paired_us=-12.980 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=64 swz256 separate_us=18.985 us=5.230 paired_us=-13.770 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=128 fused separate_us=19.115 us=6.450 paired_us=-12.655 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=128 swz separate_us=19.940 us=6.125 paired_us=-13.760 wins=9/9 exact=1
+wo_a T=2 multi=1 rd=128 swz256 separate_us=18.985 us=5.565 paired_us=-13.555 wins=9/9 exact=1
+verdict wq_b ordered exact
+verdict wq_b ordered-swz exact
+verdict wq_b runtime-loop exact
+verdict wo_a fused exact
+verdict wo_a swz exact
+verdict wo_a swz256 exact
+elapsed 1.731s failed=0

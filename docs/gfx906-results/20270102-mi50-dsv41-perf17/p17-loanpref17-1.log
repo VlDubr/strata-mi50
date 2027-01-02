@@ -1,0 +1,11 @@
+gfx906:sramecc+:xnack- GPU1 seed=1710 microseconds for six WQ_B tiles excluding BLAS
+seed=1710 map=0 in_place_us=1865.436 verified_bytes=28835840
+replay seed=1710 at5297=432c at3879=2ff3
+PASS ordinary GEMV T=1..16 vs generic raw, FP32 bits and guards
+seed=1710 map=1 in_place_us=78.240 verified_bytes=28835840
+seed=1710 map=2 in_place_us=78.560 verified_bytes=28835840
+mode=packed_dq2 checked=18 slab_us=332.559 paired_saved_us=26.600 wins=7/7
+mode=tile4 checked=18 slab_us=155.520 paired_saved_us=203.700 wins=7/7
+mode=dq2 checked=18 slab_us=359.139 paired_saved_us=0.000 wins=0/7
+mode=tile8 checked=18 slab_us=157.060 paired_saved_us=202.220 wins=7/7
+mode=old checked=18 slab_us=311.880 paired_saved_us=47.460 wins=7/7

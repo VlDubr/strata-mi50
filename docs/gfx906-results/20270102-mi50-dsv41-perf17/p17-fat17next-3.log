@@ -1,0 +1,75 @@
+fat17next gpu=3 arch=gfx906 hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 seed=12554 mode=q
+reject shape=wq_b n=745 id=-605559719 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+reject shape=wq_b n=745 id=-605559682 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+reject shape=wq_b n=745 id=-605559681 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+reject shape=wq_b n=745 id=-605559677 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559676 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559675 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559674 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559673 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559672 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+reject shape=wq_b n=745 id=-605559670 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559668 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559667 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559666 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559665 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559664 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+reject shape=wq_b n=745 id=-605559662 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559660 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559659 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559658 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-605559657 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1056
+reject shape=wq_b n=745 id=-605559656 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1040
+reject shape=wq_b n=745 id=-341 tile=0 a=4294967295 b=4294967295 padding=4294967295 value=1088
+screen n=745 tested=59 exact=37 guards=0
+shortlist n=745 id=-605559663 warm_ms=1.1698
+shortlist n=745 id=-605559671 warm_ms=1.3691
+parity shape=wq_b n=745 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=745 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=745 weight=1680 id=-605559661 status=exact hip_ms=7.69976 sol_ms=6.93576 median_pct=+9.298 abba_pct=+8.941 baab_pct=+9.656 min_pct=+8.941
+trial shape=wq_b n=745 weight=1680 id=-605559663 status=exact hip_ms=7.73064 sol_ms=6.08896 median_pct=+20.727 abba_pct=+20.329 baab_pct=+21.125 min_pct=+20.329
+trial shape=wq_b n=745 weight=1680 id=-605559671 status=exact hip_ms=7.68904 sol_ms=7.02336 median_pct=+8.536 abba_pct=+8.886 baab_pct=+8.187 min_pct=+8.187
+pick shape=wq_b n=745 id=-605559663 weight=1680 median_pct=+20.727
+parity shape=wq_b n=743 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=743 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=743 weight=0 id=-605559661 status=exact hip_ms=7.72808 sol_ms=6.96200 median_pct=+9.753 abba_pct=+10.148 baab_pct=+9.357 min_pct=+9.357
+trial shape=wq_b n=743 weight=0 id=-605559663 status=exact hip_ms=7.71192 sol_ms=6.10536 median_pct=+20.544 abba_pct=+20.255 baab_pct=+20.833 min_pct=+20.255
+trial shape=wq_b n=743 weight=0 id=-605559671 status=exact hip_ms=7.68712 sol_ms=7.00168 median_pct=+8.373 abba_pct=+8.151 baab_pct=+8.595 min_pct=+8.151
+pick shape=wq_b n=743 id=-605559663 weight=0 median_pct=+20.544
+parity shape=wq_b n=675 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=675 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=675 weight=0 id=-605559661 status=exact hip_ms=7.19888 sol_ms=6.39272 median_pct=+10.492 abba_pct=+10.134 baab_pct=+10.851 min_pct=+10.134
+trial shape=wq_b n=675 weight=0 id=-605559663 status=exact hip_ms=7.26064 sol_ms=5.50592 median_pct=+23.572 abba_pct=+23.792 baab_pct=+23.352 min_pct=+23.352
+trial shape=wq_b n=675 weight=0 id=-605559671 status=exact hip_ms=7.15536 sol_ms=6.49096 median_pct=+9.239 abba_pct=+9.806 baab_pct=+8.672 min_pct=+8.672
+pick shape=wq_b n=675 id=-605559663 weight=0 median_pct=+23.572
+parity shape=wq_b n=731 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=731 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=731 weight=0 id=-605559661 status=exact hip_ms=7.72320 sol_ms=6.70264 median_pct=+13.121 abba_pct=+13.209 baab_pct=+13.032 min_pct=+13.032
+trial shape=wq_b n=731 weight=0 id=-605559663 status=exact hip_ms=7.70336 sol_ms=6.08384 median_pct=+20.444 abba_pct=+20.578 baab_pct=+20.311 min_pct=+20.311
+trial shape=wq_b n=731 weight=0 id=-605559671 status=exact hip_ms=7.66000 sol_ms=6.78096 median_pct=+11.348 abba_pct=+11.087 baab_pct=+11.609 min_pct=+11.087
+pick shape=wq_b n=731 id=-605559663 weight=0 median_pct=+20.444
+parity shape=wq_b n=710 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=710 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=710 weight=40 id=-605559671 status=exact hip_ms=7.67288 sol_ms=6.75480 median_pct=+11.882 abba_pct=+11.985 baab_pct=+11.779 min_pct=+11.779
+trial shape=wq_b n=710 weight=40 id=-605559663 status=exact hip_ms=7.68784 sol_ms=6.06952 median_pct=+20.458 abba_pct=+20.486 baab_pct=+20.430 min_pct=+20.430
+trial shape=wq_b n=710 weight=40 id=-605559661 status=exact hip_ms=7.64184 sol_ms=6.67728 median_pct=+12.388 abba_pct=+11.753 baab_pct=+13.023 min_pct=+11.753
+pick shape=wq_b n=710 id=-605559663 weight=40 median_pct=+20.458
+parity shape=wq_b n=741 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=741 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=741 weight=0 id=-605559661 status=exact hip_ms=7.70560 sol_ms=6.96960 median_pct=+8.979 abba_pct=+8.414 baab_pct=+9.544 min_pct=+8.414
+trial shape=wq_b n=741 weight=0 id=-605559663 status=exact hip_ms=7.74992 sol_ms=6.10448 median_pct=+20.740 abba_pct=+20.401 baab_pct=+21.079 min_pct=+20.401
+trial shape=wq_b n=741 weight=0 id=-605559671 status=exact hip_ms=7.70680 sol_ms=7.00448 median_pct=+8.861 abba_pct=+8.594 baab_pct=+9.128 min_pct=+8.594
+pick shape=wq_b n=741 id=-605559663 weight=0 median_pct=+20.740
+parity shape=wq_b n=673 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=673 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=673 weight=0 id=-605559661 status=exact hip_ms=7.16512 sol_ms=6.40776 median_pct=+10.479 abba_pct=+9.615 baab_pct=+11.343 min_pct=+9.615
+trial shape=wq_b n=673 weight=0 id=-605559663 status=exact hip_ms=7.19496 sol_ms=5.52368 median_pct=+23.053 abba_pct=+23.069 baab_pct=+23.037 min_pct=+23.037
+trial shape=wq_b n=673 weight=0 id=-605559671 status=exact hip_ms=7.22576 sol_ms=6.46400 median_pct=+10.175 abba_pct=+9.875 baab_pct=+10.475 min_pct=+9.875
+pick shape=wq_b n=673 id=-605559663 weight=0 median_pct=+23.053
+parity shape=wq_b n=706 seed=12554 tiles=5 tested=3 exact=3 guards=0
+parity shape=wq_b n=706 seed=2654423219 tiles=5 tested=3 exact=3 guards=0
+trial shape=wq_b n=706 weight=0 id=-605559671 status=exact hip_ms=7.64464 sol_ms=6.74864 median_pct=+11.676 abba_pct=+11.916 baab_pct=+11.436 min_pct=+11.436
+trial shape=wq_b n=706 weight=0 id=-605559663 status=exact hip_ms=7.70152 sol_ms=6.07000 median_pct=+20.696 abba_pct=+20.491 baab_pct=+20.900 min_pct=+20.491
+trial shape=wq_b n=706 weight=0 id=-605559661 status=exact hip_ms=7.67200 sol_ms=6.68216 median_pct=+12.553 abba_pct=+12.549 baab_pct=+12.557 min_pct=+12.549
+pick shape=wq_b n=706 id=-605559663 weight=0 median_pct=+20.696
+done elapsed_s=4.250

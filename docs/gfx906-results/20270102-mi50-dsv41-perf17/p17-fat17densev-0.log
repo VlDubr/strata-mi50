@@ -1,0 +1,5 @@
+meta device=0 arch=gfx906:sramecc+:xnack- rocblas=5.6.0.8d1ae90eff7 first=0 last=0 reps=19 seed=971 hipblas=3.6.0
+case index=0 shape=wq_b m=6528 n=768 k=1280 lda=1280 ldb=1280 ldc=32768 b0=0 c0=0
+default index=0 shape=wq_b solutions=59 default_ms=1.533760
+solution index=0 shape=wq_b id=-605559663 status=exact ms=1.206241 gain=1.272
+summary index=0 shape=wq_b tested=1 exact=1 mismatch=0 guard_rejected=0 errors=0 missing=0 best=-605559663 ms=1.206241 default_ms=1.533760 gain=1.272

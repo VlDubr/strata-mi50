@@ -1,0 +1,24 @@
+quant_only nt=1 hot_5120_plus_2304_us=2.636/1.842
+quant_only nt=2 hot_5120_plus_2304_us=5.280/3.702
+PASS quant=4096 h/hq/y exact types=16,17,22 nt=1,2 guards=ok
+mode=quant nt=1 gap=0 p50_us=234.68/235.50 p95_us=266.18/266.67 xxs=229.91/231.04 xs=239.63/240.76 paired_delta=+0.26% ABBA=+0.12% BAAB=+0.44% wins=2/8
+mode=shared_q3 nt=1 gap=0 p50_us=235.76/233.57 p95_us=266.41/264.24 xxs=231.24/228.74 xs=240.42/237.87 paired_delta=-1.02% ABBA=-1.02% BAAB=-0.96% wins=8/8
+mode=gu8 nt=1 gap=0 p50_us=234.64/235.42 p95_us=265.32/267.83 xxs=229.85/231.81 xs=240.08/238.66 paired_delta=+0.19% ABBA=+0.14% BAAB=+0.29% wins=2/8
+quant_only nt=1 hot_5120_plus_2304_us=2.635/1.866
+quant_only nt=2 hot_5120_plus_2304_us=5.302/3.692
+PASS quant=4096 h/hq/y exact types=16,17,22 nt=1,2 guards=ok
+mode=quant nt=2 gap=0 p50_us=259.73/261.46 p95_us=305.66/307.30 xxs=255.85/257.68 xs=267.15/269.26 paired_delta=+0.69% ABBA=+0.55% BAAB=+0.81% wins=0/8
+mode=shared_q3 nt=2 gap=0 p50_us=261.06/260.17 p95_us=307.30/306.69 xxs=257.27/256.42 xs=269.00/268.76 paired_delta=-0.24% ABBA=+0.06% BAAB=-0.49% wins=6/8
+mode=gu8 nt=2 gap=0 p50_us=260.57/261.00 p95_us=308.92/307.75 xxs=257.03/258.21 xs=268.70/266.68 paired_delta=+0.08% ABBA=-0.09% BAAB=+0.32% wins=4/8
+quant_only nt=1 hot_5120_plus_2304_us=2.646/1.855
+quant_only nt=2 hot_5120_plus_2304_us=5.276/3.699
+PASS quant=4096 h/hq/y exact types=16,17,22 nt=1,2 guards=ok
+mode=quant nt=1 gap=300 p50_us=272.27/274.38 p95_us=312.82/313.50 xxs=268.40/269.30 xs=292.20/287.06 paired_delta=+0.54% ABBA=+0.80% BAAB=+0.41% wins=1/8
+mode=shared_q3 nt=1 gap=300 p50_us=273.22/270.62 p95_us=313.97/311.71 xxs=268.76/265.69 xs=290.65/285.96 paired_delta=-0.94% ABBA=-1.13% BAAB=-0.72% wins=8/8
+mode=gu8 nt=1 gap=300 p50_us=272.49/272.69 p95_us=312.75/313.45 xxs=268.23/268.27 xs=289.28/286.82 paired_delta=+0.09% ABBA=+0.09% BAAB=-0.10% wins=3/8
+quant_only nt=1 hot_5120_plus_2304_us=2.649/1.850
+quant_only nt=2 hot_5120_plus_2304_us=5.306/3.697
+PASS quant=4096 h/hq/y exact types=16,17,22 nt=1,2 guards=ok
+mode=quant nt=2 gap=300 p50_us=294.04/295.20 p95_us=346.75/342.72 xxs=289.74/290.49 xs=305.47/305.46 paired_delta=+0.36% ABBA=+0.55% BAAB=-0.13% wins=2/8
+mode=shared_q3 nt=2 gap=300 p50_us=293.99/295.84 p95_us=340.50/346.97 xxs=289.22/290.93 xs=304.66/306.63 paired_delta=+0.63% ABBA=+0.91% BAAB=+0.52% wins=0/8
+mode=gu8 nt=2 gap=300 p50_us=294.02/294.40 p95_us=346.10/341.34 xxs=289.37/290.48 xs=307.27/301.79 paired_delta=+0.17% ABBA=+0.31% BAAB=-0.48% wins=3/8

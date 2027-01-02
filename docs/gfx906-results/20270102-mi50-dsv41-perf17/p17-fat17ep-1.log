@@ -1,0 +1,17 @@
+fat17ep gpu=1 arch=gfx906 hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 seed=5720 ns=768 m=1280 k=6144 lda=6144 ldb=6144 ldc=25600 tiles=20
+screen n=256 ids=93 exact=37 mismatch=56 guards=0
+shortlist n=256 id=-605559671 single_ms=0.61952
+shortlist n=256 id=-605559679 single_ms=0.64624
+screen n=768 ids=93 exact=37 mismatch=56 guards=0
+shortlist n=768 id=-605559679 single_ms=1.26912
+shortlist n=768 id=-605559680 single_ms=1.29840
+parity seed=5720 exact=6 active=19660800 guards=0
+parity seed=2654433249 exact=6 active=19660800 guards=0
+trial ns=768 mode=group_id id=-605559671 group=256 status=exact hip_ms=59.71349 sol_ms=40.98603 median_pct=+31.642 abba_pct=+31.642 baab_pct=+31.601 min_pct=+31.223
+trial ns=768 mode=group_id id=-605559679 group=256 status=exact hip_ms=58.16685 sol_ms=41.31779 median_pct=+29.024 abba_pct=+28.693 baab_pct=+29.176 min_pct=+28.443
+trial ns=768 mode=fused_id id=-605559679 group=768 status=exact hip_ms=58.65589 sol_ms=25.72418 median_pct=+55.889 abba_pct=+55.271 baab_pct=+56.412 min_pct=+54.990
+trial ns=768 mode=fused_id id=-605559680 group=768 status=exact hip_ms=58.54477 sol_ms=26.10834 median_pct=+55.176 abba_pct=+54.860 baab_pct=+55.483 min_pct=+54.700
+trial ns=768 mode=fused_default id=0 group=768 status=exact hip_ms=59.15918 sol_ms=25.83466 median_pct=+55.991 abba_pct=+55.598 baab_pct=+56.450 min_pct=+55.464
+trial ns=768 mode=stride id=0 group=256 status=exact hip_ms=60.21790 sol_ms=38.06764 median_pct=+36.800 abba_pct=+36.800 baab_pct=+36.858 min_pct=+36.504
+recommend ns=768 mode=fused_default id=0 group=768 median_pct=+55.991
+done elapsed_s=7.844

@@ -1,0 +1,5 @@
+meta device=1 arch=gfx906 prod_api=hipblas hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 hip_runtime=71526333 hip_driver=71526333 reps=15 warmups=3 shapes=gateup n=1024 seed=57 check_only=0
+case shape=gateup m=4608 k=5120 n=1024 default_ms=5.127677 dispatch_match=1 solutions=59 selected=1
+solution shape=gateup n=1024 id=-605559681 status=exact ms=4.465597 gain=1.148
+best shape=gateup n=1024 solution=-605559681 ms=4.465597 default_ms=5.127677 gain=1.148
+summary cases=1 solutions=1 exact=1 mismatch=0 guard_rejected=0 errors=0 cases_with_exact=1

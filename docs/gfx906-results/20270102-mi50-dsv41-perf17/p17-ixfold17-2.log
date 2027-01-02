@@ -1,0 +1,104 @@
+gfx906:sramecc+:xnack- GPU2, 6 alternating rounds, microseconds, bytes=131450672
+resource pack128 vgpr=83 lds=0 private=0
+resource index16 vgpr=122 lds=4740 private=0
+resource packFlip vgpr=83 lds=0 private=0
+resource fold vgpr=128 lds=0 private=100
+resource narrow vgpr=128 lds=0 private=100
+resource narrow2 vgpr=128 lds=0 private=88
+guard dist=mixed T=192 n=128250 eligible=192 original=0
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 pack128 us=7446.389 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 index16 us=9487.666 paired_saved_us=-2091.437 wins=0/6 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 packFlip us=7290.550 paired_saved_us=121.120 wins=3/6 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 fold us=12054.382 paired_saved_us=-4616.874 wins=0/6 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 narrow us=12160.622 paired_saved_us=-4722.074 wins=0/6 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 narrow2 us=12168.062 paired_saved_us=-4716.474 wins=0/6 exact=1
+dist=mixed T=192 pos=128058 n=128250 pitch=131072 R=1 pickWide us=900.398 exact=1
+guard dist=mixed T=128 n=196608 eligible=128 original=0
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 pack128 us=7625.909 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 index16 us=9783.347 paired_saved_us=-2149.757 wins=0/6 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 packFlip us=7492.229 paired_saved_us=131.440 wins=4/6 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 fold us=10851.183 paired_saved_us=-3223.835 wins=0/6 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 narrow us=10911.104 paired_saved_us=-3285.196 wins=0/6 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 narrow2 us=10865.823 paired_saved_us=-3245.435 wins=0/6 exact=1
+dist=mixed T=128 pos=196480 n=196608 pitch=196608 R=1 pickWide us=1143.598 exact=1
+guard dist=mixed T=256 n=98304 eligible=256 original=0
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 pack128 us=7623.828 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 index16 us=9772.465 paired_saved_us=-2159.436 wins=0/6 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 packFlip us=7523.748 paired_saved_us=110.480 wins=5/6 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 fold us=11177.983 paired_saved_us=-3564.876 wins=0/6 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 narrow us=11094.143 paired_saved_us=-3482.795 wins=0/6 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 narrow2 us=10962.944 paired_saved_us=-3329.995 wins=0/6 exact=1
+dist=mixed T=256 pos=196352 n=98304 pitch=98304 R=2 pickWide us=925.759 exact=1
+guard dist=mixed T=96 n=261971 eligible=96 original=0
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 pack128 us=7603.830 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 index16 us=9785.186 paired_saved_us=-2180.557 wins=0/6 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 packFlip us=7580.949 paired_saved_us=84.720 wins=4/6 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 fold us=10405.665 paired_saved_us=-2803.596 wins=0/6 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 narrow us=10441.425 paired_saved_us=-2852.316 wins=0/6 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 narrow2 us=10296.225 paired_saved_us=-2682.076 wins=0/6 exact=1
+dist=mixed T=96 pos=261875 n=261971 pitch=262080 R=1 pickWide us=888.399 exact=1
+guard dist=mixed T=192 n=130937 eligible=192 original=0
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 pack128 us=7636.629 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 index16 us=9717.505 paired_saved_us=-2108.237 wins=0/6 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 packFlip us=7416.229 paired_saved_us=156.880 wins=3/6 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 fold us=12117.183 paired_saved_us=-4478.074 wins=0/6 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 narrow us=12189.183 paired_saved_us=-4550.074 wins=0/6 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 narrow2 us=12155.263 paired_saved_us=-4521.274 wins=0/6 exact=1
+dist=mixed T=192 pos=261683 n=130937 pitch=131072 R=2 pickWide us=915.199 exact=1
+guard dist=mixed T=69 n=262040 eligible=69 original=0
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 pack128 us=5525.592 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 index16 us=7027.991 paired_saved_us=-1499.838 wins=0/6 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 packFlip us=5459.033 paired_saved_us=63.600 wins=4/6 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 fold us=7484.470 paired_saved_us=-1975.277 wins=0/6 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 narrow us=7516.070 paired_saved_us=-2006.078 wins=0/6 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 narrow2 us=7405.509 paired_saved_us=-1888.397 wins=0/6 exact=1
+dist=mixed T=69 pos=261971 n=262040 pitch=262080 R=1 pickWide us=819.919 exact=1
+guard dist=mixed T=165 n=131020 eligible=165 original=0
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 pack128 us=6564.631 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 index16 us=8331.509 paired_saved_us=-1798.238 wins=0/6 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 packFlip us=6377.271 paired_saved_us=151.920 wins=5/6 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 fold us=10430.785 paired_saved_us=-3868.795 wins=0/6 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 narrow us=10487.505 paired_saved_us=-3926.795 wins=0/6 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 narrow2 us=10453.105 paired_saved_us=-3891.755 wins=0/6 exact=1
+dist=mixed T=165 pos=261875 n=131020 pitch=131072 R=2 pickWide us=801.119 exact=1
+guard dist=narrow T=128 n=196608 eligible=128 original=0
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 pack128 us=7657.269 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 index16 us=9767.107 paired_saved_us=-2145.517 wins=0/6 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 packFlip us=7546.549 paired_saved_us=85.040 wins=4/6 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 fold us=10869.745 paired_saved_us=-3224.716 wins=0/6 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 narrow us=10836.545 paired_saved_us=-3186.476 wins=0/6 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 narrow2 us=10209.105 paired_saved_us=-2551.836 wins=0/6 exact=1
+dist=narrow T=128 pos=196480 n=196608 pitch=196608 R=1 pickWide us=1126.239 exact=1
+guard dist=narrow T=96 n=261971 eligible=96 original=0
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 pack128 us=7664.950 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 index16 us=9758.707 paired_saved_us=-2093.757 wins=0/6 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 packFlip us=7598.389 paired_saved_us=66.080 wins=4/6 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 fold us=10424.387 paired_saved_us=-2793.996 wins=0/6 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 narrow us=10388.066 paired_saved_us=-2725.116 wins=0/6 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 narrow2 us=9732.467 paired_saved_us=-2081.597 wins=0/6 exact=1
+dist=narrow T=96 pos=261875 n=261971 pitch=262080 R=1 pickWide us=869.999 exact=1
+guard dist=rare T=128 n=196608 eligible=128 original=0
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 pack128 us=7686.950 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 index16 us=9778.227 paired_saved_us=-2145.917 wins=0/6 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 packFlip us=7564.549 paired_saved_us=80.961 wins=5/6 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 fold us=10858.866 paired_saved_us=-3168.796 wins=0/6 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 narrow us=10788.786 paired_saved_us=-3127.836 wins=0/6 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 narrow2 us=10244.387 paired_saved_us=-2585.516 wins=0/6 exact=1
+dist=rare T=128 pos=196480 n=196608 pitch=196608 R=1 pickWide us=1128.559 exact=1
+guard dist=rare T=96 n=261971 eligible=96 original=0
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 pack128 us=7632.710 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 index16 us=9778.307 paired_saved_us=-2157.437 wins=0/6 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 packFlip us=7593.670 paired_saved_us=39.040 wins=4/6 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 fold us=10416.707 paired_saved_us=-2813.597 wins=0/6 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 narrow us=10380.786 paired_saved_us=-2755.276 wins=0/6 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 narrow2 us=9832.547 paired_saved_us=-2202.477 wins=0/6 exact=1
+dist=rare T=96 pos=261875 n=261971 pitch=262080 R=1 pickWide us=874.399 exact=1
+guard dist=wideQ T=96 n=261971 eligible=0 original=0
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 pack128 us=7663.590 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 index16 us=9827.027 paired_saved_us=-2170.717 wins=0/6 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 packFlip us=7573.431 paired_saved_us=95.199 wins=5/6 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 fold us=8423.909 paired_saved_us=-761.840 wins=0/6 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 narrow us=8247.669 paired_saved_us=-596.319 wins=0/6 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 narrow2 us=8474.389 paired_saved_us=-820.959 wins=0/6 exact=1
+dist=wideQ T=96 pos=261875 n=261971 pitch=262080 R=1 pickWide us=867.999 exact=1
+PASS ixfold17 cases=47 tie=1 score=index14 pick=topk seed=7331 seconds=5.428

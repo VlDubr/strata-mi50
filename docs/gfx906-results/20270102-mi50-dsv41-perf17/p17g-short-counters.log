@@ -1,0 +1,538 @@
+ds4 loadphases17 phase=model_begin anon=173236224 file=6131712 shmem=0 inactive_file=6062080 refault_file=0
+ds4 loadphases17 phase=model_begin ms=0.09 delta_ms=0.09 scan_ms=0.22 proc_r=0 proc_delta=-1 cg_r=2723840 cg_delta=-1 cg_resolved=1 avail=110598967296
+ds4 loadphases17 phase=pack_open anon=185450496 file=10207232 shmem=0 inactive_file=10133504 refault_file=0
+ds4 loadphases17 phase=pack_open ms=42.37 delta_ms=42.06 scan_ms=0.11 proc_r=4075520 proc_delta=4075520 cg_r=6799360 cg_delta=4075520 cg_resolved=1 avail=110582784000
+ds4 loadphases17 phase=dense_ready anon=824995840 file=10055983104 shmem=3113734144 inactive_file=6942248960 refault_file=0
+ds4 loadphases17 phase=dense_ready ms=8918.87 delta_ms=8876.39 scan_ms=0.16 proc_r=6935773184 proc_delta=6931697664 cg_r=6938497024 cg_delta=6931697664 cg_resolved=1 avail=106913898496
+ds4 loadphases17 load17=1 mmap_experts=0 cache=0 mode=2
+ds4 loadphases17 phase=gpu_begin lane=cpu_all payload=53867059200 resident=21007236896 unknown=0 full=687 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=gpu_begin lane=gpu_all payload=121381447680 resident=462732192 unknown=0 full=0 ranges=31923 lost=0 gained=0
+ds4 loadphases17 phase=gpu_begin mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=gpu_begin anon=824995840 file=10055983104 shmem=3113734144 inactive_file=6942248960 refault_file=0
+ds4 loadphases17 phase=gpu_begin ms=8919.14 delta_ms=0.11 scan_ms=3455.44 proc_r=6935773184 proc_delta=0 cg_r=6938497024 cg_delta=0 cg_resolved=1 avail=106881380352
+ds4 loadphases17 phase=gpu_join lane=cpu_all payload=53867059200 resident=21731084224 unknown=0 full=1416 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=gpu_join lane=gpu_all payload=121381447680 resident=476317696 unknown=0 full=0 ranges=31923 lost=0 gained=0
+ds4 loadphases17 phase=gpu_join mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=gpu_join anon=825192448 file=11081637888 shmem=3113734144 inactive_file=7967903744 refault_file=0
+ds4 loadphases17 phase=gpu_join ms=171627.15 delta_ms=159252.57 scan_ms=3477.51 proc_r=128662966272 proc_delta=121727193088 cg_r=128665690112 cg_delta=121727193088 cg_resolved=1 avail=107182403584
+ds4 loadphases17 phase=cpu_budget lane=cpu_all payload=53867059200 resident=21731084224 unknown=0 full=1416 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=cpu_budget mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=cpu_budget anon=825192448 file=11081637888 shmem=3113734144 inactive_file=7967903744 refault_file=0
+ds4 loadphases17 phase=cpu_budget ms=175105.21 delta_ms=0.54 scan_ms=1343.06 proc_r=128662966272 proc_delta=0 cg_r=128665690112 cg_delta=0 cg_resolved=1 avail=107157053440
+ds4 load17c prefix=1735 total=4719 hint_bytes=19504650240 keep_bytes=34362408960
+ds4 loadphases17 phase=cpu_snapshot anon=825192448 file=11081637888 shmem=3113734144 inactive_file=7967903744 refault_file=0
+ds4 loadphases17 phase=cpu_snapshot ms=176449.40 delta_ms=1.13 scan_ms=0.08 proc_r=128662966272 proc_delta=0 cg_r=128665690112 cg_delta=0 cg_resolved=1 avail=107157053440
+ds4 loadphases17 phase=cpu_snapshot lane=copy_jobs payload=53867059200 resident=21731084224 unknown=0 full=1416 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=cpu_read_begin anon=825192448 file=11081637888 shmem=3113734144 inactive_file=7967903744 refault_file=0
+ds4 loadphases17 phase=cpu_read_begin ms=177792.74 delta_ms=1343.26 scan_ms=0.16 proc_r=128662966272 proc_delta=0 cg_r=128665690112 cg_delta=0 cg_resolved=1 avail=107149651968
+ds4 loadphases17 phase=cpu_read_join anon=54692282368 file=26198659072 shmem=3113734144 inactive_file=23084863488 refault_file=0
+ds4 loadphases17 phase=cpu_read_join ms=266497.65 delta_ms=88704.75 scan_ms=0.36 proc_r=161573801984 proc_delta=32910835712 cg_r=161576525824 cg_delta=32910835712 cg_resolved=1 avail=53406306304
+ds4 loadphases17 phase=cpu_pre_read lane=copy_jobs payload=53867059200 resident=21746863264 unknown=0 full=1422 ranges=14157 lost=0 gained=15779040
+ds4 loadphases17 phase=cpu_pin_end lane=cpu_all payload=53867059200 resident=33358907648 unknown=0 full=6712 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=cpu_pin_end mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=cpu_pin_end anon=54692282368 file=26198659072 shmem=3113734144 inactive_file=23084924928 refault_file=0
+ds4 loadphases17 phase=cpu_pin_end ms=276797.92 delta_ms=10299.90 scan_ms=1277.88 proc_r=161573801984 proc_delta=0 cg_r=161576525824 cg_delta=0 cg_resolved=1 avail=52687966208
+ds4 loadphases17 phase=expert_ready lane=cpu_all payload=53867059200 resident=33358907648 unknown=0 full=6712 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=expert_ready mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=expert_ready anon=54692286464 file=26198659072 shmem=3113734144 inactive_file=23084924928 refault_file=0
+ds4 loadphases17 phase=expert_ready ms=278075.98 delta_ms=0.18 scan_ms=1275.49 proc_r=161573801984 proc_delta=0 cg_r=161576525824 cg_delta=0 cg_resolved=1 avail=52692815872
+ds4 loadphases17 phase=shadow_begin anon=54695485440 file=26603458560 shmem=3518533632 inactive_file=23084924928 refault_file=0
+ds4 loadphases17 phase=shadow_begin ms=279726.76 delta_ms=375.29 scan_ms=0.22 proc_r=161573801984 proc_delta=0 cg_r=161576525824 cg_delta=0 cg_resolved=1 avail=52249034752
+ds4: prompt reuse 48 slots per layer, 21906063360 bytes pinned and copied once at load
+ds4 loadphases17 phase=shadow_end lane=cpu_all payload=53867059200 resident=18631653920 unknown=0 full=175 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=shadow_end mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=shadow_end anon=54695485440 file=46018400256 shmem=25424601088 inactive_file=20593799168 refault_file=0
+ds4 loadphases17 phase=shadow_end ms=317306.06 delta_ms=37579.09 scan_ms=1219.49 proc_r=161573801984 proc_delta=0 cg_r=161576525824 cg_delta=0 cg_resolved=1 avail=30128861184
+ds4: CUDA0 compact16: 550871040 bytes in the original chunk, 62914560 extra after expert placement, 555745280 free (floor 535494144)
+ds4: CUDA1 compact16: 539729920 bytes in the original chunk, 74055680 extra after expert placement, 549453824 free (floor 402653184)
+ds4: CUDA2 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 543162368 free (floor 402653184)
+ds4: CUDA3 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 545259520 free (floor 402653184)
+ds4: MI50 cold prompts >= 32768 tokens use chunks up to 3072 (ordinary 768)
+ds4: CPU lane type 11: Zen17 Q3_K rows verified (mode=2)
+ds4 loadphases17 phase=model_ready lane=cpu_all payload=53867059200 resident=17208411104 unknown=0 full=108 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=model_ready lane=gpu_all payload=121381447680 resident=1122353184 unknown=0 full=0 ranges=31923 lost=0 gained=0
+ds4 loadphases17 phase=model_ready mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=model_ready anon=54716768256 file=48169078784 shmem=27573362688 inactive_file=20593803264 refault_file=0
+ds4 loadphases17 phase=model_ready ms=325362.52 delta_ms=6836.97 scan_ms=3338.43 proc_r=161573801984 proc_delta=0 cg_r=161578438656 cg_delta=1912832 cg_resolved=1 avail=27547136000
+ds4 short17 slots=2 capacity=288 bytes_per_device=1599488,1559552,1565184,1565184
+ds4: 4719 routed experts on the CPU lane (53.9 GB): 4719 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+ds4 slots: startup checksum pipe17 enabled
+ds4 slots: retained 34 verified snapshot(s), 2145264628 bytes in RAM at startup
+ds4 thp17 post_load disable=1 errno=0
+ds4 loadphases17 phase=first_request lane=cpu_all payload=53867059200 resident=16084671424 unknown=0 full=85 ranges=14157 lost=0 gained=0
+ds4 loadphases17 phase=first_request mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=first_request anon=57126645760 file=48307945472 shmem=27645714432 inactive_file=20660060160 refault_file=0
+ds4 loadphases17 phase=first_request ms=356109.81 delta_ms=27408.86 scan_ms=1234.23 proc_r=171711340544 proc_delta=10137538560 cg_r=171716182016 cg_delta=10137743360 cg_resolved=1 avail=25499172864
+ds4 drain15 resident replies=1
+ds4 lane17 window=3 calls=512 one=1370 pair=109 larger=32 picks=1689 ms=504.435 high=6.532
+ds4 lane17 window=3 calls=512 one=1434 pair=143 larger=36 picks=1849 ms=531.296 high=3.728
+ds4 drain15 resident replies=128
+ds4 dec17 gpu=0 t=2 deep=0 since=549 n0=2 v0=641.4 n1=4 v1=81.3 n2=4 v2=172.8 n3=4 v3=313.9 n4=6 v4=260.6 n5=4 v5=454.4 n6=3 v6=122.1 n7=5 v7=142.1 n8=7 v8=521.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1035.4 n12=6 v12=657.8 n13=4 v13=42.1 n14=10 v14=45.3
+ds4 lane17 window=2 calls=512 one=527 pair=64 larger=0 picks=655 ms=206.527 high=1.641
+ds4 dec17 gpu=0 t=1 deep=0 since=464 n0=2 v0=8.6 n1=5 v1=100.2 n2=4 v2=256.8 n3=4 v3=274.1 n4=7 v4=275.2 n5=2 v5=222.4 n6=6 v6=255.0 n7=3 v7=74.7 n8=7 v8=484.0 n9=8 v9=560.0 n10=3 v10=13.0 n11=3 v11=165.4 n12=4 v12=34.7 n13=2 v13=20.8 n14=4 v14=17.6
+ds4 dec17 gpu=2 t=1 deep=0 since=656 n0=1 v0=4.3 n1=5 v1=95.8 n2=5 v2=241.8 n3=7 v3=482.2 n4=6 v4=376.8 n5=2 v5=207.8 n6=8 v6=340.5 n7=3 v7=80.5 n8=5 v8=342.6 n9=6 v9=426.2 n10=4 v10=19.8 n11=3 v11=175.2 n12=3 v12=26.4 n13=1 v13=9.6 n14=5 v14=22.2
+ds4 dec17 gpu=3 t=1 deep=0 since=656 n0=1 v0=4.5 n1=5 v1=95.2 n2=5 v2=216.0 n3=7 v3=471.5 n4=6 v4=246.2 n5=2 v5=202.2 n6=8 v6=352.0 n7=3 v7=75.7 n8=5 v8=342.6 n9=6 v9=479.7 n10=4 v10=17.9 n11=3 v11=171.4 n12=3 v12=26.1 n13=1 v13=9.4 n14=5 v14=21.4
+ds4 dec17 gpu=1 t=1 deep=0 since=656 n0=1 v0=4.3 n1=5 v1=95.7 n2=5 v2=241.8 n3=7 v3=460.6 n4=6 v4=225.6 n5=2 v5=198.4 n6=8 v6=338.9 n7=3 v7=76.6 n8=5 v8=335.8 n9=6 v9=412.2 n10=4 v10=17.3 n11=3 v11=161.6 n12=3 v12=26.2 n13=1 v13=9.6 n14=5 v14=21.6
+ds4 dec17 gpu=0 t=1 deep=0 since=478 n0=3 v0=13.4 n1=2 v1=45.6 n2=3 v2=152.8 n3=4 v3=273.4 n4=3 v4=121.6 n5=5 v5=517.8 n6=8 v6=339.7 n7=5 v7=130.4 n8=1 v8=67.2 n9=5 v9=325.3 n10=7 v10=30.9 n11=5 v11=259.4 n12=7 v12=312.3 n13=3 v13=28.6 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=551 pair=0 larger=0 picks=551 ms=195.515 high=1.022
+ds4 dec17 gpu=2 t=1 deep=0 since=657 n0=4 v0=17.9 n1=3 v1=56.6 n2=4 v2=234.6 n3=4 v3=274.6 n4=3 v4=158.1 n5=2 v5=220.0 n6=7 v6=298.6 n7=4 v7=99.2 n8=4 v8=270.6 n9=2 v9=140.3 n10=7 v10=32.5 n11=6 v11=335.0 n12=5 v12=43.5 n13=4 v13=38.9 n14=5 v14=22.2
+ds4 dec17 gpu=3 t=1 deep=0 since=657 n0=4 v0=17.1 n1=3 v1=56.0 n2=4 v2=167.8 n3=4 v3=270.9 n4=3 v4=156.0 n5=2 v5=204.8 n6=7 v6=296.0 n7=4 v7=98.7 n8=4 v8=273.1 n9=2 v9=120.0 n10=7 v10=30.1 n11=6 v11=341.4 n12=5 v12=202.1 n13=4 v13=39.8 n14=5 v14=21.6
+ds4 dec17 gpu=1 t=1 deep=0 since=657 n0=4 v0=225.3 n1=3 v1=56.8 n2=4 v2=172.0 n3=4 v3=263.4 n4=3 v4=130.6 n5=2 v5=196.3 n6=7 v6=297.3 n7=4 v7=100.6 n8=4 v8=276.0 n9=2 v9=146.2 n10=7 v10=31.0 n11=6 v11=297.3 n12=5 v12=43.4 n13=4 v13=38.2 n14=5 v14=21.8
+ds4 dec17 gpu=0 t=1 deep=0 since=420 n0=3 v0=13.1 n1=5 v1=94.6 n2=3 v2=727.0 n3=9 v3=627.4 n4=4 v4=180.3 n5=3 v5=311.2 n6=4 v6=170.2 n7=4 v7=99.4 n8=3 v8=206.6 n9=3 v9=209.4 n10=4 v10=17.8 n11=4 v11=228.2 n12=4 v12=34.6 n13=4 v13=39.0 n14=7 v14=30.4
+ds4 dec17 gpu=0 t=1 deep=0 since=459 n0=2 v0=9.0 n1=7 v1=133.0 n2=3 v2=158.7 n3=4 v3=277.3 n4=7 v4=329.0 n5=1 v5=104.5 n6=5 v6=210.1 n7=4 v7=103.8 n8=9 v8=617.4 n9=2 v9=137.3 n10=6 v10=25.9 n11=5 v11=277.6 n12=2 v12=17.4 n13=4 v13=40.0 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=555 pair=0 larger=0 picks=555 ms=198.383 high=0.793
+ds4 dec17 gpu=2 t=1 deep=0 since=688 n0=4 v0=17.9 n1=6 v1=114.1 n2=2 v2=86.6 n3=4 v3=281.8 n4=6 v4=389.1 n5=1 v5=109.3 n6=4 v6=170.1 n7=5 v7=126.2 n8=6 v8=415.0 n9=3 v9=215.5 n10=4 v10=17.4 n11=6 v11=337.4 n12=5 v12=44.6 n13=3 v13=29.1 n14=5 v14=22.1
+ds4 dec17 gpu=1 t=1 deep=0 since=688 n0=4 v0=225.1 n1=6 v1=113.8 n2=2 v2=86.1 n3=4 v3=264.5 n4=6 v4=275.0 n5=1 v5=98.4 n6=4 v6=169.6 n7=5 v7=126.2 n8=6 v8=412.5 n9=3 v9=197.3 n10=4 v10=17.4 n11=6 v11=310.1 n12=5 v12=44.0 n13=3 v13=29.0 n14=5 v14=22.1
+ds4 dec17 gpu=3 t=1 deep=0 since=688 n0=4 v0=17.3 n1=6 v1=112.6 n2=2 v2=84.6 n3=4 v3=273.6 n4=6 v4=256.3 n5=1 v5=102.1 n6=4 v6=168.6 n7=5 v7=127.0 n8=6 v8=431.0 n9=3 v9=316.6 n10=4 v10=17.4 n11=6 v11=336.2 n12=5 v12=43.8 n13=3 v13=29.6 n14=5 v14=21.6
+ds4 dec17 gpu=0 t=1 deep=0 since=460 n0=3 v0=13.1 n1=4 v1=76.5 n2=9 v2=388.6 n3=3 v3=206.6 n4=4 v4=167.5 n5=3 v5=312.8 n6=2 v6=84.0 n7=4 v7=101.9 n8=4 v8=273.6 n9=2 v9=143.4 n10=2 v10=8.8 n11=6 v11=325.4 n12=4 v12=34.9 n13=6 v13=59.0 n14=8 v14=34.7
+ds4 dec17 gpu=2 t=1 deep=0 since=656 n0=4 v0=17.9 n1=5 v1=95.2 n2=6 v2=258.4 n3=2 v3=142.4 n4=4 v4=345.4 n5=6 v5=627.5 n6=2 v6=83.2 n7=6 v7=152.6 n8=5 v8=345.0 n9=2 v9=136.5 n10=3 v10=13.4 n11=5 v11=289.4 n12=2 v12=17.8 n13=8 v13=82.6 n14=4 v14=17.6
+ds4 dec17 gpu=1 t=1 deep=0 since=656 n0=4 v0=223.2 n1=5 v1=95.2 n2=6 v2=280.8 n3=2 v3=146.6 n4=4 v4=187.7 n5=6 v5=592.8 n6=2 v6=85.0 n7=6 v7=152.8 n8=5 v8=343.7 n9=2 v9=137.9 n10=3 v10=14.9 n11=5 v11=263.2 n12=2 v12=17.8 n13=8 v13=81.4 n14=4 v14=17.6
+ds4 dec17 gpu=3 t=1 deep=0 since=656 n0=4 v0=17.6 n1=5 v1=93.9 n2=6 v2=256.2 n3=2 v3=136.2 n4=4 v4=223.4 n5=6 v5=619.8 n6=2 v6=84.5 n7=6 v7=149.1 n8=5 v8=346.6 n9=2 v9=152.6 n10=3 v10=13.0 n11=5 v11=286.7 n12=2 v12=17.3 n13=8 v13=78.7 n14=4 v14=17.0
+ds4 dec17 gpu=0 t=1 deep=0 since=410 n0=5 v0=21.6 n1=6 v1=113.4 n2=6 v2=423.5 n3=4 v3=279.5 n4=3 v4=118.7 n5=4 v5=424.0 n6=3 v6=128.3 n7=3 v7=73.4 n8=4 v8=271.7 n9=5 v9=348.8 n10=6 v10=27.0 n11=6 v11=325.0 n12=0 v12=0.0 n13=6 v13=58.1 n14=3 v14=12.8
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=197.370 high=1.016
+ds4 dec17 gpu=0 t=1 deep=0 since=480 n0=3 v0=13.1 n1=2 v1=37.9 n2=2 v2=101.0 n3=7 v3=492.8 n4=8 v4=334.9 n5=3 v5=325.8 n6=2 v6=84.6 n7=3 v7=74.1 n8=6 v8=414.7 n9=9 v9=639.2 n10=3 v10=13.4 n11=5 v11=284.3 n12=3 v12=26.2 n13=5 v13=48.5 n14=3 v14=13.1
+ds4 dec17 gpu=1 t=1 deep=0 since=714 n0=5 v0=228.8 n1=1 v1=18.7 n2=4 v2=176.8 n3=4 v3=264.2 n4=6 v4=242.7 n5=3 v5=296.0 n6=2 v6=85.0 n7=3 v7=77.0 n8=8 v8=529.3 n9=6 v9=457.9 n10=4 v10=19.2 n11=4 v11=214.6 n12=3 v12=565.0 n13=8 v13=78.4 n14=3 v14=12.8
+ds4 dec17 gpu=2 t=1 deep=0 since=714 n0=5 v0=22.1 n1=1 v1=19.4 n2=4 v2=201.1 n3=4 v3=284.0 n4=6 v4=470.1 n5=3 v5=312.2 n6=2 v6=85.1 n7=3 v7=75.0 n8=8 v8=553.9 n9=6 v9=425.0 n10=4 v10=17.4 n11=4 v11=231.0 n12=3 v12=26.7 n13=8 v13=79.0 n14=3 v14=13.0
+ds4 dec17 gpu=3 t=1 deep=0 since=714 n0=5 v0=21.4 n1=1 v1=19.4 n2=4 v2=172.0 n3=4 v3=275.5 n4=6 v4=276.2 n5=3 v5=312.5 n6=2 v6=85.4 n7=3 v7=73.1 n8=8 v8=544.5 n9=6 v9=466.7 n10=4 v10=17.4 n11=4 v11=229.3 n12=3 v12=223.4 n13=8 v13=79.0 n14=3 v14=13.3
+ds4 dec17 gpu=0 t=1 deep=0 since=485 n0=8 v0=481.1 n1=3 v1=56.0 n2=4 v2=198.7 n3=5 v3=345.1 n4=4 v4=252.8 n5=4 v5=413.4 n6=7 v6=298.2 n7=3 v7=74.2 n8=6 v8=422.7 n9=1 v9=69.1 n10=3 v10=13.3 n11=3 v11=163.4 n12=5 v12=44.0 n13=5 v13=49.3 n14=3 v14=13.4
+ds4 lane17 window=1 calls=512 one=559 pair=0 larger=0 picks=559 ms=198.206 high=1.007
+ds4 dec17 gpu=2 t=1 deep=0 since=665 n0=5 v0=22.4 n1=2 v1=37.9 n2=3 v2=171.2 n3=6 v3=414.9 n4=4 v4=295.4 n5=5 v5=521.3 n6=7 v6=300.3 n7=3 v7=75.0 n8=4 v8=273.4 n9=1 v9=64.3 n10=2 v10=10.4 n11=7 v11=406.9 n12=5 v12=43.7 n13=3 v13=29.1 n14=7 v14=30.7
+ds4 dec17 gpu=1 t=1 deep=0 since=665 n0=5 v0=21.4 n1=2 v1=37.1 n2=3 v2=154.2 n3=6 v3=397.3 n4=4 v4=190.2 n5=5 v5=490.6 n6=7 v6=297.4 n7=3 v7=76.2 n8=4 v8=269.8 n9=1 v9=69.6 n10=2 v10=8.8 n11=7 v11=364.2 n12=5 v12=241.1 n13=3 v13=31.2 n14=7 v14=30.4
+ds4 dec17 gpu=3 t=1 deep=0 since=665 n0=5 v0=21.9 n1=2 v1=37.9 n2=3 v2=129.8 n3=6 v3=413.3 n4=4 v4=248.6 n5=5 v5=514.9 n6=7 v6=296.0 n7=3 v7=74.2 n8=4 v8=275.8 n9=1 v9=69.0 n10=2 v10=8.6 n11=7 v11=396.2 n12=5 v12=207.2 n13=3 v13=29.8 n14=7 v14=30.4
+ds4 dec17 gpu=0 t=1 deep=0 since=493 n0=2 v0=228.5 n1=4 v1=75.8 n2=2 v2=110.6 n3=5 v3=375.0 n4=5 v4=263.2 n5=3 v5=310.1 n6=9 v6=383.4 n7=4 v7=98.6 n8=5 v8=342.4 n9=3 v9=219.8 n10=0 v10=0.0 n11=6 v11=325.9 n12=6 v12=1297.4 n13=3 v13=29.8 n14=7 v14=30.7
+ds4 dec17 gpu=0 t=1 deep=0 since=482 n0=4 v0=17.4 n1=4 v1=75.5 n2=3 v2=156.6 n3=5 v3=459.8 n4=5 v4=207.0 n5=6 v5=624.6 n6=3 v6=127.5 n7=4 v7=99.4 n8=2 v8=136.5 n9=8 v9=548.0 n10=5 v10=22.1 n11=3 v11=172.6 n12=1 v12=8.6 n13=5 v13=48.8 n14=6 v14=26.6
+ds4 dec17 gpu=2 t=1 deep=0 since=725 n0=5 v0=22.4 n1=4 v1=77.0 n2=5 v2=217.1 n3=5 v3=345.1 n4=4 v4=191.0 n5=5 v5=526.7 n6=8 v6=345.3 n7=4 v7=100.2 n8=2 v8=137.6 n9=5 v9=403.8 n10=2 v10=9.1 n11=4 v11=228.6 n12=3 v12=27.2 n13=5 v13=49.4 n14=3 v14=13.4
+ds4 dec17 gpu=1 t=1 deep=0 since=725 n0=5 v0=22.2 n1=4 v1=75.4 n2=5 v2=238.1 n3=5 v3=329.8 n4=4 v4=159.7 n5=5 v5=495.7 n6=8 v6=341.3 n7=4 v7=99.0 n8=2 v8=134.2 n9=5 v9=308.2 n10=2 v10=9.0 n11=4 v11=215.2 n12=3 v12=25.9 n13=5 v13=48.3 n14=3 v14=13.1
+ds4 dec17 gpu=3 t=1 deep=0 since=725 n0=5 v0=22.1 n1=4 v1=75.2 n2=5 v2=217.0 n3=5 v3=342.2 n4=4 v4=225.0 n5=5 v5=519.2 n6=8 v6=342.6 n7=4 v7=102.2 n8=2 v8=137.0 n9=5 v9=459.7 n10=2 v10=10.2 n11=4 v11=227.0 n12=3 v12=26.1 n13=5 v13=50.4 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=196.883 high=1.004
+ds4 dec17 gpu=0 t=1 deep=0 since=474 n0=7 v0=471.2 n1=4 v1=75.2 n2=4 v2=197.4 n3=4 v3=278.2 n4=6 v4=236.5 n5=4 v5=413.6 n6=6 v6=254.9 n7=2 v7=52.2 n8=2 v8=136.0 n9=8 v9=531.7 n10=2 v10=9.0 n11=3 v11=162.2 n12=3 v12=25.9 n13=4 v13=38.6 n14=5 v14=22.1
+ds4 dec17 gpu=2 t=1 deep=0 since=694 n0=5 v0=22.2 n1=3 v1=56.5 n2=4 v2=214.4 n3=6 v3=421.0 n4=10 v4=727.2 n5=5 v5=523.7 n6=2 v6=85.4 n7=1 v7=25.6 n8=2 v8=135.5 n9=5 v9=425.8 n10=5 v10=25.4 n11=4 v11=232.2 n12=4 v12=35.7 n13=3 v13=29.8 n14=5 v14=22.1
+ds4 dec17 gpu=3 t=1 deep=0 since=694 n0=5 v0=21.4 n1=3 v1=56.5 n2=4 v2=170.6 n3=6 v3=415.7 n4=10 v4=529.1 n5=5 v5=523.4 n6=2 v6=84.6 n7=1 v7=25.1 n8=2 v8=138.1 n9=5 v9=354.4 n10=5 v10=22.1 n11=4 v11=220.3 n12=4 v12=34.9 n13=3 v13=29.4 n14=5 v14=21.9
+ds4 dec17 gpu=1 t=1 deep=0 since=694 n0=5 v0=21.6 n1=3 v1=56.3 n2=4 v2=172.3 n3=6 v3=401.1 n4=10 v4=460.5 n5=5 v5=491.8 n6=2 v6=84.2 n7=1 v7=27.0 n8=2 v8=135.0 n9=5 v9=347.0 n10=5 v10=24.6 n11=4 v11=199.8 n12=4 v12=35.5 n13=3 v13=29.3 n14=5 v14=22.2
+ds4 dec17 gpu=0 t=1 deep=0 since=458 n0=5 v0=241.6 n1=1 v1=19.0 n2=6 v2=291.5 n3=6 v3=413.9 n4=12 v4=582.1 n5=6 v5=624.6 n6=2 v6=84.8 n7=1 v7=25.1 n8=2 v8=149.3 n9=2 v9=139.2 n10=6 v10=26.4 n11=5 v11=285.8 n12=5 v12=44.2 n13=2 v13=19.4 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=198.088 high=0.801
+ds4 dec17 gpu=0 t=1 deep=0 since=498 n0=4 v0=17.3 n1=3 v1=58.4 n2=3 v2=154.9 n3=5 v3=344.3 n4=5 v4=189.0 n5=8 v5=831.5 n6=6 v6=253.6 n7=1 v7=25.8 n8=5 v8=340.8 n9=2 v9=138.4 n10=6 v10=26.6 n11=6 v11=331.4 n12=3 v12=26.9 n13=2 v13=19.5 n14=5 v14=22.6
+ds4 dec17 gpu=2 t=1 deep=0 since=687 n0=4 v0=17.4 n1=2 v1=38.2 n2=6 v2=301.4 n3=6 v3=413.6 n4=6 v4=362.9 n5=8 v5=838.7 n6=5 v6=214.4 n7=0 v7=0.0 n8=5 v8=349.0 n9=1 v9=69.1 n10=4 v10=21.1 n11=5 v11=285.4 n12=5 v12=254.2 n13=3 v13=28.6 n14=4 v14=17.6
+ds4 dec17 gpu=1 t=1 deep=0 since=687 n0=4 v0=17.3 n1=2 v1=36.6 n2=6 v2=257.0 n3=6 v3=394.6 n4=6 v4=329.3 n5=8 v5=793.6 n6=5 v6=212.2 n7=0 v7=0.0 n8=5 v8=342.6 n9=1 v9=69.9 n10=4 v10=17.4 n11=5 v11=270.9 n12=5 v12=412.3 n13=3 v13=29.1 n14=4 v14=17.4
+ds4 dec17 gpu=3 t=1 deep=0 since=687 n0=4 v0=17.3 n1=2 v1=37.6 n2=6 v2=260.3 n3=6 v3=410.7 n4=6 v4=293.1 n5=8 v5=848.5 n6=5 v6=212.2 n7=0 v7=0.0 n8=5 v8=346.1 n9=1 v9=125.4 n10=4 v10=19.7 n11=5 v11=286.1 n12=5 v12=453.9 n13=3 v13=29.6 n14=4 v14=17.3
+ds4 dec17 gpu=0 t=1 deep=0 since=459 n0=5 v0=241.6 n1=5 v1=94.2 n2=9 v2=415.0 n3=3 v3=208.6 n4=4 v4=154.4 n5=8 v5=829.3 n6=4 v6=169.6 n7=2 v7=49.8 n8=4 v8=276.0 n9=2 v9=140.3 n10=1 v10=4.3 n11=6 v11=334.2 n12=3 v12=26.7 n13=5 v13=48.5 n14=3 v14=13.3
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=197.502 high=1.031
+ds4 dec17 gpu=1 t=1 deep=0 since=732 n0=7 v0=30.2 n1=6 v1=112.8 n2=4 v2=169.8 n3=1 v3=65.1 n4=5 v4=297.0 n5=10 v5=986.7 n6=5 v6=212.6 n7=3 v7=76.8 n8=4 v8=267.7 n9=2 v9=129.9 n10=0 v10=0.0 n11=4 v11=214.1 n12=5 v12=453.0 n13=7 v13=69.9 n14=1 v14=4.5
+ds4 dec17 gpu=0 t=1 deep=0 since=487 n0=9 v0=257.0 n1=3 v1=57.0 n2=4 v2=237.4 n3=4 v3=276.0 n4=2 v4=79.0 n5=6 v5=629.4 n6=2 v6=83.5 n7=5 v7=129.3 n8=3 v8=201.8 n9=3 v9=200.0 n10=4 v10=18.9 n11=2 v11=111.4 n12=8 v12=629.6 n13=4 v13=38.9 n14=5 v14=21.9
+ds4 dec17 gpu=2 t=1 deep=0 since=889 n0=6 v0=26.6 n1=7 v1=131.7 n2=3 v2=150.4 n3=2 v3=136.6 n4=5 v4=361.1 n5=9 v5=932.8 n6=5 v6=215.0 n7=6 v7=152.6 n8=3 v8=207.0 n9=3 v9=194.9 n10=1 v10=4.2 n11=3 v11=170.9 n12=4 v12=248.3 n13=6 v13=63.4 n14=1 v14=4.5
+ds4 dec17 gpu=3 t=1 deep=0 since=900 n0=7 v0=30.7 n1=8 v1=151.5 n2=4 v2=171.7 n3=2 v3=136.8 n4=5 v4=281.8 n5=9 v5=931.7 n6=4 v6=170.9 n7=5 v7=124.8 n8=3 v8=206.6 n9=2 v9=247.7 n10=1 v10=4.3 n11=4 v11=231.5 n12=3 v12=229.3 n13=6 v13=59.0 n14=1 v14=4.3
+ds4 dec17 gpu=0 t=1 deep=0 since=448 n0=5 v0=22.2 n1=1 v1=18.9 n2=7 v2=329.1 n3=3 v3=207.2 n4=2 v4=65.4 n5=4 v5=414.7 n6=9 v6=393.8 n7=2 v7=48.8 n8=2 v8=134.4 n9=8 v9=551.0 n10=6 v10=28.0 n11=6 v11=339.0 n12=5 v12=219.4 n13=3 v13=29.4 n14=1 v14=4.2
+ds4 dec17 gpu=1 t=1 deep=0 since=734 n0=4 v0=244.0 n1=3 v1=56.2 n2=3 v2=129.9 n3=9 v3=613.1 n4=2 v4=119.8 n5=3 v5=303.7 n6=8 v6=339.5 n7=4 v7=101.3 n8=1 v8=66.2 n9=6 v9=461.6 n10=6 v10=27.8 n11=5 v11=277.4 n12=5 v12=43.5 n13=3 v13=29.9 n14=2 v14=9.0
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=195.866 high=0.920
+ds4 dec17 gpu=0 t=1 deep=0 since=453 n0=6 v0=246.1 n1=4 v1=74.9 n2=4 v2=212.6 n3=5 v3=342.1 n4=1 v4=42.2 n5=1 v5=103.7 n6=4 v6=169.4 n7=4 v7=93.9 n8=5 v8=337.8 n9=6 v9=413.4 n10=7 v10=32.0 n11=6 v11=340.6 n12=3 v12=26.1 n13=5 v13=50.6 n14=3 v14=13.0
+ds4 dec17 gpu=2 t=1 deep=0 since=1283 n0=4 v0=17.1 n1=1 v1=19.0 n2=3 v2=147.2 n3=6 v3=409.4 n4=6 v4=442.6 n5=4 v5=414.1 n6=8 v6=337.4 n7=2 v7=49.4 n8=2 v8=135.4 n9=5 v9=341.4 n10=6 v10=26.6 n11=6 v11=341.4 n12=4 v12=179.2 n13=3 v13=28.8 n14=4 v14=17.6
+ds4 dec17 gpu=1 t=1 deep=0 since=706 n0=6 v0=26.4 n1=3 v1=56.8 n2=4 v2=173.1 n3=3 v3=204.2 n4=5 v4=237.0 n5=4 v5=411.5 n6=6 v6=253.4 n7=4 v7=98.1 n8=5 v8=340.3 n9=4 v9=269.0 n10=6 v10=26.2 n11=3 v11=169.1 n12=2 v12=17.4 n13=4 v13=38.4 n14=5 v14=22.9
+ds4 dec17 gpu=3 t=1 deep=0 since=1275 n0=4 v0=17.3 n1=2 v1=37.4 n2=3 v2=129.6 n3=6 v3=410.7 n4=5 v4=260.5 n5=5 v5=516.3 n6=8 v6=340.0 n7=2 v7=49.8 n8=2 v8=136.3 n9=5 v9=465.1 n10=6 v10=28.2 n11=6 v11=340.2 n12=4 v12=34.7 n13=3 v13=29.6 n14=3 v14=12.8
+ds4 dec17 gpu=0 t=1 deep=0 since=492 n0=6 v0=1369.3 n1=3 v1=56.5 n2=1 v2=42.7 n3=7 v3=480.0 n4=6 v4=276.2 n5=5 v5=513.9 n6=6 v6=255.2 n7=5 v7=124.0 n8=5 v8=337.1 n9=6 v9=415.7 n10=2 v10=8.5 n11=2 v11=97.4 n12=4 v12=235.0 n13=3 v13=28.5 n14=3 v14=13.3
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=195.731 high=1.006
+ds4 dec17 gpu=0 t=1 deep=0 since=467 n0=0 v0=0.0 n1=5 v1=92.8 n2=4 v2=198.6 n3=6 v3=416.3 n4=3 v4=113.8 n5=1 v5=103.0 n6=3 v6=125.3 n7=6 v7=149.3 n8=3 v8=202.9 n9=6 v9=420.5 n10=4 v10=17.4 n11=4 v11=220.0 n12=4 v12=34.7 n13=8 v13=78.1 n14=7 v14=30.1
+ds4 dec17 gpu=1 t=1 deep=0 since=798 n0=1 v0=235.2 n1=3 v1=56.8 n2=3 v2=129.6 n3=8 v3=553.4 n4=5 v4=232.5 n5=3 v5=308.0 n6=4 v6=168.5 n7=1 v7=25.0 n8=2 v8=140.2 n9=5 v9=347.0 n10=7 v10=30.2 n11=6 v11=331.5 n12=4 v12=35.5 n13=7 v13=66.6 n14=5 v14=22.2
+ds4 dec17 gpu=0 t=1 deep=0 since=490 n0=3 v0=12.8 n1=2 v1=37.0 n2=3 v2=125.8 n3=6 v3=414.6 n4=3 v4=126.7 n5=5 v5=519.2 n6=6 v6=254.4 n7=2 v7=47.0 n8=8 v8=550.9 n9=4 v9=281.1 n10=6 v10=40.6 n11=7 v11=378.2 n12=3 v12=26.1 n13=3 v13=29.8 n14=3 v14=19.2
+ds4 dec17 gpu=3 t=1 deep=0 since=1244 n0=2 v0=9.0 n1=4 v1=75.2 n2=1 v2=43.8 n3=6 v3=412.0 n4=5 v4=247.4 n5=7 v5=726.7 n6=4 v6=167.7 n7=1 v7=27.0 n8=3 v8=205.3 n9=4 v9=331.5 n10=5 v10=22.2 n11=11 v11=621.4 n12=4 v12=255.7 n13=4 v13=38.9 n14=3 v14=12.8
+ds4 dec17 gpu=2 t=1 deep=0 since=1247 n0=2 v0=8.8 n1=4 v1=75.7 n2=1 v2=62.1 n3=7 v3=481.8 n4=5 v4=368.6 n5=6 v5=628.3 n6=4 v6=169.0 n7=1 v7=24.8 n8=3 v8=207.2 n9=4 v9=305.9 n10=5 v10=25.0 n11=11 v11=608.3 n12=4 v12=276.6 n13=4 v13=38.4 n14=3 v14=13.3
+ds4 dec17 gpu=0 t=1 deep=0 since=467 n0=5 v0=241.3 n1=7 v1=161.1 n2=3 v2=153.6 n3=6 v3=453.9 n4=5 v4=266.2 n5=4 v5=413.1 n6=3 v6=126.9 n7=1 v7=26.7 n8=4 v8=269.0 n9=6 v9=414.4 n10=2 v10=9.0 n11=8 v11=444.5 n12=2 v12=17.6 n13=6 v13=58.4 n14=2 v14=8.8
+ds4 dec17 gpu=1 t=1 deep=0 since=791 n0=4 v0=17.4 n1=6 v1=112.5 n2=4 v2=198.6 n3=6 v3=409.0 n4=4 v4=154.4 n5=4 v5=410.4 n6=3 v6=126.7 n7=1 v7=24.8 n8=3 v8=206.4 n9=5 v9=336.8 n10=3 v10=13.1 n11=10 v11=560.6 n12=4 v12=253.1 n13=5 v13=50.6 n14=2 v14=8.8
+ds4 lane17 window=1 calls=512 one=555 pair=0 larger=0 picks=555 ms=197.130 high=1.037
+ds4 drain15 resident replies=1024
+ds4 dec17 gpu=0 t=1 deep=0 since=490 n0=5 v0=240.2 n1=2 v1=38.1 n2=6 v2=313.4 n3=3 v3=205.8 n4=3 v4=79.8 n5=1 v5=102.9 n6=8 v6=337.4 n7=5 v7=122.2 n8=1 v8=68.8 n9=2 v9=147.2 n10=3 v10=14.9 n11=5 v11=268.6 n12=7 v12=63.2 n13=6 v13=59.2 n14=7 v14=30.7
+ds4 dec17 gpu=1 t=1 deep=0 since=763 n0=3 v0=453.6 n1=4 v1=75.0 n2=3 v2=128.6 n3=4 v3=272.8 n4=3 v4=122.7 n5=3 v5=307.4 n6=9 v6=380.5 n7=5 v7=125.8 n8=1 v8=66.9 n9=4 v9=289.4 n10=5 v10=23.2 n11=2 v11=112.8 n12=7 v12=61.9 n13=5 v13=48.8 n14=6 v14=25.9
+ds4 dec17 gpu=0 t=1 deep=0 since=490 n0=6 v0=25.9 n1=4 v1=74.4 n2=2 v2=111.2 n3=3 v3=206.9 n4=3 v4=202.4 n5=2 v5=207.8 n6=6 v6=253.3 n7=7 v7=170.2 n8=5 v8=341.6 n9=4 v9=265.9 n10=5 v10=21.3 n11=3 v11=170.2 n12=5 v12=42.9 n13=4 v13=39.7 n14=5 v14=22.1
+ds4 dec17 gpu=2 t=1 deep=0 since=1273 n0=3 v0=13.4 n1=4 v1=75.4 n2=3 v2=148.8 n3=4 v3=274.1 n4=6 v4=376.2 n5=1 v5=102.4 n6=9 v6=380.6 n7=6 v7=150.4 n8=1 v8=69.8 n9=5 v9=347.0 n10=5 v10=21.9 n11=0 v11=0.0 n12=3 v12=252.3 n13=7 v13=67.8 n14=7 v14=30.7
+ds4 dec17 gpu=3 t=1 deep=0 since=1273 n0=4 v0=17.6 n1=1 v1=18.6 n2=3 v2=128.8 n3=5 v3=344.8 n4=7 v4=370.1 n5=0 v5=0.0 n6=8 v6=336.2 n7=6 v7=154.2 n8=1 v8=68.5 n9=6 v9=463.4 n10=5 v10=21.6 n11=3 v11=163.0 n12=3 v12=224.8 n13=6 v13=59.7 n14=6 v14=26.4
+ds4 lane17 window=1 calls=512 one=548 pair=0 larger=0 picks=548 ms=192.732 high=1.017
+ds4 dec17 gpu=0 t=1 deep=0 since=456 n0=3 v0=12.8 n1=7 v1=288.5 n2=8 v2=357.0 n3=4 v3=437.1 n4=5 v4=191.8 n5=5 v5=513.3 n6=5 v6=212.6 n7=5 v7=125.3 n8=3 v8=203.2 n9=2 v9=137.9 n10=3 v10=12.8 n11=4 v11=227.8 n12=5 v12=171.7 n13=2 v13=19.0 n14=3 v14=13.1
+ds4 dec17 gpu=1 t=1 deep=0 since=808 n0=5 v0=240.8 n1=5 v1=96.3 n2=5 v2=216.0 n3=3 v3=204.8 n4=7 v4=382.7 n5=5 v5=516.8 n6=6 v6=253.8 n7=4 v7=100.5 n8=6 v8=414.2 n9=3 v9=263.4 n10=3 v10=14.1 n11=3 v11=170.9 n12=2 v12=17.0 n13=5 v13=49.6 n14=2 v14=8.6
+ds4 dec17 gpu=0 t=1 deep=0 since=503 n0=8 v0=693.1 n1=6 v1=113.4 n2=1 v2=42.6 n3=6 v3=461.3 n4=6 v4=281.0 n5=4 v5=412.8 n6=5 v6=210.7 n7=6 v7=152.6 n8=4 v8=273.4 n9=3 v9=201.8 n10=3 v10=13.1 n11=1 v11=55.7 n12=2 v12=164.2 n13=6 v13=58.7 n14=3 v14=13.1
+ds4 dec17 gpu=2 t=1 deep=0 since=1248 n0=6 v0=26.6 n1=4 v1=75.0 n2=4 v2=191.7 n3=7 v3=481.1 n4=7 v4=570.1 n5=5 v5=516.5 n6=4 v6=169.4 n7=7 v7=175.0 n8=5 v8=339.2 n9=1 v9=70.2 n10=0 v10=0.0 n11=4 v11=237.8 n12=3 v12=25.8 n13=4 v13=39.2 n14=3 v14=13.3
+ds4 dec17 gpu=3 t=1 deep=0 since=1248 n0=6 v0=26.4 n1=4 v1=76.5 n2=4 v2=171.2 n3=7 v3=477.8 n4=7 v4=309.9 n5=6 v5=621.1 n6=3 v6=125.8 n7=7 v7=174.4 n8=5 v8=341.0 n9=1 v9=73.0 n10=0 v10=0.0 n11=3 v11=168.3 n12=4 v12=372.5 n13=4 v13=39.4 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=196.642 high=1.034
+ds4 dec17 gpu=0 t=1 deep=0 since=506 n0=2 v0=226.7 n1=2 v1=36.8 n2=7 v2=300.5 n3=4 v3=275.0 n4=7 v4=319.2 n5=6 v5=620.8 n6=2 v6=85.6 n7=8 v7=199.2 n8=4 v8=269.3 n9=2 v9=137.6 n10=4 v10=17.8 n11=4 v11=222.4 n12=2 v12=17.3 n13=2 v13=20.2 n14=8 v14=35.0
+ds4 dec17 gpu=1 t=1 deep=0 since=810 n0=6 v0=29.3 n1=5 v1=94.6 n2=2 v2=86.2 n3=7 v3=481.8 n4=9 v4=326.7 n5=3 v5=308.6 n6=3 v6=127.8 n7=9 v7=227.4 n8=1 v8=67.8 n9=1 v9=68.6 n10=3 v10=13.3 n11=2 v11=113.3 n12=4 v12=726.6 n13=4 v13=39.7 n14=5 v14=21.9
+ds4 dec17 gpu=0 t=1 deep=0 since=455 n0=7 v0=32.2 n1=5 v1=219.4 n2=4 v2=173.0 n3=7 v3=478.9 n4=2 v4=50.2 n5=4 v5=411.0 n6=3 v6=127.5 n7=2 v7=47.4 n8=4 v8=272.0 n9=2 v9=142.1 n10=3 v10=13.1 n11=4 v11=226.9 n12=6 v12=54.7 n13=5 v13=47.8 n14=6 v14=25.8
+ds4 dec17 gpu=1 t=1 deep=0 since=807 n0=2 v0=228.0 n1=3 v1=56.2 n2=2 v2=86.9 n3=5 v3=340.0 n4=3 v4=131.2 n5=10 v5=1027.5 n6=5 v6=209.9 n7=1 v7=24.8 n8=5 v8=340.0 n9=4 v9=329.3 n10=2 v10=8.5 n11=7 v11=404.5 n12=7 v12=258.4 n13=5 v13=47.7 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=1 deep=0 since=433 n0=5 v0=21.4 n1=4 v1=287.5 n2=2 v2=85.8 n3=4 v3=271.5 n4=2 v4=89.9 n5=11 v5=1138.2 n6=6 v6=253.3 n7=2 v7=53.0 n8=3 v8=204.2 n9=2 v9=131.0 n10=5 v10=23.4 n11=4 v11=228.8 n12=5 v12=43.8 n13=6 v13=61.1 n14=3 v14=13.1
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=195.993 high=1.064
+ds4 dec17 gpu=2 t=1 deep=0 since=1271 n0=4 v0=17.8 n1=4 v1=73.9 n2=3 v2=128.3 n3=4 v3=272.6 n4=6 v4=413.9 n5=8 v5=834.9 n6=4 v6=168.6 n7=3 v7=77.0 n8=3 v8=206.6 n9=4 v9=281.3 n10=3 v10=13.1 n11=6 v11=336.0 n12=4 v12=35.4 n13=3 v13=29.3 n14=5 v14=22.2
+ds4 dec17 gpu=3 t=1 deep=0 since=1296 n0=5 v0=22.4 n1=4 v1=75.5 n2=3 v2=127.7 n3=5 v3=338.1 n4=3 v4=151.7 n5=7 v5=722.4 n6=5 v6=211.4 n7=3 v7=74.6 n8=4 v8=271.0 n9=3 v9=210.6 n10=2 v10=8.8 n11=6 v11=343.0 n12=4 v12=185.3 n13=4 v13=39.7 n14=6 v14=26.4
+ds4 dec17 gpu=0 t=1 deep=0 since=505 n0=7 v0=31.7 n1=6 v1=118.1 n2=2 v2=108.5 n3=3 v3=205.8 n4=5 v4=218.6 n5=4 v5=415.2 n6=6 v6=252.2 n7=0 v7=0.0 n8=5 v8=339.0 n9=6 v9=414.9 n10=6 v10=25.9 n11=4 v11=219.0 n12=2 v12=16.8 n13=2 v13=19.2 n14=6 v14=25.6
+ds4 dec17 gpu=1 t=1 deep=0 since=857 n0=5 v0=21.8 n1=11 v1=206.7 n2=2 v2=110.7 n3=2 v3=137.4 n4=5 v4=241.3 n5=3 v5=306.4 n6=4 v6=169.6 n7=2 v7=54.2 n8=2 v8=137.8 n9=4 v9=287.8 n10=5 v10=21.8 n11=4 v11=229.9 n12=5 v12=43.4 n13=4 v13=39.2 n14=6 v14=26.1
+ds4 dec17 gpu=0 t=1 deep=0 since=440 n0=7 v0=468.6 n1=4 v1=76.2 n2=3 v2=156.5 n3=2 v3=145.4 n4=3 v4=183.4 n5=3 v5=310.4 n6=6 v6=252.8 n7=7 v7=174.4 n8=2 v8=136.5 n9=3 v9=213.4 n10=5 v10=21.8 n11=4 v11=226.4 n12=6 v12=255.5 n13=3 v13=29.3 n14=6 v14=26.7
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=196.388 high=0.829
+ds4 dec17 gpu=0 t=1 deep=0 since=468 n0=7 v0=173.9 n1=5 v1=91.2 n2=5 v2=239.8 n3=6 v3=426.7 n4=4 v4=108.5 n5=3 v5=308.0 n6=3 v6=127.4 n7=5 v7=128.6 n8=3 v8=203.5 n9=5 v9=348.3 n10=3 v10=13.0 n11=1 v11=48.2 n12=4 v12=213.4 n13=5 v13=49.3 n14=5 v14=21.6
+ds4 dec17 gpu=2 t=1 deep=0 since=1248 n0=7 v0=31.0 n1=5 v1=92.6 n2=2 v2=105.1 n3=2 v3=138.9 n4=2 v4=109.9 n5=3 v5=313.3 n6=4 v6=168.6 n7=3 v7=74.2 n8=4 v8=273.8 n9=7 v9=488.8 n10=3 v10=13.0 n11=4 v11=230.1 n12=7 v12=269.1 n13=6 v13=57.8 n14=5 v14=21.9
+ds4 dec17 gpu=3 t=1 deep=0 since=1244 n0=7 v0=31.2 n1=5 v1=94.2 n2=2 v2=85.1 n3=2 v3=137.9 n4=2 v4=109.9 n5=3 v5=311.4 n6=4 v6=168.0 n7=3 v7=73.4 n8=3 v8=205.8 n9=6 v9=573.6 n10=3 v10=13.0 n11=4 v11=229.9 n12=7 v12=60.5 n13=7 v13=68.8 n14=6 v14=26.2
+ds4 dec17 gpu=1 t=1 deep=0 since=764 n0=8 v0=254.1 n1=2 v1=37.6 n2=3 v2=129.1 n3=3 v3=211.0 n4=6 v4=234.1 n5=3 v5=311.0 n6=5 v6=212.2 n7=7 v7=180.6 n8=3 v8=212.3 n9=5 v9=347.2 n10=3 v10=14.2 n11=2 v11=105.0 n12=4 v12=248.6 n13=5 v13=48.6 n14=5 v14=23.2
+ds4 dec17 gpu=0 t=1 deep=0 since=415 n0=2 v0=227.4 n1=5 v1=95.2 n2=3 v2=154.4 n3=4 v3=277.4 n4=8 v4=244.0 n5=0 v5=0.0 n6=7 v6=296.2 n7=8 v7=201.3 n8=4 v8=272.3 n9=4 v9=267.5 n10=6 v10=27.5 n11=1 v11=56.3 n12=0 v12=0.0 n13=7 v13=69.6 n14=5 v14=21.9
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=194.552 high=1.013
+ds4 dec17 gpu=0 t=1 deep=0 since=457 n0=8 v0=632.6 n1=2 v1=37.6 n2=6 v2=360.2 n3=3 v3=203.4 n4=4 v4=157.1 n5=4 v5=412.3 n6=4 v6=170.7 n7=8 v7=195.0 n8=3 v8=202.1 n9=4 v9=276.8 n10=1 v10=4.2 n11=7 v11=396.0 n12=3 v12=26.1 n13=5 v13=48.2 n14=2 v14=8.6
+ds4 dec17 gpu=1 t=1 deep=0 since=730 n0=6 v0=246.1 n1=3 v1=56.0 n2=7 v2=303.2 n3=3 v3=205.6 n4=5 v4=200.5 n5=3 v5=318.1 n6=4 v6=166.9 n7=5 v7=124.3 n8=7 v8=483.8 n9=5 v9=390.6 n10=1 v10=4.5 n11=2 v11=104.8 n12=3 v12=25.9 n13=6 v13=58.7 n14=4 v14=17.4
+ds4 dec17 gpu=2 t=1 deep=0 since=1282 n0=4 v0=17.6 n1=4 v1=75.4 n2=8 v2=403.8 n3=3 v3=207.5 n4=4 v4=247.8 n5=1 v5=103.4 n6=3 v6=125.6 n7=4 v7=101.1 n8=6 v8=412.6 n9=6 v9=429.8 n10=4 v10=17.3 n11=3 v11=165.0 n12=6 v12=214.2 n13=3 v13=28.6 n14=5 v14=22.1
+ds4 dec17 gpu=0 t=1 deep=0 since=441 n0=5 v0=242.1 n1=3 v1=57.1 n2=3 v2=153.3 n3=1 v3=69.0 n4=7 v4=300.0 n5=2 v5=206.4 n6=7 v6=296.6 n7=6 v7=146.7 n8=2 v8=138.2 n9=7 v9=486.9 n10=3 v10=14.6 n11=3 v11=163.5 n12=6 v12=51.7 n13=2 v13=19.4 n14=7 v14=30.2
+ds4 dec17 gpu=3 t=1 deep=0 since=1280 n0=4 v0=17.4 n1=4 v1=75.0 n2=9 v2=385.9 n3=3 v3=203.2 n4=4 v4=181.3 n5=1 v5=103.0 n6=3 v6=127.0 n7=4 v7=97.9 n8=6 v8=409.4 n9=6 v9=503.7 n10=4 v10=17.6 n11=3 v11=171.2 n12=6 v12=517.8 n13=3 v13=29.3 n14=4 v14=17.3
+ds4 dec17 gpu=1 t=1 deep=0 since=749 n0=4 v0=236.6 n1=5 v1=94.7 n2=5 v2=266.6 n3=2 v3=138.4 n4=7 v4=318.7 n5=4 v5=411.2 n6=6 v6=253.0 n7=4 v7=101.0 n8=4 v8=273.3 n9=6 v9=407.8 n10=4 v10=17.1 n11=2 v11=113.8 n12=5 v12=43.4 n13=3 v13=29.0 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=1 deep=0 since=437 n0=4 v0=17.6 n1=10 v1=190.4 n2=4 v2=946.1 n3=2 v3=154.6 n4=5 v4=177.1 n5=6 v5=631.5 n6=5 v6=213.1 n7=5 v7=120.6 n8=2 v8=137.3 n9=3 v9=200.8 n10=3 v10=12.6 n11=1 v11=48.8 n12=5 v12=43.2 n13=6 v13=60.3 n14=3 v14=13.0
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=195.480 high=1.014
+ds4 dec17 gpu=0 t=1 deep=0 since=558 n0=1 v0=4.3 n1=3 v1=56.5 n2=3 v2=127.0 n3=2 v3=140.0 n4=7 v4=239.2 n5=4 v5=410.7 n6=1 v6=42.1 n7=4 v7=100.6 n8=5 v8=343.8 n9=5 v9=331.0 n10=7 v10=30.7 n11=4 v11=218.9 n12=7 v12=260.0 n13=6 v13=60.6 n14=5 v14=22.2
+ds4 dec17 gpu=1 t=1 deep=0 since=925 n0=5 v0=21.6 n1=3 v1=56.3 n2=2 v2=85.8 n3=3 v3=206.7 n4=7 v4=271.5 n5=3 v5=307.7 n6=3 v6=127.2 n7=1 v7=26.9 n8=3 v8=203.7 n9=6 v9=449.0 n10=7 v10=31.7 n11=1 v11=55.5 n12=6 v12=628.8 n13=6 v13=57.9 n14=8 v14=34.7
+ds4 dec17 gpu=2 t=1 deep=0 since=1310 n0=4 v0=17.1 n1=7 v1=130.2 n2=2 v2=92.3 n3=2 v3=138.4 n4=7 v4=445.8 n5=4 v5=414.1 n6=3 v6=126.4 n7=2 v7=49.9 n8=2 v8=135.8 n9=6 v9=443.5 n10=7 v10=31.2 n11=1 v11=57.1 n12=4 v12=220.2 n13=6 v13=60.0 n14=7 v14=31.0
+ds4 dec17 gpu=3 t=1 deep=0 since=1310 n0=4 v0=17.8 n1=6 v1=114.7 n2=1 v2=42.9 n3=2 v3=137.8 n4=7 v4=312.8 n5=4 v5=411.2 n6=3 v6=126.9 n7=3 v7=75.0 n8=3 v8=206.7 n9=6 v9=471.5 n10=7 v10=31.2 n11=1 v11=57.0 n12=6 v12=449.3 n13=5 v13=49.0 n14=6 v14=26.4
+ds4 dec17 gpu=0 t=1 deep=0 since=486 n0=4 v0=237.6 n1=3 v1=169.8 n2=4 v2=195.7 n3=4 v3=275.7 n4=11 v4=476.5 n5=1 v5=102.7 n6=4 v6=169.1 n7=7 v7=173.9 n8=4 v8=270.6 n9=5 v9=319.8 n10=7 v10=33.9 n11=2 v11=105.0 n12=1 v12=8.3 n13=3 v13=29.8 n14=4 v14=17.6
+ds4 lane17 window=1 calls=512 one=555 pair=0 larger=0 picks=555 ms=196.113 high=1.032
+ds4 dec17 gpu=0 t=1 deep=0 since=437 n0=4 v0=236.0 n1=4 v1=75.2 n2=4 v2=387.0 n3=3 v3=204.2 n4=8 v4=349.9 n5=4 v5=416.8 n6=2 v6=85.6 n7=5 v7=124.5 n8=9 v8=611.4 n9=1 v9=70.4 n10=4 v10=17.9 n11=4 v11=227.7 n12=4 v12=34.6 n13=5 v13=49.0 n14=3 v14=13.3
+ds4 dec17 gpu=1 t=1 deep=0 since=758 n0=4 v0=17.6 n1=5 v1=94.1 n2=4 v2=197.0 n3=2 v3=138.4 n4=11 v4=465.3 n5=2 v5=204.5 n6=5 v6=211.0 n7=3 v7=77.8 n8=6 v8=409.1 n9=4 v9=324.6 n10=5 v10=21.4 n11=5 v11=274.6 n12=3 v12=25.9 n13=2 v13=19.0 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=1 deep=0 since=531 n0=2 v0=226.7 n1=4 v1=75.2 n2=7 v2=328.6 n3=4 v3=274.9 n4=5 v4=194.6 n5=6 v5=625.6 n6=6 v6=253.6 n7=3 v7=75.0 n8=3 v8=205.9 n9=4 v9=274.2 n10=6 v10=25.8 n11=2 v11=113.9 n12=3 v12=26.4 n13=6 v13=58.2 n14=3 v14=13.4
+ds4 dec17 gpu=2 t=1 deep=0 since=1258 n0=5 v0=21.9 n1=2 v1=38.2 n2=4 v2=170.4 n3=1 v3=67.7 n4=10 v4=552.0 n5=4 v5=412.5 n6=8 v6=337.4 n7=1 v7=24.8 n8=5 v8=342.2 n9=3 v9=226.9 n10=6 v10=26.2 n11=4 v11=219.7 n12=4 v12=259.0 n13=4 v13=39.8 n14=3 v14=13.3
+ds4 dec17 gpu=3 t=1 deep=0 since=1279 n0=4 v0=18.1 n1=2 v1=37.6 n2=4 v2=170.9 n3=1 v3=68.0 n4=10 v4=490.4 n5=4 v5=409.4 n6=8 v6=339.5 n7=1 v7=24.6 n8=7 v8=477.9 n9=3 v9=207.2 n10=5 v10=21.9 n11=4 v11=228.6 n12=3 v12=26.1 n13=4 v13=40.8 n14=4 v14=17.3
+ds4 lane17 window=1 calls=512 one=548 pair=0 larger=0 picks=548 ms=193.070 high=1.017
+ds4 dec17 gpu=1 t=1 deep=0 since=878 n0=3 v0=13.0 n1=3 v1=57.9 n2=6 v2=285.6 n3=3 v3=206.9 n4=4 v4=193.0 n5=6 v5=622.9 n6=6 v6=254.1 n7=0 v7=0.0 n8=3 v8=207.2 n9=6 v9=451.4 n10=5 v10=21.8 n11=6 v11=325.9 n12=4 v12=35.0 n13=6 v13=59.0 n14=3 v14=13.1
+ds4 dec17 gpu=0 t=1 deep=0 since=509 n0=4 v0=238.4 n1=5 v1=95.0 n2=3 v2=131.4 n3=3 v3=206.7 n4=3 v4=133.6 n5=5 v5=516.8 n6=8 v6=341.0 n7=2 v7=48.5 n8=8 v8=540.8 n9=4 v9=275.5 n10=3 v10=13.1 n11=6 v11=330.9 n12=4 v12=419.5 n13=3 v13=28.6 n14=3 v14=13.3
+ds4 dec17 gpu=0 t=1 deep=0 since=484 n0=3 v0=13.0 n1=5 v1=96.2 n2=5 v2=238.6 n3=4 v3=275.0 n4=8 v4=404.8 n5=4 v5=413.4 n6=5 v6=210.1 n7=4 v7=101.1 n8=3 v8=205.4 n9=6 v9=411.5 n10=4 v10=17.9 n11=5 v11=267.5 n12=1 v12=8.6 n13=2 v13=19.2 n14=5 v14=24.2
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=196.236 high=1.021
+ds4 dec17 gpu=1 t=1 deep=0 since=869 n0=1 v0=4.5 n1=7 v1=132.3 n2=2 v2=86.9 n3=4 v3=273.3 n4=6 v4=268.5 n5=4 v5=411.8 n6=2 v6=84.5 n7=3 v7=75.5 n8=5 v8=350.9 n9=6 v9=420.3 n10=4 v10=17.6 n11=7 v11=393.3 n12=3 v12=27.7 n13=3 v13=31.0 n14=7 v14=30.4
+ds4 dec17 gpu=2 t=1 deep=0 since=1328 n0=2 v0=9.0 n1=4 v1=76.6 n2=3 v2=127.8 n3=6 v3=414.4 n4=9 v4=618.2 n5=5 v5=520.2 n6=3 v6=127.8 n7=1 v7=25.0 n8=3 v8=206.2 n9=4 v9=272.8 n10=4 v10=19.8 n11=8 v11=431.0 n12=2 v12=17.4 n13=4 v13=38.7 n14=6 v14=26.2
+ds4 dec17 gpu=0 t=1 deep=0 since=451 n0=1 v0=4.3 n1=5 v1=95.0 n2=0 v2=0.0 n3=3 v3=205.3 n4=9 v4=253.6 n5=8 v5=829.0 n6=6 v6=271.8 n7=6 v7=151.0 n8=3 v8=205.1 n9=3 v9=185.9 n10=4 v10=17.3 n11=6 v11=322.2 n12=3 v12=201.4 n13=3 v13=29.9 n14=4 v14=19.0
+ds4 dec17 gpu=3 t=1 deep=0 since=1500 n0=2 v0=8.8 n1=6 v1=115.2 n2=3 v2=129.4 n3=5 v3=342.2 n4=9 v4=449.8 n5=5 v5=515.7 n6=1 v6=42.2 n7=0 v7=0.0 n8=4 v8=276.6 n9=4 v9=393.8 n10=5 v10=21.6 n11=8 v11=455.4 n12=3 v12=26.1 n13=4 v13=39.4 n14=5 v14=21.8
+ds4 dec17 gpu=0 t=1 deep=0 since=483 n0=5 v0=240.2 n1=5 v1=94.1 n2=4 v2=197.3 n3=3 v3=204.2 n4=8 v4=354.1 n5=3 v5=313.0 n6=4 v6=168.0 n7=6 v7=148.2 n8=3 v8=206.9 n9=3 v9=207.0 n10=2 v10=10.2 n11=5 v11=275.5 n12=8 v12=278.9 n13=2 v13=19.4 n14=3 v14=14.2
+ds4 lane17 window=1 calls=512 one=561 pair=0 larger=0 picks=561 ms=198.689 high=1.178
+ds4 dec17 gpu=1 t=1 deep=0 since=1034 n0=5 v0=241.1 n1=4 v1=75.2 n2=4 v2=171.0 n3=6 v3=407.2 n4=8 v4=286.7 n5=2 v5=208.8 n6=3 v6=129.3 n7=6 v7=149.4 n8=3 v8=204.2 n9=3 v9=209.3 n10=5 v10=21.8 n11=3 v11=173.4 n12=3 v12=172.3 n13=5 v13=48.6 n14=4 v14=17.6
+ds4 dec17 gpu=0 t=1 deep=0 since=452 n0=3 v0=12.8 n1=4 v1=75.4 n2=6 v2=306.4 n3=7 v3=477.8 n4=7 v4=342.4 n5=5 v5=516.8 n6=7 v6=293.3 n7=5 v7=125.4 n8=2 v8=136.5 n9=1 v9=73.6 n10=5 v10=23.0 n11=1 v11=59.0 n12=1 v12=9.6 n13=7 v13=68.6 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=1 deep=0 since=500 n0=1 v0=4.3 n1=5 v1=94.9 n2=4 v2=196.6 n3=4 v3=282.1 n4=3 v4=86.2 n5=7 v5=725.4 n6=6 v6=252.3 n7=1 v7=24.6 n8=5 v8=337.8 n9=3 v9=206.4 n10=4 v10=18.2 n11=6 v11=333.6 n12=6 v12=289.6 n13=5 v13=52.0 n14=4 v14=17.8
+ds4 lane17 window=1 calls=512 one=550 pair=0 larger=0 picks=550 ms=192.169 high=1.020
+ds4 dec17 gpu=2 t=1 deep=0 since=1730 n0=5 v0=21.8 n1=6 v1=112.5 n2=8 v2=366.7 n3=4 v3=273.0 n4=6 v4=326.4 n5=3 v5=310.2 n6=4 v6=166.6 n7=5 v7=123.0 n8=3 v8=204.8 n9=2 v9=145.0 n10=2 v10=9.4 n11=3 v11=171.7 n12=7 v12=61.1 n13=3 v13=28.8 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=1 deep=0 since=460 n0=5 v0=21.6 n1=10 v1=189.0 n2=5 v2=266.6 n3=3 v3=205.6 n4=2 v4=56.5 n5=5 v5=513.8 n6=1 v6=41.6 n7=6 v7=147.7 n8=6 v8=411.0 n9=2 v9=140.3 n10=3 v10=12.8 n11=2 v11=112.3 n12=8 v12=552.6 n13=3 v13=29.4 n14=3 v14=13.3
+ds4 dec17 gpu=1 t=1 deep=0 since=1104 n0=3 v0=231.7 n1=4 v1=74.9 n2=4 v2=172.5 n3=5 v3=343.8 n4=2 v4=79.7 n5=5 v5=515.0 n6=0 v6=0.0 n7=4 v7=98.7 n8=6 v8=411.7 n9=4 v9=276.6 n10=5 v10=24.8 n11=4 v11=204.2 n12=11 v12=95.2 n13=3 v13=30.9 n14=4 v14=17.4
+ds4 dec17 gpu=0 t=1 deep=0 since=425 n0=3 v0=149.3 n1=8 v1=179.2 n2=3 v2=127.7 n3=9 v3=615.8 n4=3 v4=129.8 n5=1 v5=103.0 n6=4 v6=170.1 n7=4 v7=99.5 n8=5 v8=342.6 n9=6 v9=413.6 n10=7 v10=31.0 n11=1 v11=48.0 n12=4 v12=246.4 n13=2 v13=19.2 n14=4 v14=17.4
+ds4 dec17 gpu=3 t=1 deep=0 since=2373 n0=3 v0=12.6 n1=4 v1=75.2 n2=3 v2=127.2 n3=7 v3=472.8 n4=6 v4=283.0 n5=6 v5=617.3 n6=5 v6=210.9 n7=4 v7=99.4 n8=4 v8=273.6 n9=4 v9=334.6 n10=4 v10=17.3 n11=3 v11=161.4 n12=6 v12=230.7 n13=3 v13=29.6 n14=2 v14=8.5
+ds4 lane17 window=1 calls=512 one=551 pair=0 larger=0 picks=551 ms=191.641 high=1.035
+ds4 dec17 gpu=0 t=1 deep=0 since=489 n0=4 v0=758.2 n1=2 v1=37.9 n2=3 v2=130.9 n3=1 v3=74.2 n4=2 v4=110.6 n5=9 v5=927.7 n6=9 v6=380.5 n7=3 v7=73.0 n8=3 v8=204.0 n9=9 v9=634.6 n10=5 v10=21.9 n11=4 v11=225.9 n12=2 v12=531.4 n13=5 v13=49.8 n14=3 v14=13.3
+ds4 dec17 gpu=1 t=1 deep=0 since=993 n0=4 v0=243.5 n1=2 v1=39.7 n2=5 v2=239.4 n3=5 v3=338.9 n4=4 v4=188.3 n5=4 v5=412.0 n6=5 v6=211.4 n7=4 v7=101.6 n8=3 v8=205.0 n9=7 v9=461.4 n10=4 v10=17.3 n11=4 v11=223.0 n12=4 v12=34.9 n13=4 v13=40.3 n14=5 v14=21.9
+ds4 dec17 gpu=0 t=1 deep=0 since=424 n0=5 v0=626.9 n1=2 v1=55.4 n2=1 v2=46.4 n3=6 v3=412.0 n4=5 v4=454.4 n5=3 v5=310.1 n6=5 v6=210.7 n7=6 v7=149.0 n8=4 v8=274.4 n9=4 v9=279.7 n10=6 v10=26.2 n11=2 v11=113.6 n12=4 v12=672.3 n13=3 v13=28.5 n14=8 v14=34.7
+ds4 dec17 gpu=2 t=1 deep=0 since=1707 n0=1 v0=4.5 n1=2 v1=37.6 n2=1 v2=42.6 n3=7 v3=476.8 n4=2 v4=121.4 n5=2 v5=206.1 n6=9 v6=385.0 n7=2 v7=49.8 n8=10 v8=685.4 n9=4 v9=318.4 n10=4 v10=17.6 n11=4 v11=227.2 n12=3 v12=219.7 n13=5 v13=50.1 n14=8 v14=36.2
+ds4 dec17 gpu=0 t=1 deep=0 since=432 n0=0 v0=0.0 n1=7 v1=133.0 n2=10 v2=531.2 n3=3 v3=369.0 n4=7 v4=382.2 n5=4 v5=421.9 n6=4 v6=168.5 n7=1 v7=24.6 n8=5 v8=342.1 n9=6 v9=409.4 n10=4 v10=17.4 n11=3 v11=171.4 n12=3 v12=25.9 n13=1 v13=10.2 n14=6 v14=25.8
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=193.126 high=0.963
+ds4 dec17 gpu=1 t=1 deep=0 since=939 n0=2 v0=9.0 n1=7 v1=131.4 n2=9 v2=436.0 n3=6 v3=412.2 n4=4 v4=222.7 n5=5 v5=519.8 n6=6 v6=252.6 n7=1 v7=24.6 n8=6 v8=409.0 n9=5 v9=350.4 n10=5 v10=22.1 n11=1 v11=57.4 n12=0 v12=0.0 n13=1 v13=9.4 n14=6 v14=30.2
+ds4 dec17 gpu=0 t=1 deep=0 since=382 n0=7 v0=33.8 n1=4 v1=75.4 n2=8 v2=485.6 n3=4 v3=276.6 n4=3 v4=150.4 n5=5 v5=516.6 n6=6 v6=253.9 n7=4 v7=98.6 n8=4 v8=269.6 n9=4 v9=283.0 n10=2 v10=8.8 n11=3 v11=157.4 n12=4 v12=257.1 n13=3 v13=30.4 n14=3 v14=13.9
+ds4 lane17 window=1 calls=512 one=582 pair=0 larger=0 picks=582 ms=202.037 high=0.980
+ds4 dec17 gpu=0 t=1 deep=0 since=398 n0=1 v0=389.9 n1=6 v1=114.2 n2=5 v2=328.5 n3=3 v3=205.1 n4=4 v4=133.3 n5=4 v5=411.5 n6=4 v6=170.7 n7=7 v7=182.1 n8=4 v8=274.1 n9=4 v9=279.0 n10=2 v10=8.8 n11=4 v11=219.4 n12=6 v12=1143.7 n13=8 v13=79.4 n14=2 v14=8.6
+ds4 dec17 gpu=3 t=1 deep=0 since=2157 n0=6 v0=25.8 n1=4 v1=78.4 n2=8 v2=347.5 n3=2 v3=136.6 n4=4 v4=217.3 n5=4 v5=414.7 n6=8 v6=344.8 n7=5 v7=128.2 n8=3 v8=206.1 n9=7 v9=530.1 n10=3 v10=13.4 n11=4 v11=229.4 n12=2 v12=18.1 n13=3 v13=29.3 n14=1 v14=4.2
+ds4 dec17 gpu=1 t=1 deep=0 since=988 n0=8 v0=34.7 n1=7 v1=132.2 n2=6 v2=285.9 n3=1 v3=69.0 n4=9 v4=374.4 n5=1 v5=102.6 n6=5 v6=214.2 n7=4 v7=98.4 n8=2 v8=135.2 n9=3 v9=209.6 n10=1 v10=5.9 n11=7 v11=398.6 n12=2 v12=17.0 n13=4 v13=39.7 n14=4 v14=17.3
+ds4 dec17 gpu=0 t=1 deep=0 since=501 n0=7 v0=924.5 n1=2 v1=42.1 n2=3 v2=156.6 n3=5 v3=343.7 n4=7 v4=285.0 n5=1 v5=104.0 n6=7 v6=374.1 n7=3 v7=73.6 n8=3 v8=209.6 n9=5 v9=323.5 n10=3 v10=14.1 n11=6 v11=330.4 n12=5 v12=47.4 n13=5 v13=48.2 n14=2 v14=10.4
+ds4 dec17 gpu=2 t=1 deep=0 since=1620 n0=6 v0=26.2 n1=4 v1=73.9 n2=5 v2=214.7 n3=2 v3=137.9 n4=6 v4=362.4 n5=3 v5=308.5 n6=6 v6=254.2 n7=2 v7=55.4 n8=3 v8=208.3 n9=8 v9=638.4 n10=0 v10=0.0 n11=8 v11=429.3 n12=2 v12=158.6 n13=4 v13=40.2 n14=5 v14=22.1
+ds4 lane17 window=1 calls=512 one=567 pair=0 larger=0 picks=567 ms=199.664 high=1.148
+ds4 dec17 gpu=0 t=1 deep=0 since=480 n0=6 v0=245.8 n1=3 v1=56.0 n2=2 v2=110.1 n3=4 v3=273.0 n4=4 v4=155.0 n5=4 v5=411.7 n6=7 v6=294.9 n7=4 v7=99.2 n8=7 v8=473.6 n9=3 v9=213.4 n10=4 v10=18.7 n11=2 v11=112.2 n12=4 v12=36.2 n13=4 v13=41.0 n14=6 v14=27.4
+ds4 dec17 gpu=0 t=1 deep=0 since=460 n0=4 v0=235.4 n1=6 v1=114.1 n2=3 v2=128.3 n3=3 v3=204.0 n4=2 v4=53.8 n5=5 v5=514.7 n6=4 v6=168.6 n7=5 v7=124.3 n8=3 v8=205.9 n9=7 v9=461.6 n10=6 v10=28.8 n11=3 v11=169.8 n12=6 v12=372.8 n13=4 v13=39.4 n14=3 v14=13.4
+ds4 dec17 gpu=1 t=1 deep=0 since=1026 n0=4 v0=17.8 n1=4 v1=74.9 n2=5 v2=213.1 n3=3 v3=205.9 n4=3 v4=105.1 n5=4 v5=413.6 n6=8 v6=338.6 n7=3 v7=73.8 n8=5 v8=341.4 n9=4 v9=277.1 n10=4 v10=17.6 n11=2 v11=105.3 n12=3 v12=26.4 n13=7 v13=68.2 n14=5 v14=21.9
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=194.990 high=1.025
+ds4 dec17 gpu=0 t=1 deep=0 since=420 n0=2 v0=8.5 n1=5 v1=97.1 n2=6 v2=290.1 n3=3 v3=209.3 n4=5 v4=255.7 n5=5 v5=513.6 n6=4 v6=169.0 n7=5 v7=123.5 n8=0 v8=0.0 n9=3 v9=205.9 n10=5 v10=25.1 n11=7 v11=385.9 n12=4 v12=40.0 n13=5 v13=50.7 n14=5 v14=21.6
+ds4 dec17 gpu=2 t=1 deep=0 since=1567 n0=6 v0=26.7 n1=6 v1=113.0 n2=3 v2=129.9 n3=4 v3=272.8 n4=5 v4=282.6 n5=3 v5=311.5 n6=7 v6=295.8 n7=5 v7=122.7 n8=2 v8=134.7 n9=4 v9=284.3 n10=7 v10=30.4 n11=3 v11=170.2 n12=2 v12=601.6 n13=3 v13=28.6 n14=4 v14=17.8
+ds4 dec17 gpu=0 t=1 deep=0 since=471 n0=3 v0=668.6 n1=3 v1=79.7 n2=4 v2=194.9 n3=8 v3=546.7 n4=3 v4=118.7 n5=5 v5=514.2 n6=7 v6=296.5 n7=4 v7=98.1 n8=2 v8=137.0 n9=4 v9=273.6 n10=5 v10=21.4 n11=4 v11=225.9 n12=2 v12=17.6 n13=4 v13=38.6 n14=6 v14=26.4
+ds4 dec17 gpu=1 t=1 deep=0 since=966 n0=4 v0=236.5 n1=3 v1=55.8 n2=2 v2=109.8 n3=5 v3=340.5 n4=2 v4=78.6 n5=8 v5=834.1 n6=6 v6=254.2 n7=4 v7=98.4 n8=1 v8=67.7 n9=4 v9=280.5 n10=6 v10=26.6 n11=5 v11=288.2 n12=3 v12=26.1 n13=5 v13=47.7 n14=6 v14=25.9
+ds4 dec17 gpu=3 t=1 deep=0 since=2290 n0=4 v0=17.1 n1=4 v1=75.2 n2=7 v2=297.9 n3=7 v3=477.1 n4=1 v4=37.3 n5=4 v5=414.7 n6=5 v6=212.8 n7=4 v7=98.6 n8=4 v8=272.5 n9=5 v9=407.8 n10=3 v10=12.8 n11=5 v11=283.7 n12=3 v12=25.9 n13=3 v13=29.1 n14=5 v14=21.4
+ds4 dec17 gpu=0 t=1 deep=0 since=488 n0=8 v0=34.9 n1=5 v1=105.3 n2=1 v2=40.8 n3=4 v3=271.8 n4=2 v4=140.6 n5=3 v5=308.6 n6=4 v6=167.8 n7=4 v7=98.9 n8=7 v8=476.8 n9=5 v9=346.1 n10=3 v10=13.0 n11=4 v11=227.2 n12=5 v12=250.2 n13=3 v13=29.0 n14=6 v14=25.6
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=190.142 high=0.883
+ds4 dec17 gpu=0 t=1 deep=0 since=512 n0=6 v0=244.5 n1=3 v1=81.6 n2=4 v2=179.4 n3=3 v3=203.5 n4=6 v4=393.8 n5=1 v5=102.6 n6=4 v6=170.7 n7=7 v7=172.3 n8=8 v8=541.0 n9=2 v9=127.4 n10=5 v10=21.8 n11=2 v11=104.8 n12=4 v12=849.8 n13=6 v13=59.5 n14=3 v14=13.1
+ds4 dec17 gpu=1 t=1 deep=0 since=1057 n0=5 v0=24.0 n1=6 v1=113.1 n2=4 v2=173.4 n3=4 v3=275.8 n4=3 v4=187.8 n5=1 v5=104.2 n6=3 v6=126.6 n7=5 v7=125.0 n8=5 v8=346.6 n9=5 v9=391.0 n10=6 v10=28.5 n11=4 v11=222.9 n12=4 v12=34.9 n13=3 v13=29.1 n14=6 v14=26.1
+ds4 lane17 window=1 calls=512 one=548 pair=0 larger=0 picks=548 ms=192.316 high=1.033
+ds4 dec17 gpu=0 t=1 deep=0 since=498 n0=3 v0=13.1 n1=6 v1=114.6 n2=4 v2=173.1 n3=6 v3=412.5 n4=1 v4=60.5 n5=4 v5=412.6 n6=2 v6=90.6 n7=3 v7=73.1 n8=6 v8=411.7 n9=3 v9=195.2 n10=9 v10=40.6 n11=5 v11=278.4 n12=4 v12=34.2 n13=3 v13=29.0 n14=5 v14=23.2
+ds4 dec17 gpu=2 t=1 deep=0 since=1728 n0=6 v0=26.1 n1=7 v1=133.3 n2=3 v2=147.7 n3=4 v3=270.6 n4=4 v4=284.2 n5=2 v5=205.4 n6=3 v6=126.7 n7=6 v7=149.8 n8=4 v8=274.4 n9=4 v9=275.0 n10=5 v10=23.7 n11=7 v11=380.2 n12=5 v12=44.8 n13=3 v13=30.4 n14=1 v14=4.5
+ds4 dec17 gpu=0 t=1 deep=0 since=460 n0=4 v0=17.6 n1=6 v1=112.3 n2=2 v2=110.1 n3=4 v3=276.3 n4=3 v4=139.0 n5=5 v5=598.1 n6=3 v6=126.9 n7=3 v7=73.9 n8=3 v8=207.8 n9=5 v9=355.4 n10=3 v10=13.0 n11=4 v11=224.5 n12=7 v12=259.0 n13=7 v13=72.5 n14=5 v14=21.6
+ds4 dec17 gpu=1 t=1 deep=0 since=1022 n0=2 v0=8.6 n1=3 v1=54.7 n2=1 v2=43.7 n3=7 v3=480.3 n4=2 v4=88.5 n5=2 v5=205.1 n6=5 v6=210.9 n7=2 v7=49.6 n8=5 v8=341.0 n9=6 v9=459.0 n10=4 v10=17.8 n11=8 v11=441.8 n12=6 v12=535.4 n13=6 v13=61.8 n14=5 v14=21.4
+ds4 lane17 window=1 calls=512 one=558 pair=0 larger=0 picks=558 ms=193.761 high=0.969
+ds4 dec17 gpu=0 t=1 deep=0 since=451 n0=4 v0=237.4 n1=5 v1=274.7 n2=3 v2=208.6 n3=4 v3=274.6 n4=2 v4=91.0 n5=0 v5=0.0 n6=4 v6=167.5 n7=1 v7=26.4 n8=6 v8=409.4 n9=10 v9=670.9 n10=3 v10=13.6 n11=6 v11=330.4 n12=4 v12=35.5 n13=7 v13=68.6 n14=5 v14=23.2
+ds4 dec17 gpu=3 t=1 deep=0 since=2374 n0=3 v0=13.0 n1=5 v1=93.6 n2=4 v2=172.6 n3=8 v3=544.8 n4=1 v4=53.8 n5=3 v5=310.4 n6=2 v6=84.2 n7=4 v7=102.9 n8=7 v8=482.1 n9=6 v9=535.5 n10=3 v10=14.6 n11=2 v11=113.6 n12=8 v12=281.9 n13=4 v13=42.4 n14=4 v14=17.0
+ds4 dec17 gpu=0 t=1 deep=0 since=437 n0=4 v0=20.8 n1=7 v1=137.6 n2=6 v2=285.3 n3=3 v3=206.9 n4=1 v4=44.5 n5=5 v5=511.4 n6=2 v6=84.3 n7=6 v7=152.0 n8=6 v8=411.4 n9=4 v9=281.3 n10=4 v10=18.9 n11=4 v11=217.4 n12=2 v12=184.6 n13=4 v13=39.8 n14=6 v14=27.8
+ds4 lane17 window=1 calls=512 one=587 pair=0 larger=0 picks=587 ms=202.836 high=1.065
+ds4 dec17 gpu=2 t=1 deep=0 since=1583 n0=3 v0=13.1 n1=8 v1=150.4 n2=2 v2=85.6 n3=6 v3=415.5 n4=2 v4=90.7 n5=2 v5=210.1 n6=3 v6=126.6 n7=2 v7=49.4 n8=4 v8=272.5 n9=9 v9=590.1 n10=7 v10=29.8 n11=7 v11=366.9 n12=2 v12=17.3 n13=3 v13=28.6 n14=4 v14=18.1
+ds4 dec17 gpu=1 t=1 deep=0 since=1045 n0=7 v0=252.2 n1=5 v1=93.8 n2=7 v2=352.5 n3=6 v3=415.7 n4=2 v4=77.4 n5=3 v5=310.6 n6=2 v6=85.9 n7=7 v7=177.6 n8=5 v8=337.9 n9=6 v9=417.6 n10=5 v10=22.2 n11=1 v11=56.6 n12=1 v12=10.2 n13=3 v13=29.4 n14=4 v14=17.8
+ds4 dec17 gpu=0 t=1 deep=0 since=514 n0=4 v0=17.4 n1=4 v1=75.5 n2=6 v2=261.1 n3=4 v3=275.5 n4=4 v4=123.7 n5=4 v5=411.7 n6=3 v6=126.4 n7=9 v7=223.0 n8=3 v8=200.5 n9=3 v9=202.6 n10=7 v10=34.4 n11=6 v11=340.3 n12=1 v12=8.8 n13=3 v13=29.8 n14=3 v14=13.4
+ds4 dec17 gpu=0 t=1 deep=0 since=484 n0=3 v0=13.4 n1=2 v1=37.4 n2=5 v2=282.1 n3=3 v3=211.4 n4=3 v4=124.5 n5=5 v5=572.3 n6=6 v6=253.4 n7=3 v7=74.2 n8=1 v8=67.5 n9=5 v9=312.2 n10=8 v10=36.6 n11=7 v11=360.2 n12=5 v12=44.3 n13=2 v13=18.9 n14=6 v14=25.8
+ds4 lane17 window=1 calls=512 one=558 pair=0 larger=0 picks=558 ms=197.689 high=1.128
+ds4 dec17 gpu=1 t=1 deep=0 since=1044 n0=7 v0=250.4 n1=1 v1=18.6 n2=5 v2=241.3 n3=4 v3=277.1 n4=6 v4=228.8 n5=5 v5=517.1 n6=3 v6=128.3 n7=2 v7=51.2 n8=1 v8=69.9 n9=2 v9=121.4 n10=9 v10=39.2 n11=8 v11=459.0 n12=4 v12=34.6 n13=3 v13=31.5 n14=4 v14=17.3
+ds4 dec17 gpu=0 t=1 deep=0 since=468 n0=8 v0=471.4 n1=3 v1=72.3 n2=2 v2=89.6 n3=2 v3=136.3 n4=5 v4=180.3 n5=1 v5=101.9 n6=3 v6=128.2 n7=5 v7=125.4 n8=7 v8=483.0 n9=8 v9=525.4 n10=5 v10=21.9 n11=4 v11=226.6 n12=3 v12=27.0 n13=5 v13=48.8 n14=3 v14=14.7
+ds4 dec17 gpu=2 t=1 deep=0 since=1574 n0=3 v0=12.8 n1=3 v1=58.6 n2=3 v2=169.0 n3=2 v3=136.8 n4=4 v4=180.2 n5=7 v5=725.3 n6=5 v6=211.5 n7=2 v7=49.3 n8=5 v8=345.3 n9=5 v9=351.2 n10=7 v10=34.1 n11=6 v11=306.7 n12=6 v12=403.2 n13=4 v13=39.0 n14=2 v14=8.6
+ds4 dec17 gpu=0 t=1 deep=0 since=468 n0=2 v0=10.1 n1=6 v1=146.4 n2=1 v2=41.6 n3=5 v3=347.8 n4=5 v4=235.5 n5=2 v5=206.4 n6=7 v6=299.2 n7=2 v7=48.8 n8=6 v8=409.3 n9=5 v9=329.9 n10=1 v10=4.3 n11=4 v11=223.0 n12=7 v12=689.1 n13=7 v13=68.2 n14=4 v14=17.6
+ds4 dec17 gpu=3 t=1 deep=0 since=2286 n0=3 v0=13.1 n1=5 v1=94.2 n2=2 v2=85.8 n3=3 v3=204.6 n4=8 v4=365.0 n5=4 v5=412.0 n6=3 v6=125.9 n7=3 v7=74.9 n8=2 v8=136.0 n9=6 v9=428.0 n10=9 v10=43.8 n11=8 v11=455.7 n12=0 v12=0.0 n13=3 v13=30.7 n14=5 v14=21.6
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=193.422 high=1.012
+ds4 dec17 gpu=0 t=1 deep=0 since=468 n0=3 v0=13.0 n1=4 v1=76.3 n2=5 v2=213.4 n3=3 v3=202.6 n4=4 v4=158.2 n5=5 v5=513.9 n6=3 v6=126.9 n7=4 v7=98.1 n8=6 v8=414.4 n9=5 v9=341.6 n10=3 v10=13.6 n11=6 v11=323.0 n12=5 v12=235.2 n13=5 v13=48.8 n14=3 v14=12.8
+ds4 dec17 gpu=1 t=1 deep=0 since=975 n0=3 v0=13.1 n1=4 v1=74.2 n2=4 v2=200.0 n3=6 v3=417.3 n4=4 v4=164.2 n5=3 v5=306.1 n6=5 v6=212.3 n7=4 v7=101.6 n8=6 v8=416.3 n9=4 v9=279.8 n10=2 v10=8.6 n11=6 v11=303.7 n12=6 v12=1039.0 n13=5 v13=49.1 n14=2 v14=9.0
+ds4 dec17 gpu=0 t=1 deep=0 since=473 n0=7 v0=271.2 n1=4 v1=77.1 n2=3 v2=128.2 n3=4 v3=273.6 n4=3 v4=146.2 n5=3 v5=307.8 n6=2 v6=84.8 n7=4 v7=101.0 n8=3 v8=203.8 n9=5 v9=346.2 n10=4 v10=17.9 n11=5 v11=272.6 n12=6 v12=53.8 n13=5 v13=51.7 n14=6 v14=26.1
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=190.716 high=1.024
+ds4 dec17 gpu=0 t=1 deep=0 since=509 n0=5 v0=458.4 n1=4 v1=94.9 n2=2 v2=87.8 n3=5 v3=343.5 n4=8 v4=408.3 n5=0 v5=0.0 n6=8 v6=338.6 n7=3 v7=75.2 n8=2 v8=136.0 n9=8 v9=539.0 n10=5 v10=23.2 n11=4 v11=227.2 n12=3 v12=26.1 n13=3 v13=29.9 n14=4 v14=17.6
+ds4 dec17 gpu=1 t=1 deep=0 since=1013 n0=6 v0=245.9 n1=5 v1=94.7 n2=2 v2=114.6 n3=7 v3=479.5 n4=7 v4=350.1 n5=3 v5=307.8 n6=3 v6=126.1 n7=4 v7=98.9 n8=2 v8=140.3 n9=5 v9=400.3 n10=2 v10=9.0 n11=2 v11=113.0 n12=8 v12=275.8 n13=3 v13=29.4 n14=5 v14=21.9
+ds4 dec17 gpu=2 t=1 deep=0 since=1618 n0=4 v0=17.1 n1=2 v1=37.8 n2=2 v2=85.9 n3=4 v3=270.7 n4=2 v4=101.6 n5=4 v5=414.6 n6=6 v6=252.2 n7=6 v7=148.8 n8=5 v8=341.0 n9=6 v9=413.4 n10=1 v10=4.5 n11=4 v11=229.1 n12=7 v12=256.8 n13=4 v13=39.5 n14=7 v14=30.2
+ds4 dec17 gpu=0 t=1 deep=0 since=453 n0=2 v0=9.9 n1=5 v1=97.4 n2=5 v2=444.5 n3=5 v3=339.7 n4=2 v4=83.7 n5=5 v5=585.8 n6=6 v6=254.9 n7=3 v7=75.4 n8=2 v8=134.6 n9=4 v9=273.4 n10=2 v10=8.6 n11=5 v11=267.0 n12=5 v12=43.7 n13=6 v13=59.7 n14=7 v14=32.3
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=193.031 high=0.970
+ds4 dec17 gpu=0 t=1 deep=0 since=495 n0=6 v0=28.6 n1=4 v1=79.4 n2=4 v2=171.5 n3=5 v3=343.4 n4=4 v4=180.6 n5=7 v5=747.5 n6=2 v6=84.6 n7=5 v7=125.8 n8=4 v8=275.0 n9=3 v9=205.8 n10=1 v10=4.2 n11=7 v11=399.2 n12=1 v12=8.8 n13=4 v13=38.2 n14=7 v14=33.4
+ds4 dec17 gpu=3 t=1 deep=0 since=2352 n0=4 v0=17.1 n1=4 v1=75.7 n2=1 v2=42.9 n3=3 v3=204.2 n4=4 v4=209.9 n5=4 v5=409.9 n6=3 v6=126.9 n7=5 v7=129.3 n8=8 v8=545.8 n9=5 v9=359.4 n10=3 v10=13.1 n11=4 v11=227.2 n12=6 v12=576.5 n13=7 v13=70.7 n14=3 v14=12.8
+ds4 dec17 gpu=1 t=1 deep=0 since=1018 n0=5 v0=21.8 n1=5 v1=95.0 n2=5 v2=219.4 n3=6 v3=412.5 n4=1 v4=45.1 n5=4 v5=414.9 n6=6 v6=254.4 n7=4 v7=103.2 n8=4 v8=271.8 n9=3 v9=209.9 n10=2 v10=8.6 n11=3 v11=171.5 n12=2 v12=17.3 n13=5 v13=48.0 n14=9 v14=43.4
+ds4 dec17 gpu=0 t=1 deep=0 since=445 n0=4 v0=456.3 n1=6 v1=114.4 n2=4 v2=181.1 n3=2 v3=139.2 n4=4 v4=149.4 n5=3 v5=328.2 n6=7 v6=298.1 n7=3 v7=76.8 n8=2 v8=138.7 n9=6 v9=403.7 n10=7 v10=32.3 n11=4 v11=228.8 n12=2 v12=718.7 n13=5 v13=48.5 n14=5 v14=21.8
+ds4 lane17 window=1 calls=512 one=566 pair=0 larger=0 picks=566 ms=196.540 high=0.995
+ds4 dec17 gpu=2 t=1 deep=0 since=1665 n0=4 v0=17.4 n1=3 v1=56.5 n2=4 v2=178.4 n3=4 v3=276.8 n4=5 v4=331.4 n5=5 v5=520.0 n6=3 v6=125.1 n7=3 v7=73.8 n8=1 v8=67.5 n9=1 v9=69.0 n10=5 v10=23.2 n11=7 v11=396.6 n12=4 v12=227.4 n13=9 v13=90.2 n14=6 v14=26.9
+ds4 dec17 gpu=0 t=1 deep=0 since=475 n0=4 v0=19.0 n1=5 v1=100.3 n2=3 v2=126.9 n3=5 v3=346.6 n4=3 v4=144.8 n5=4 v5=411.8 n6=5 v6=215.5 n7=2 v7=49.9 n8=8 v8=546.6 n9=5 v9=326.9 n10=5 v10=21.8 n11=0 v11=0.0 n12=5 v12=600.3 n13=6 v13=58.7 n14=4 v14=18.1
+ds4 dec17 gpu=1 t=1 deep=0 since=916 n0=4 v0=19.2 n1=1 v1=18.7 n2=2 v2=86.1 n3=3 v3=206.7 n4=3 v4=148.0 n5=4 v5=416.0 n6=4 v6=169.9 n7=5 v7=124.0 n8=4 v8=276.2 n9=6 v9=391.8 n10=7 v10=35.4 n11=5 v11=276.3 n12=7 v12=406.6 n13=6 v13=60.5 n14=3 v14=13.3
+ds4 lane17 window=1 calls=512 one=574 pair=0 larger=0 picks=574 ms=201.172 high=1.067
+ds4 dec17 gpu=0 t=1 deep=0 since=490 n0=4 v0=17.8 n1=2 v1=77.9 n2=4 v2=199.7 n3=2 v3=136.6 n4=2 v4=55.8 n5=5 v5=524.6 n6=4 v6=168.5 n7=7 v7=174.7 n8=6 v8=407.2 n9=5 v9=344.6 n10=6 v10=27.5 n11=5 v11=283.5 n12=7 v12=985.0 n13=4 v13=42.4 n14=1 v14=4.5
+ds4 dec17 gpu=0 t=1 deep=0 since=465 n0=4 v0=19.2 n1=4 v1=75.5 n2=5 v2=290.9 n3=5 v3=342.7 n4=5 v4=136.5 n5=1 v5=105.6 n6=1 v6=42.1 n7=5 v7=132.0 n8=2 v8=138.6 n9=6 v9=406.6 n10=6 v10=25.8 n11=5 v11=282.7 n12=4 v12=758.7 n13=8 v13=78.1 n14=3 v14=13.0
+ds4 dec17 gpu=1 t=1 deep=0 since=1010 n0=5 v0=241.1 n1=2 v1=37.8 n2=6 v2=263.2 n3=5 v3=340.3 n4=4 v4=149.3 n5=4 v5=412.3 n6=5 v6=209.8 n7=4 v7=101.1 n8=3 v8=205.4 n9=3 v9=210.4 n10=5 v10=22.7 n11=5 v11=283.8 n12=7 v12=379.0 n13=4 v13=39.5 n14=2 v14=10.6
+ds4 dec17 gpu=3 t=1 deep=0 since=2217 n0=4 v0=17.6 n1=2 v1=37.0 n2=1 v2=41.8 n3=3 v3=206.6 n4=3 v4=156.5 n5=5 v5=514.6 n6=0 v6=0.0 n7=6 v7=153.6 n8=5 v8=342.9 n9=5 v9=332.3 n10=8 v10=34.9 n11=7 v11=387.0 n12=6 v12=217.8 n13=8 v13=79.0 n14=1 v14=4.2
+ds4 dec17 gpu=0 t=1 deep=0 since=459 n0=4 v0=17.4 n1=2 v1=37.6 n2=5 v2=240.5 n3=5 v3=340.0 n4=6 v4=208.3 n5=5 v5=515.0 n6=3 v6=125.1 n7=5 v7=129.0 n8=5 v8=340.5 n9=3 v9=206.2 n10=4 v10=17.1 n11=7 v11=389.0 n12=3 v12=26.1 n13=4 v13=39.2 n14=3 v14=12.8
+ds4 dec17 gpu=2 t=1 deep=0 since=1601 n0=6 v0=25.9 n1=3 v1=56.5 n2=3 v2=128.3 n3=7 v3=477.8 n4=6 v4=441.3 n5=3 v5=308.8 n6=3 v6=127.5 n7=4 v7=99.8 n8=6 v8=411.5 n9=3 v9=208.6 n10=5 v10=23.0 n11=7 v11=397.9 n12=5 v12=49.1 n13=2 v13=19.7 n14=1 v14=4.2
+ds4 lane17 window=1 calls=512 one=562 pair=0 larger=0 picks=562 ms=197.151 high=1.126
+ds4 dec17 gpu=0 t=1 deep=0 since=475 n0=5 v0=29.9 n1=4 v1=75.0 n2=2 v2=86.9 n3=5 v3=343.4 n4=2 v4=81.0 n5=4 v5=416.0 n6=3 v6=128.2 n7=7 v7=171.7 n8=5 v8=338.7 n9=3 v9=209.3 n10=2 v10=8.6 n11=5 v11=284.6 n12=6 v12=254.9 n13=4 v13=39.7 n14=7 v14=31.2
+ds4 dec17 gpu=1 t=1 deep=0 since=1020 n0=6 v0=26.6 n1=4 v1=74.6 n2=2 v2=85.9 n3=4 v3=273.9 n4=5 v4=239.8 n5=5 v5=511.5 n6=4 v6=168.8 n7=4 v7=100.8 n8=4 v8=277.8 n9=1 v9=73.9 n10=3 v10=14.6 n11=8 v11=454.6 n12=3 v12=25.6 n13=7 v13=67.7 n14=4 v14=17.8
+ds4 dec17 gpu=0 t=1 deep=0 since=423 n0=5 v0=21.1 n1=3 v1=55.8 n2=4 v2=196.8 n3=4 v3=300.5 n4=4 v4=177.1 n5=8 v5=822.1 n6=2 v6=84.5 n7=9 v7=222.1 n8=4 v8=277.8 n9=4 v9=282.9 n10=6 v10=29.4 n11=4 v11=226.7 n12=1 v12=8.8 n13=2 v13=19.4 n14=4 v14=17.1
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=192.328 high=0.782
+ds4 dec17 gpu=0 t=1 deep=0 since=416 n0=3 v0=14.6 n1=2 v1=36.2 n2=1 v2=43.2 n3=3 v3=211.2 n4=5 v4=231.2 n5=4 v5=412.5 n6=6 v6=253.4 n7=9 v7=225.6 n8=4 v8=275.8 n9=3 v9=202.9 n10=7 v10=30.2 n11=6 v11=332.3 n12=4 v12=199.4 n13=3 v13=28.8 n14=4 v14=17.3
+ds4 dec17 gpu=1 t=1 deep=0 since=997 n0=2 v0=10.9 n1=2 v1=37.0 n2=7 v2=324.5 n3=1 v3=68.2 n4=3 v4=134.4 n5=6 v5=618.1 n6=4 v6=168.0 n7=9 v7=231.0 n8=3 v8=207.0 n9=5 v9=315.0 n10=4 v10=18.1 n11=2 v11=108.0 n12=5 v12=182.4 n13=6 v13=57.0 n14=5 v14=22.1
+ds4 dec17 gpu=2 t=1 deep=0 since=1643 n0=4 v0=17.3 n1=1 v1=18.9 n2=5 v2=232.3 n3=3 v3=207.4 n4=6 v4=386.4 n5=5 v5=514.9 n6=4 v6=167.0 n7=12 v7=301.1 n8=3 v8=202.1 n9=2 v9=149.1 n10=2 v10=9.0 n11=5 v11=285.3 n12=2 v12=17.1 n13=5 v13=50.7 n14=5 v14=23.8
+ds4 dec17 gpu=0 t=1 deep=0 since=464 n0=6 v0=463.2 n1=4 v1=78.1 n2=7 v2=345.9 n3=3 v3=204.3 n4=2 v4=149.1 n5=3 v5=310.6 n6=4 v6=169.1 n7=5 v7=124.5 n8=5 v8=338.1 n9=3 v9=208.5 n10=6 v10=28.8 n11=4 v11=230.6 n12=5 v12=245.8 n13=4 v13=40.0 n14=3 v14=13.0
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=192.345 high=1.027
+ds4 dec17 gpu=0 t=1 deep=0 since=440 n0=6 v0=25.4 n1=6 v1=116.3 n2=4 v2=365.8 n3=3 v3=205.3 n4=8 v4=768.6 n5=3 v5=307.2 n6=2 v6=84.5 n7=5 v7=124.5 n8=2 v8=139.0 n9=2 v9=119.5 n10=5 v10=23.2 n11=5 v11=284.5 n12=5 v12=43.0 n13=2 v13=21.3 n14=6 v14=30.1
+ds4 dec17 gpu=3 t=1 deep=0 since=2277 n0=1 v0=4.3 n1=4 v1=76.8 n2=5 v2=214.9 n3=3 v3=204.3 n4=3 v4=160.8 n5=7 v5=716.8 n6=4 v6=169.4 n7=6 v7=149.4 n8=7 v8=478.7 n9=5 v9=340.6 n10=2 v10=8.5 n11=6 v11=339.2 n12=4 v12=375.4 n13=2 v13=21.3 n14=5 v14=21.6
+ds4 dec17 gpu=0 t=1 deep=0 since=488 n0=6 v0=27.4 n1=6 v1=113.8 n2=5 v2=211.7 n3=6 v3=499.8 n4=2 v4=149.0 n5=5 v5=517.0 n6=3 v6=125.3 n7=5 v7=124.3 n8=3 v8=205.8 n9=1 v9=71.4 n10=2 v10=8.8 n11=3 v11=161.1 n12=2 v12=17.3 n13=8 v13=79.2 n14=7 v14=31.8
+ds4 dec17 gpu=1 t=1 deep=0 since=1018 n0=4 v0=18.9 n1=6 v1=114.6 n2=6 v2=308.3 n3=3 v3=206.1 n4=6 v4=313.9 n5=1 v5=102.1 n6=3 v6=125.9 n7=7 v7=177.8 n8=3 v8=205.3 n9=0 v9=0.0 n10=6 v10=26.1 n11=3 v11=172.5 n12=5 v12=46.9 n13=4 v13=38.4 n14=7 v14=29.9
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=192.694 high=0.976
+ds4 dec17 gpu=0 t=1 deep=0 since=442 n0=5 v0=21.8 n1=4 v1=77.0 n2=5 v2=252.2 n3=3 v3=207.2 n4=3 v4=116.5 n5=4 v5=413.6 n6=2 v6=84.0 n7=7 v7=173.0 n8=5 v8=344.2 n9=9 v9=611.5 n10=5 v10=23.4 n11=2 v11=113.9 n12=4 v12=37.3 n13=4 v13=39.7 n14=2 v14=8.6
+ds4 dec17 gpu=2 t=1 deep=0 since=1609 n0=9 v0=38.7 n1=5 v1=93.4 n2=5 v2=276.5 n3=4 v3=273.0 n4=3 v4=297.6 n5=7 v5=721.8 n6=3 v6=126.2 n7=6 v7=149.8 n8=2 v8=137.8 n9=5 v9=306.9 n10=3 v10=13.0 n11=4 v11=229.4 n12=4 v12=34.7 n13=3 v13=29.4 n14=1 v14=4.3
+ds4 dec17 gpu=0 t=1 deep=0 since=466 n0=4 v0=454.6 n1=3 v1=54.6 n2=3 v2=154.9 n3=5 v3=345.9 n4=4 v4=195.8 n5=2 v5=206.6 n6=2 v6=88.8 n7=5 v7=125.8 n8=6 v8=414.9 n9=5 v9=338.9 n10=3 v10=13.0 n11=3 v11=146.7 n12=4 v12=245.8 n13=5 v13=51.7 n14=10 v14=43.5
+ds4 lane17 window=1 calls=512 one=585 pair=0 larger=0 picks=585 ms=202.132 high=0.983
+ds4 dec17 gpu=1 t=1 deep=0 since=1027 n0=4 v0=17.0 n1=3 v1=56.3 n2=8 v2=371.0 n3=2 v3=139.0 n4=2 v4=90.1 n5=2 v5=205.3 n6=3 v6=129.6 n7=5 v7=125.1 n8=8 v8=549.3 n9=7 v9=498.9 n10=3 v10=13.0 n11=3 v11=171.2 n12=6 v12=54.4 n13=5 v13=49.8 n14=3 v14=16.5
+ds4 dec17 gpu=0 t=1 deep=0 since=497 n0=6 v0=256.3 n1=3 v1=56.3 n2=9 v2=445.1 n3=10 v3=701.0 n4=4 v4=169.6 n5=2 v5=204.8 n6=4 v6=171.5 n7=1 v7=24.5 n8=5 v8=338.6 n9=4 v9=277.4 n10=3 v10=14.1 n11=2 v11=105.9 n12=3 v12=28.8 n13=4 v13=40.8 n14=4 v14=17.6
+ds4 dec17 gpu=3 t=1 deep=0 since=2247 n0=6 v0=28.0 n1=6 v1=113.9 n2=8 v2=341.3 n3=4 v3=270.4 n4=5 v4=244.3 n5=2 v5=205.4 n6=2 v6=87.2 n7=2 v7=51.0 n8=2 v8=137.0 n9=6 v9=423.7 n10=3 v10=14.6 n11=3 v11=169.6 n12=2 v12=417.6 n13=9 v13=91.2 n14=4 v14=17.1
+ds4 dec17 gpu=0 t=1 deep=0 since=486 n0=6 v0=244.0 n1=5 v1=95.5 n2=2 v2=120.6 n3=6 v3=411.0 n4=6 v4=258.1 n5=3 v5=310.4 n6=4 v6=168.0 n7=2 v7=48.8 n8=4 v8=271.5 n9=2 v9=138.4 n10=5 v10=23.0 n11=6 v11=330.7 n12=4 v12=34.6 n13=4 v13=38.1 n14=5 v14=21.6
+ds4 lane17 window=1 calls=512 one=559 pair=0 larger=0 picks=559 ms=196.787 high=1.203
+ds4 dec17 gpu=1 t=1 deep=0 since=978 n0=6 v0=245.1 n1=7 v1=130.7 n2=3 v2=133.8 n3=7 v3=481.1 n4=6 v4=215.4 n5=3 v5=314.2 n6=6 v6=253.4 n7=3 v7=73.9 n8=5 v8=340.5 n9=1 v9=68.5 n10=3 v10=12.8 n11=3 v11=171.2 n12=3 v12=26.2 n13=5 v13=48.3 n14=3 v14=13.3
+ds4 dec17 gpu=2 t=1 deep=0 since=1659 n0=5 v0=22.4 n1=3 v1=56.0 n2=2 v2=106.1 n3=5 v3=346.2 n4=6 v4=345.9 n5=5 v5=522.6 n6=8 v6=337.3 n7=0 v7=0.0 n8=2 v8=137.8 n9=4 v9=291.7 n10=3 v10=13.8 n11=5 v11=269.4 n12=5 v12=44.5 n13=5 v13=50.6 n14=6 v14=26.2
+ds4 dec17 gpu=0 t=1 deep=0 since=421 n0=2 v0=263.8 n1=9 v1=171.8 n2=4 v2=171.0 n3=4 v3=279.4 n4=3 v4=108.5 n5=8 v5=822.4 n6=8 v6=359.7 n7=2 v7=49.4 n8=3 v8=207.7 n9=3 v9=199.5 n10=2 v10=8.8 n11=3 v11=168.8 n12=3 v12=613.8 n13=6 v13=61.1 n14=4 v14=17.4
+ds4 dec17 gpu=0 t=1 deep=0 since=460 n0=5 v0=161.0 n1=3 v1=56.5 n2=3 v2=155.5 n3=6 v3=411.8 n4=3 v4=149.1 n5=2 v5=209.3 n6=3 v6=130.2 n7=3 v7=74.1 n8=4 v8=272.2 n9=7 v9=487.4 n10=7 v10=30.7 n11=8 v11=443.5 n12=5 v12=188.0 n13=4 v13=38.2 n14=1 v14=4.3
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=195.127 high=1.027
+ds4 dec17 gpu=1 t=1 deep=0 since=971 n0=6 v0=245.8 n1=4 v1=75.0 n2=0 v2=0.0 n3=5 v3=341.4 n4=2 v4=76.0 n5=7 v5=714.9 n6=6 v6=255.2 n7=4 v7=102.1 n8=4 v8=271.0 n9=5 v9=405.9 n10=5 v10=21.6 n11=6 v11=341.6 n12=3 v12=26.6 n13=3 v13=28.8 n14=4 v14=17.4
+ds4 dec17 gpu=0 t=1 deep=0 since=502 n0=6 v0=245.1 n1=3 v1=56.0 n2=2 v2=110.7 n3=3 v3=204.5 n4=1 v4=41.8 n5=1 v5=105.0 n6=2 v6=83.0 n7=9 v7=223.8 n8=7 v8=479.8 n9=9 v9=715.8 n10=1 v10=4.3 n11=1 v11=55.8 n12=4 v12=224.6 n13=6 v13=59.2 n14=9 v14=39.4
+ds4 dec17 gpu=0 t=1 deep=0 since=467 n0=3 v0=13.1 n1=4 v1=75.0 n2=6 v2=258.4 n3=1 v3=68.3 n4=6 v4=345.4 n5=4 v5=416.0 n6=4 v6=168.8 n7=6 v7=147.0 n8=3 v8=201.6 n9=4 v9=277.0 n10=7 v10=30.7 n11=3 v11=170.1 n12=5 v12=233.0 n13=4 v13=40.0 n14=4 v14=18.1
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=190.829 high=1.031
+ds4 dec17 gpu=2 t=1 deep=0 since=1649 n0=0 v0=0.0 n1=1 v1=18.7 n2=5 v2=214.4 n3=4 v3=271.8 n4=5 v4=321.1 n5=4 v5=410.1 n6=1 v6=41.6 n7=6 v7=151.5 n8=3 v8=203.7 n9=8 v9=552.8 n10=6 v10=26.7 n11=5 v11=287.8 n12=6 v12=452.8 n13=3 v13=28.6 n14=7 v14=30.4
+ds4 dec17 gpu=1 t=1 deep=0 since=1037 n0=2 v0=229.8 n1=2 v1=37.4 n2=3 v2=130.9 n3=5 v3=341.1 n4=4 v4=184.8 n5=5 v5=517.0 n6=3 v6=127.0 n7=3 v7=74.6 n8=6 v8=410.7 n9=10 v9=712.8 n10=2 v10=8.8 n11=6 v11=333.1 n12=5 v12=47.7 n13=2 v13=20.3 n14=6 v14=26.1
+ds4 dec17 gpu=3 t=1 deep=0 since=2289 n0=3 v0=13.0 n1=5 v1=93.8 n2=2 v2=85.9 n3=3 v3=205.9 n4=1 v4=43.2 n5=7 v5=729.4 n6=6 v6=252.6 n7=5 v7=127.8 n8=4 v8=270.9 n9=6 v9=472.6 n10=3 v10=13.0 n11=8 v11=445.3 n12=2 v12=17.3 n13=3 v13=29.1 n14=6 v14=25.6
+ds4 dec17 gpu=0 t=1 deep=0 since=483 n0=6 v0=27.5 n1=3 v1=89.6 n2=1 v2=68.8 n3=6 v3=478.7 n4=5 v4=384.6 n5=6 v5=621.9 n6=1 v6=42.9 n7=4 v7=98.9 n8=2 v8=136.5 n9=6 v9=417.1 n10=2 v10=9.0 n11=6 v11=342.7 n12=2 v12=17.4 n13=5 v13=51.5 n14=9 v14=38.9
+ds4 dec17 gpu=0 t=1 deep=0 since=459 n0=6 v0=246.6 n1=3 v1=58.2 n2=2 v2=89.4 n3=2 v3=136.2 n4=4 v4=272.0 n5=2 v5=206.7 n6=7 v6=295.2 n7=3 v7=72.2 n8=7 v8=482.9 n9=4 v9=274.9 n10=3 v10=14.4 n11=5 v11=268.3 n12=4 v12=321.0 n13=6 v13=61.3 n14=6 v14=27.2
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=192.732 high=0.985
+ds4 dec17 gpu=1 t=1 deep=0 since=1072 n0=5 v0=240.6 n1=3 v1=56.5 n2=0 v2=0.0 n3=6 v3=409.3 n4=8 v4=389.6 n5=3 v5=310.1 n6=1 v6=42.9 n7=7 v7=178.6 n8=6 v8=415.0 n9=7 v9=489.1 n10=1 v10=4.3 n11=2 v11=106.6 n12=3 v12=768.0 n13=3 v13=28.5 n14=9 v14=39.2
+ds4 dec17 gpu=0 t=1 deep=0 since=470 n0=4 v0=17.8 n1=4 v1=83.4 n2=2 v2=131.0 n3=7 v3=514.7 n4=6 v4=266.2 n5=4 v5=410.1 n6=1 v6=42.1 n7=9 v7=221.9 n8=3 v8=205.4 n9=3 v9=205.3 n10=4 v10=17.4 n11=3 v11=168.8 n12=4 v12=362.7 n13=3 v13=29.8 n14=7 v14=30.9
+ds4 dec17 gpu=0 t=1 deep=0 since=395 n0=2 v0=499.5 n1=5 v1=94.7 n2=3 v2=129.8 n3=5 v3=345.0 n4=9 v4=372.6 n5=6 v5=625.1 n6=5 v6=210.7 n7=8 v7=197.0 n8=4 v8=270.7 n9=5 v9=348.2 n10=4 v10=17.8 n11=2 v11=105.3 n12=1 v12=8.8 n13=3 v13=29.9 n14=2 v14=8.6
+ds4 dec17 gpu=2 t=1 deep=0 since=1612 n0=3 v0=13.0 n1=5 v1=95.7 n2=2 v2=85.0 n3=3 v3=207.4 n4=6 v4=327.7 n5=5 v5=517.4 n6=6 v6=254.4 n7=2 v7=49.3 n8=5 v8=340.0 n9=3 v9=200.3 n10=3 v10=13.3 n11=2 v11=115.0 n12=5 v12=45.4 n13=3 v13=29.0 n14=11 v14=49.3
+ds4 lane17 window=1 calls=512 one=561 pair=0 larger=0 picks=561 ms=195.166 high=0.966
+ds4 dec17 gpu=0 t=1 deep=0 since=482 n0=4 v0=17.1 n1=5 v1=187.5 n2=6 v2=282.1 n3=4 v3=276.3 n4=7 v4=627.0 n5=1 v5=102.2 n6=1 v6=43.0 n7=4 v7=100.3 n8=3 v8=201.3 n9=5 v9=337.1 n10=6 v10=27.8 n11=4 v11=230.2 n12=6 v12=389.4 n13=4 v13=41.3 n14=4 v14=18.7
+ds4 dec17 gpu=1 t=1 deep=0 since=979 n0=3 v0=13.1 n1=6 v1=113.4 n2=2 v2=111.7 n3=8 v3=554.4 n4=10 v4=468.8 n5=3 v5=310.9 n6=3 v6=126.2 n7=5 v7=123.5 n8=4 v8=273.9 n9=2 v9=127.8 n10=5 v10=21.6 n11=4 v11=229.3 n12=3 v12=26.2 n13=4 v13=38.9 n14=2 v14=8.6
+ds4 dec17 gpu=3 t=1 deep=0 since=2165 n0=8 v0=34.4 n1=5 v1=95.2 n2=5 v2=215.8 n3=6 v3=413.0 n4=1 v4=56.5 n5=4 v5=414.2 n6=7 v6=299.8 n7=6 v7=153.8 n8=2 v8=141.1 n9=1 v9=50.9 n10=1 v10=4.3 n11=1 v11=47.4 n12=3 v12=352.5 n13=7 v13=68.3 n14=7 v14=30.1
+ds4 dec17 gpu=0 t=2 deep=0 since=552 n0=4 v0=563.7 n1=3 v1=63.7 n2=4 v2=170.7 n3=6 v3=430.7 n4=3 v4=183.4 n5=3 v5=341.9 n6=12 v6=493.1 n7=2 v7=57.4 n8=4 v8=296.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=9 v11=2013.3 n12=4 v12=307.2 n13=4 v13=39.7 n14=6 v14=26.6
+ds4 lane17 window=2 calls=512 one=546 pair=36 larger=0 picks=618 ms=201.348 high=1.532
+ds4 dec17 gpu=1 t=2 deep=0 since=1153 n0=3 v0=285.8 n1=1 v1=20.5 n2=3 v2=126.6 n3=9 v3=639.4 n4=5 v4=253.1 n5=2 v5=227.7 n6=7 v6=286.7 n7=3 v7=90.2 n8=6 v8=440.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1418.2 n12=6 v12=55.0 n13=5 v13=53.0 n14=7 v14=29.6
+ds4 dec17 gpu=0 t=2 deep=0 since=520 n0=6 v0=29.1 n1=6 v1=126.6 n2=3 v2=128.5 n3=8 v3=575.4 n4=8 v4=423.2 n5=7 v5=797.3 n6=4 v6=165.6 n7=4 v7=112.3 n8=6 v8=437.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=425.6 n12=2 v12=18.9 n13=2 v13=19.7 n14=6 v14=26.2
+ds4 lane17 window=2 calls=512 one=584 pair=6 larger=0 picks=596 ms=197.966 high=1.092
+ds4 dec17 gpu=2 t=2 deep=0 since=1792 n0=5 v0=22.7 n1=5 v1=102.2 n2=4 v2=170.2 n3=9 v3=643.7 n4=8 v4=563.4 n5=2 v5=227.8 n6=5 v6=202.9 n7=2 v7=54.9 n8=6 v8=445.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1336.3 n12=3 v12=299.7 n13=3 v13=31.2 n14=6 v14=25.4
+ds4 lane17 window=2 calls=512 one=612 pair=1 larger=0 picks=614 ms=212.834 high=1.131
+ds4 dec17 gpu=0 t=2 deep=0 since=512 n0=9 v0=327.4 n1=8 v1=167.8 n2=4 v2=208.0 n3=4 v3=288.2 n4=7 v4=321.1 n5=5 v5=571.2 n6=6 v6=245.8 n7=2 v7=55.8 n8=4 v8=297.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=673.8 n12=5 v12=45.1 n13=5 v13=51.5 n14=2 v14=10.2
+ds4 dec17 gpu=1 t=2 deep=0 since=1074 n0=6 v0=26.9 n1=7 v1=142.6 n2=5 v2=244.8 n3=8 v3=573.3 n4=7 v4=440.6 n5=6 v5=684.3 n6=4 v6=162.4 n7=4 v7=114.4 n8=4 v8=293.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1165.0 n12=2 v12=17.8 n13=3 v13=29.8 n14=3 v14=13.1
+ds4 dec17 gpu=3 t=2 deep=0 since=2333 n0=3 v0=12.8 n1=5 v1=103.0 n2=6 v2=251.4 n3=5 v3=357.8 n4=7 v4=446.2 n5=7 v5=796.8 n6=6 v6=248.2 n7=2 v7=54.6 n8=4 v8=295.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1337.6 n12=4 v12=662.4 n13=4 v13=44.0 n14=5 v14=22.6
+ds4 lane17 window=2 calls=512 one=603 pair=1 larger=0 picks=605 ms=197.952 high=1.072
+ds4 dec17 gpu=0 t=2 deep=0 since=507 n0=4 v0=17.4 n1=7 v1=301.1 n2=4 v2=298.7 n3=9 v3=646.7 n4=2 v4=118.1 n5=5 v5=574.7 n6=5 v6=201.9 n7=4 v7=123.7 n8=10 v8=748.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1258.1 n12=3 v12=514.2 n13=3 v13=32.5 n14=3 v14=13.1
+ds4 lane17 window=2 calls=512 one=595 pair=3 larger=0 picks=601 ms=206.848 high=1.108
+ds4 dec17 gpu=0 t=2 deep=0 since=480 n0=1 v0=4.5 n1=5 v1=103.2 n2=8 v2=345.8 n3=6 v3=429.9 n4=4 v4=361.1 n5=3 v5=345.3 n6=5 v6=203.8 n7=4 v7=120.2 n8=2 v8=147.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1701.9 n12=5 v12=489.1 n13=10 v13=103.0 n14=4 v14=18.9
+ds4 dec17 gpu=1 t=2 deep=0 since=1074 n0=3 v0=13.0 n1=9 v1=183.2 n2=8 v2=344.2 n3=5 v3=360.0 n4=1 v4=67.0 n5=4 v5=462.1 n6=3 v6=122.4 n7=4 v7=112.2 n8=4 v8=296.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=9 v11=2101.0 n12=5 v12=504.8 n13=6 v13=62.4 n14=3 v14=13.3
+ds4 lane17 window=2 calls=512 one=574 pair=1 larger=0 picks=576 ms=200.271 high=1.172
+ds4 dec17 gpu=2 t=2 deep=0 since=1749 n0=4 v0=17.1 n1=8 v1=164.2 n2=4 v2=171.4 n3=8 v3=577.9 n4=3 v4=265.4 n5=6 v5=687.8 n6=5 v6=203.2 n7=2 v7=59.4 n8=7 v8=525.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=895.4 n12=4 v12=1225.0 n13=7 v13=72.6 n14=2 v14=9.0
+ds4 dec17 gpu=0 t=2 deep=0 since=542 n0=3 v0=14.4 n1=4 v1=84.6 n2=7 v2=370.6 n3=3 v3=217.4 n4=2 v4=118.2 n5=7 v5=792.2 n6=7 v6=283.4 n7=6 v7=163.0 n8=3 v8=221.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1485.4 n12=4 v12=120.2 n13=5 v13=52.5 n14=7 v14=34.2
+ds4 lane17 window=2 calls=512 one=582 pair=1 larger=0 picks=584 ms=193.040 high=1.123
+ds4 dec17 gpu=0 t=2 deep=0 since=542 n0=4 v0=299.5 n1=7 v1=146.7 n2=2 v2=117.9 n3=4 v3=288.5 n4=7 v4=539.5 n5=5 v5=566.6 n6=7 v6=286.4 n7=3 v7=86.4 n8=3 v8=220.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=484.8 n12=3 v12=26.9 n13=8 v13=82.1 n14=9 v14=41.1
+ds4 lane17 window=2 calls=512 one=604 pair=3 larger=0 picks=610 ms=208.998 high=1.297
+ds4 dec17 gpu=1 t=2 deep=0 since=1162 n0=3 v0=290.9 n1=8 v1=164.5 n2=6 v2=260.3 n3=5 v3=359.4 n4=4 v4=293.8 n5=4 v5=459.0 n6=3 v6=121.8 n7=4 v7=108.2 n8=1 v8=74.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=487.0 n12=3 v12=92.3 n13=9 v13=93.3 n14=12 v14=55.4
+ds4 dec17 gpu=3 t=2 deep=0 since=2353 n0=3 v0=13.4 n1=4 v1=81.8 n2=2 v2=86.1 n3=7 v3=502.1 n4=2 v4=166.6 n5=8 v5=912.8 n6=6 v6=246.6 n7=3 v7=88.8 n8=6 v8=444.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1630.9 n12=3 v12=428.6 n13=8 v13=84.8 n14=5 v14=23.2
+ds4 dec17 gpu=0 t=2 deep=0 since=540 n0=5 v0=334.6 n1=6 v1=121.8 n2=4 v2=212.2 n3=5 v3=366.1 n4=8 v4=526.7 n5=7 v5=814.9 n6=5 v6=204.6 n7=3 v7=84.5 n8=2 v8=149.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=733.8 n12=4 v12=467.7 n13=7 v13=74.1 n14=5 v14=22.1
+ds4 lane17 window=2 calls=512 one=611 pair=0 larger=0 picks=611 ms=188.507 high=1.107
+ds4 lane17 window=2 calls=512 one=682 pair=0 larger=0 picks=682 ms=193.064 high=1.040
+ds4 dec17 gpu=0 t=2 deep=0 since=480 n0=7 v0=32.2 n1=6 v1=123.2 n2=2 v2=86.2 n3=5 v3=363.4 n4=6 v4=410.7 n5=4 v5=453.4 n6=3 v6=186.4 n7=7 v7=197.6 n8=7 v8=528.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=696.0 n12=6 v12=100.5 n13=6 v13=62.1 n14=2 v14=8.5
+ds4 dec17 gpu=2 t=2 deep=0 since=1809 n0=3 v0=14.1 n1=5 v1=102.4 n2=3 v2=126.4 n3=8 v3=582.9 n4=6 v4=644.3 n5=8 v5=916.3 n6=7 v6=287.7 n7=6 v7=167.0 n8=2 v8=149.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=723.2 n12=5 v12=350.9 n13=6 v13=64.6 n14=2 v14=10.1
+ds4 lane17 window=2 calls=512 one=701 pair=0 larger=0 picks=701 ms=195.358 high=1.221
+ds4 dec17 gpu=1 t=2 deep=0 since=1063 n0=5 v0=294.9 n1=5 v1=107.7 n2=0 v2=0.0 n3=6 v3=440.6 n4=8 v4=606.4 n5=4 v5=456.2 n6=8 v6=320.0 n7=6 v7=180.6 n8=5 v8=371.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=1039.8 n12=5 v12=837.8 n13=6 v13=60.5 n14=2 v14=9.8
+ds4 dec17 gpu=0 t=2 deep=0 since=539 n0=3 v0=286.6 n1=2 v1=41.0 n2=5 v2=252.8 n3=6 v3=437.1 n4=5 v4=344.5 n5=1 v5=115.5 n6=9 v6=386.9 n7=9 v7=255.2 n8=2 v8=148.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1675.8 n12=4 v12=1681.3 n13=7 v13=72.3 n14=4 v14=18.7
+ds4 lane17 window=2 calls=512 one=596 pair=23 larger=0 picks=642 ms=196.861 high=1.926
+ds4 dec17 gpu=0 t=2 deep=0 since=588 n0=7 v0=30.4 n1=3 v1=61.6 n2=4 v2=346.7 n3=4 v3=287.4 n4=7 v4=450.2 n5=5 v5=572.8 n6=8 v6=327.5 n7=6 v7=161.9 n8=3 v8=227.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=1 v11=345.9 n12=6 v12=53.8 n13=6 v13=61.8 n14=4 v14=19.2
+ds4 lane17 window=2 calls=512 one=548 pair=32 larger=0 picks=612 ms=198.693 high=1.288
+ds4 dec17 gpu=1 t=2 deep=0 since=1182 n0=7 v0=302.1 n1=5 v1=103.2 n2=8 v2=381.3 n3=6 v3=432.5 n4=5 v4=261.4 n5=6 v5=682.9 n6=6 v6=240.6 n7=5 v7=139.2 n8=2 v8=149.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=679.5 n12=4 v12=35.5 n13=4 v13=41.8 n14=3 v14=13.0
+ds4 dec17 gpu=0 t=2 deep=0 since=602 n0=13 v0=1146.9 n1=5 v1=104.2 n2=6 v2=295.2 n3=6 v3=430.6 n4=5 v4=246.1 n5=3 v5=339.2 n6=5 v6=203.2 n7=2 v7=54.1 n8=1 v8=74.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=967.7 n12=4 v12=602.9 n13=4 v13=47.7 n14=6 v14=26.7
+ds4 lane17 window=2 calls=512 one=598 pair=2 larger=0 picks=602 ms=200.767 high=1.268
+ds4 dec17 gpu=3 t=2 deep=0 since=2410 n0=6 v0=26.9 n1=2 v1=41.8 n2=6 v2=261.1 n3=8 v3=587.4 n4=6 v4=413.3 n5=4 v5=453.1 n6=4 v6=164.0 n7=5 v7=137.6 n8=7 v8=513.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1285.6 n12=4 v12=409.6 n13=1 v13=10.4 n14=6 v14=25.9
+ds4 dec17 gpu=2 t=2 deep=0 since=1834 n0=8 v0=33.9 n1=4 v1=84.6 n2=5 v2=242.4 n3=5 v3=364.2 n4=6 v4=469.1 n5=4 v5=462.4 n6=9 v6=366.9 n7=5 v7=140.8 n8=2 v8=150.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=967.8 n12=3 v12=34.2 n13=5 v13=56.8 n14=4 v14=18.4
+ds4 lane17 window=2 calls=512 one=590 pair=1 larger=0 picks=592 ms=203.090 high=1.064
+ds4 dec17 gpu=0 t=2 deep=0 since=490 n0=5 v0=328.2 n1=3 v1=317.0 n2=1 v2=41.8 n3=10 v3=724.0 n4=2 v4=114.2 n5=8 v5=916.5 n6=5 v6=205.8 n7=8 v7=235.4 n8=5 v8=373.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=692.0 n12=3 v12=57.6 n13=6 v13=65.9 n14=5 v14=24.6
+ds4 dec17 gpu=1 t=2 deep=0 since=1104 n0=7 v0=33.6 n1=3 v1=60.2 n2=3 v2=127.2 n3=4 v3=286.2 n4=4 v4=242.7 n5=5 v5=569.6 n6=7 v6=286.2 n7=10 v7=278.7 n8=5 v8=373.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=444.6 n12=6 v12=677.4 n13=5 v13=52.5 n14=3 v14=13.0
+ds4 lane17 window=2 calls=512 one=599 pair=4 larger=0 picks=607 ms=208.912 high=1.107
+ds4 dec17 gpu=0 t=2 deep=0 since=530 n0=6 v0=439.2 n1=3 v1=63.0 n2=1 v2=41.9 n3=2 v3=146.2 n4=7 v4=476.5 n5=7 v5=792.0 n6=3 v6=121.6 n7=6 v7=163.2 n8=7 v8=518.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1804.0 n12=6 v12=992.5 n13=3 v13=29.6 n14=5 v14=22.1
+ds4 lane17 window=2 calls=512 one=580 pair=3 larger=0 picks=586 ms=203.800 high=1.070
+ds4 dec17 gpu=0 t=2 deep=0 since=508 n0=4 v0=289.1 n1=6 v1=121.0 n2=3 v2=201.1 n3=8 v3=573.9 n4=5 v4=317.6 n5=2 v5=230.1 n6=4 v6=162.7 n7=9 v7=256.6 n8=6 v8=441.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=701.4 n12=4 v12=189.9 n13=6 v13=64.2 n14=4 v14=17.9
+ds4 lane17 window=2 calls=512 one=573 pair=2 larger=0 picks=577 ms=200.657 high=1.029
+ds4 dec17 gpu=2 t=2 deep=0 since=1730 n0=5 v0=21.9 n1=4 v1=80.6 n2=5 v2=267.7 n3=7 v3=506.9 n4=2 v4=145.3 n5=5 v5=570.9 n6=5 v6=202.7 n7=5 v7=138.4 n8=9 v8=665.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=731.0 n12=2 v12=72.0 n13=7 v13=75.0 n14=5 v14=24.0
+ds4 dec17 gpu=1 t=2 deep=0 since=1102 n0=3 v0=13.0 n1=4 v1=81.9 n2=3 v2=166.9 n3=4 v3=288.0 n4=4 v4=274.9 n5=6 v5=681.6 n6=5 v6=203.4 n7=8 v7=217.3 n8=5 v8=370.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=680.8 n12=4 v12=632.0 n13=9 v13=93.1 n14=6 v14=28.3
+ds4 dec17 gpu=0 t=2 deep=0 since=550 n0=4 v0=19.2 n1=5 v1=101.0 n2=7 v2=1773.8 n3=4 v3=1105.8 n4=8 v4=548.5 n5=1 v5=114.7 n6=1 v6=40.6 n7=5 v7=146.1 n8=7 v8=517.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=706.4 n12=4 v12=608.5 n13=11 v13=113.8 n14=4 v14=17.6
+ds4 lane17 window=2 calls=512 one=593 pair=0 larger=0 picks=593 ms=204.358 high=1.058
+ds4 dec17 gpu=3 t=2 deep=0 since=2345 n0=8 v0=34.1 n1=3 v1=61.6 n2=5 v2=210.4 n3=4 v3=286.9 n4=4 v4=291.5 n5=3 v5=341.4 n6=4 v6=161.4 n7=4 v7=109.8 n8=7 v8=522.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1681.8 n12=2 v12=19.2 n13=8 v13=84.3 n14=5 v14=22.7
+ds4 dec17 gpu=0 t=2 deep=0 since=491 n0=10 v0=48.2 n1=3 v1=61.0 n2=4 v2=205.1 n3=4 v3=287.4 n4=3 v4=174.9 n5=5 v5=573.4 n6=3 v6=120.6 n7=6 v7=169.3 n8=8 v8=583.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1490.4 n12=2 v12=18.4 n13=6 v13=62.2 n14=4 v14=18.4
+ds4 lane17 window=2 calls=512 one=620 pair=2 larger=0 picks=624 ms=205.126 high=1.174
+ds4 dec17 gpu=1 t=2 deep=0 since=1078 n0=9 v0=40.3 n1=4 v1=81.6 n2=7 v2=342.9 n3=3 v3=215.8 n4=7 v4=494.6 n5=6 v5=684.2 n6=3 v6=121.8 n7=4 v7=112.6 n8=4 v8=297.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1093.3 n12=5 v12=928.0 n13=4 v13=44.0 n14=3 v14=12.8
+ds4 dec17 gpu=0 t=2 deep=0 since=596 n0=9 v0=859.8 n1=6 v1=126.4 n2=8 v2=797.9 n3=2 v3=145.3 n4=4 v4=233.4 n5=11 v5=1257.1 n6=1 v6=41.0 n7=1 v7=26.6 n8=2 v8=150.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1850.1 n12=4 v12=35.0 n13=5 v13=51.7 n14=3 v14=13.6
+ds4 lane17 window=2 calls=512 one=656 pair=0 larger=0 picks=656 ms=210.092 high=1.366
+ds4 lane17 window=2 calls=512 one=691 pair=4 larger=0 picks=699 ms=197.158 high=1.357
+ds4 dec17 gpu=2 t=2 deep=0 since=1703 n0=9 v0=39.0 n1=5 v1=104.0 n2=5 v2=246.9 n3=4 v3=294.9 n4=5 v4=550.1 n5=10 v5=1141.1 n6=1 v6=40.6 n7=6 v7=170.7 n8=3 v8=221.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1413.8 n12=4 v12=292.3 n13=3 v13=31.0 n14=3 v14=13.3
+ds4 dec17 gpu=0 t=2 deep=0 since=594 n0=5 v0=294.2 n1=8 v1=165.4 n2=5 v2=216.0 n3=7 v3=507.7 n4=6 v4=413.6 n5=4 v5=464.5 n6=6 v6=246.1 n7=7 v7=212.0 n8=4 v8=296.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=663.4 n12=3 v12=311.7 n13=2 v13=21.4 n14=4 v14=18.4
+ds4 lane17 window=2 calls=512 one=648 pair=5 larger=0 picks=658 ms=182.814 high=1.191
+ds4 dec17 gpu=1 t=2 deep=0 since=1080 n0=4 v0=17.3 n1=7 v1=142.7 n2=6 v2=259.7 n3=2 v3=144.6 n4=2 v4=121.4 n5=5 v5=565.8 n6=7 v6=286.9 n7=6 v7=177.3 n8=4 v8=291.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1000.6 n12=5 v12=791.5 n13=6 v13=62.4 n14=5 v14=21.6
+ds4 dec17 gpu=0 t=2 deep=0 since=551 n0=2 v0=280.0 n1=4 v1=82.9 n2=7 v2=447.2 n3=0 v3=0.0 n4=3 v4=180.6 n5=5 v5=569.6 n6=5 v6=205.0 n7=6 v7=167.4 n8=2 v8=153.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=10 v11=2031.2 n12=5 v12=377.0 n13=8 v13=80.3 n14=7 v14=32.2
+ds4 lane17 window=2 calls=512 one=526 pair=67 larger=0 picks=660 ms=199.699 high=1.512
+ds4 dec17 gpu=3 t=2 deep=0 since=2378 n0=4 v0=17.1 n1=5 v1=103.5 n2=8 v2=339.5 n3=4 v3=290.7 n4=2 v4=172.5 n5=2 v5=227.4 n6=5 v6=203.8 n7=3 v7=81.9 n8=4 v8=300.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=10 v11=2282.9 n12=7 v12=265.8 n13=4 v13=43.7 n14=6 v14=26.2
+ds4 dec17 gpu=0 t=2 deep=0 since=556 n0=4 v0=17.6 n1=4 v1=83.7 n2=8 v2=370.7 n3=5 v3=358.6 n4=9 v4=536.8 n5=2 v5=233.9 n6=5 v6=206.6 n7=3 v7=80.8 n8=4 v8=290.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=903.8 n12=5 v12=44.0 n13=3 v13=31.2 n14=8 v14=38.1
+ds4 lane17 window=2 calls=512 one=585 pair=8 larger=0 picks=601 ms=210.174 high=1.092
+ds4 dec17 gpu=1 t=2 deep=0 since=1132 n0=6 v0=843.0 n1=2 v1=40.5 n2=7 v2=295.8 n3=4 v3=286.9 n4=9 v4=508.6 n5=4 v5=454.7 n6=5 v6=203.7 n7=4 v7=115.2 n8=4 v8=297.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1533.9 n12=5 v12=358.7 n13=3 v13=32.0 n14=4 v14=17.4
+ds4 lane17 window=2 calls=512 one=598 pair=4 larger=0 picks=606 ms=192.975 high=1.084
+ds4 dec17 gpu=2 t=2 deep=0 since=1725 n0=2 v0=8.5 n1=6 v1=122.4 n2=7 v2=323.0 n3=5 v3=364.3 n4=8 v4=576.0 n5=2 v5=229.1 n6=5 v6=202.7 n7=2 v7=57.9 n8=7 v8=514.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1607.8 n12=4 v12=353.6 n13=4 v13=42.6 n14=5 v14=22.1
+ds4 dec17 gpu=0 t=2 deep=0 since=552 n0=6 v0=298.7 n1=6 v1=122.2 n2=7 v2=338.2 n3=4 v3=286.9 n4=4 v4=208.0 n5=1 v5=113.0 n6=4 v6=162.4 n7=5 v7=147.7 n8=8 v8=589.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=9 v11=2143.2 n12=3 v12=27.4 n13=6 v13=60.8 n14=1 v14=4.5
+ds4 lane17 window=2 calls=512 one=618 pair=2 larger=0 picks=622 ms=207.580 high=1.132
+ds4 dec17 gpu=0 t=2 deep=0 since=525 n0=7 v0=305.4 n1=4 v1=81.9 n2=6 v2=364.3 n3=6 v3=429.4 n4=2 v4=168.2 n5=6 v5=717.3 n6=6 v6=247.4 n7=3 v7=86.6 n8=4 v8=357.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1690.1 n12=6 v12=1434.7 n13=2 v13=20.3 n14=5 v14=21.9
+ds4 lane17 window=2 calls=512 one=596 pair=1 larger=0 picks=598 ms=208.627 high=1.242
+ds4 dec17 gpu=1 t=2 deep=0 since=1058 n0=3 v0=286.6 n1=9 v1=182.2 n2=5 v2=219.8 n3=7 v3=501.6 n4=5 v4=331.0 n5=5 v5=571.7 n6=2 v6=80.6 n7=5 v7=144.2 n8=5 v8=366.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=10 v11=2350.7 n12=3 v12=26.4 n13=3 v13=30.2 n14=2 v14=8.8
+ds4 dec17 gpu=0 t=2 deep=0 since=487 n0=5 v0=21.8 n1=5 v1=102.6 n2=3 v2=165.0 n3=6 v3=430.6 n4=4 v4=220.2 n5=5 v5=582.6 n6=5 v6=203.5 n7=8 v7=249.9 n8=2 v8=148.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1699.0 n12=6 v12=306.1 n13=3 v13=30.9 n14=5 v14=23.4
+ds4 lane17 window=2 calls=512 one=563 pair=5 larger=0 picks=573 ms=198.181 high=1.038
+ds4 dec17 gpu=0 t=2 deep=0 since=522 n0=7 v0=301.8 n1=3 v1=60.8 n2=6 v2=334.7 n3=4 v3=291.0 n4=7 v4=517.4 n5=6 v5=690.9 n6=4 v6=164.0 n7=2 v7=57.4 n8=4 v8=292.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1453.4 n12=6 v12=55.2 n13=4 v13=41.0 n14=5 v14=22.6
+ds4 dec17 gpu=2 t=2 deep=0 since=1740 n0=5 v0=21.4 n1=6 v1=123.5 n2=4 v2=170.6 n3=7 v3=504.3 n4=2 v4=161.4 n5=5 v5=571.8 n6=4 v6=163.2 n7=4 v7=116.0 n8=11 v8=810.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1255.7 n12=7 v12=291.0 n13=3 v13=31.5 n14=1 v14=4.2
+ds4 lane17 window=2 calls=512 one=590 pair=0 larger=0 picks=590 ms=204.931 high=1.137
+ds4 dec17 gpu=3 t=2 deep=0 since=2360 n0=5 v0=23.0 n1=5 v1=103.5 n2=4 v2=169.3 n3=6 v3=432.2 n4=4 v4=301.9 n5=7 v5=812.8 n6=4 v6=163.4 n7=5 v7=140.8 n8=8 v8=601.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=471.7 n12=6 v12=53.9 n13=4 v13=42.9 n14=4 v14=17.0
+ds4 dec17 gpu=1 t=2 deep=0 since=1089 n0=4 v0=17.6 n1=6 v1=122.7 n2=8 v2=383.5 n3=4 v3=286.9 n4=3 v4=216.0 n5=5 v5=562.6 n6=2 v6=81.3 n7=5 v7=150.2 n8=5 v8=368.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1745.0 n12=5 v12=121.3 n13=5 v13=52.2 n14=5 v14=22.4
+ds4 dec17 gpu=0 t=2 deep=0 since=536 n0=2 v0=8.6 n1=8 v1=164.8 n2=4 v2=204.6 n3=3 v3=215.2 n4=4 v4=319.4 n5=4 v5=458.2 n6=4 v6=164.3 n7=7 v7=193.8 n8=7 v8=515.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1680.6 n12=4 v12=195.4 n13=6 v13=62.6 n14=4 v14=18.9
+ds4 lane17 window=2 calls=512 one=603 pair=3 larger=0 picks=609 ms=201.849 high=1.316
+ds4 dec17 gpu=0 t=2 deep=0 since=561 n0=4 v0=17.4 n1=6 v1=123.4 n2=3 v2=125.6 n3=6 v3=437.1 n4=4 v4=231.0 n5=3 v5=345.6 n6=4 v6=160.3 n7=6 v7=167.5 n8=8 v8=588.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=955.5 n12=6 v12=199.4 n13=6 v13=59.8 n14=4 v14=17.6
+ds4 lane17 window=2 calls=512 one=614 pair=2 larger=0 picks=618 ms=197.489 high=1.062
+ds4 lane17 window=2 calls=512 one=691 pair=3 larger=0 picks=697 ms=196.200 high=1.111
+ds4 dec17 gpu=1 t=2 deep=0 since=1094 n0=6 v0=27.4 n1=5 v1=103.8 n2=5 v2=213.3 n3=7 v3=511.7 n4=6 v4=459.4 n5=1 v5=113.1 n6=6 v6=245.8 n7=4 v7=109.1 n8=8 v8=594.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=620.8 n12=5 v12=44.0 n13=7 v13=70.6 n14=2 v14=8.5
+ds4 dec17 gpu=0 t=2 deep=0 since=519 n0=6 v0=297.8 n1=12 v1=246.9 n2=6 v2=297.3 n3=4 v3=291.7 n4=4 v4=236.3 n5=2 v5=226.6 n6=5 v6=204.0 n7=5 v7=144.8 n8=6 v8=440.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=1 v11=250.1 n12=5 v12=46.6 n13=4 v13=41.3 n14=4 v14=19.2
+ds4 lane17 window=2 calls=512 one=704 pair=0 larger=0 picks=704 ms=199.680 high=1.370
+ds4 dec17 gpu=2 t=2 deep=0 since=1779 n0=3 v0=13.3 n1=8 v1=162.7 n2=3 v2=128.0 n3=4 v3=292.8 n4=6 v4=521.1 n5=3 v5=347.0 n6=5 v6=201.3 n7=7 v7=196.2 n8=6 v8=444.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1414.1 n12=4 v12=260.6 n13=4 v13=42.9 n14=5 v14=21.6
+ds4 dec17 gpu=0 t=1 deep=0 since=430 n0=3 v0=233.1 n1=3 v1=64.3 n2=2 v2=89.8 n3=4 v3=333.9 n4=2 v4=72.6 n5=6 v5=622.7 n6=3 v6=126.2 n7=8 v7=203.5 n8=6 v8=407.5 n9=2 v9=137.6 n10=4 v10=18.1 n11=8 v11=420.2 n12=4 v12=35.8 n13=4 v13=45.3 n14=5 v14=21.8
+ds4 dec17 gpu=0 t=2 deep=0 since=501 n0=2 v0=8.6 n1=6 v1=123.7 n2=7 v2=354.4 n3=3 v3=217.1 n4=3 v4=153.3 n5=2 v5=225.6 n6=6 v6=243.7 n7=8 v7=221.0 n8=7 v8=518.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1833.6 n12=4 v12=99.0 n13=1 v13=9.9 n14=7 v14=32.0
+ds4 lane17 window=2 calls=512 one=585 pair=17 larger=0 picks=619 ms=189.994 high=1.899
+ds4 dec17 gpu=1 t=2 deep=0 since=1039 n0=3 v0=13.1 n1=6 v1=124.0 n2=6 v2=293.1 n3=3 v3=219.8 n4=4 v4=252.8 n5=3 v5=339.8 n6=6 v6=242.7 n7=6 v7=181.0 n8=6 v8=446.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1670.6 n12=4 v12=35.8 n13=4 v13=41.6 n14=6 v14=25.8
+ds4 dec17 gpu=3 t=2 deep=0 since=2354 n0=6 v0=26.1 n1=8 v1=165.6 n2=3 v2=129.8 n3=4 v3=288.6 n4=3 v4=228.5 n5=3 v5=343.0 n6=7 v6=285.6 n7=4 v7=117.9 n8=8 v8=591.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=1080.2 n12=7 v12=147.5 n13=3 v13=31.5 n14=4 v14=17.1
+ds4 dec17 gpu=0 t=2 deep=0 since=585 n0=3 v0=286.7 n1=3 v1=62.1 n2=4 v2=207.0 n3=5 v3=361.9 n4=4 v4=297.4 n5=6 v5=676.6 n6=7 v6=287.2 n7=7 v7=204.0 n8=4 v8=292.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1075.0 n12=6 v12=1038.9 n13=4 v13=41.0 n14=6 v14=26.2
+ds4 lane17 window=2 calls=512 one=523 pair=51 larger=0 picks=625 ms=197.083 high=1.091
+ds4 dec17 gpu=0 t=2 deep=0 since=452 n0=9 v0=582.2 n1=3 v1=108.3 n2=6 v2=297.8 n3=7 v3=512.8 n4=5 v4=258.1 n5=4 v5=468.3 n6=3 v6=122.4 n7=7 v7=201.1 n8=7 v8=524.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1153.6 n12=2 v12=18.6 n13=3 v13=32.0 n14=3 v14=13.8
+ds4 lane17 window=2 calls=512 one=602 pair=4 larger=0 picks=610 ms=211.428 high=1.048
+ds4 lane17 window=2 calls=512 one=605 pair=2 larger=0 picks=609 ms=197.811 high=1.127
+ds4 dec17 gpu=2 t=2 deep=0 since=1721 n0=5 v0=21.6 n1=3 v1=61.4 n2=6 v2=284.5 n3=7 v3=505.8 n4=4 v4=257.0 n5=3 v5=342.6 n6=9 v6=367.5 n7=4 v7=111.4 n8=5 v8=370.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=874.6 n12=4 v12=200.0 n13=6 v13=65.0 n14=4 v14=17.4
+ds4 dec17 gpu=1 t=2 deep=0 since=1098 n0=6 v0=575.7 n1=5 v1=103.2 n2=7 v2=301.4 n3=10 v3=719.5 n4=2 v4=113.0 n5=3 v5=343.8 n6=5 v6=202.9 n7=5 v7=139.0 n8=7 v8=526.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=953.1 n12=3 v12=993.3 n13=5 v13=53.1 n14=2 v14=8.8
+ds4 dec17 gpu=0 t=2 deep=0 since=523 n0=7 v0=574.9 n1=2 v1=41.0 n2=9 v2=389.9 n3=4 v3=291.8 n4=5 v4=250.4 n5=5 v5=715.7 n6=7 v6=284.3 n7=2 v7=53.1 n8=4 v8=289.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1131.5 n12=4 v12=35.4 n13=7 v13=72.8 n14=3 v14=13.3
+ds4 lane17 window=2 calls=512 one=599 pair=3 larger=0 picks=605 ms=197.670 high=1.105
+ds4 dec17 gpu=0 t=2 deep=0 since=532 n0=6 v0=26.2 n1=9 v1=187.2 n2=5 v2=248.2 n3=5 v3=360.2 n4=4 v4=211.8 n5=1 v5=113.9 n6=4 v6=160.5 n7=6 v7=171.7 n8=2 v8=145.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1365.4 n12=5 v12=145.6 n13=4 v13=41.3 n14=7 v14=30.7
+ds4 lane17 window=2 calls=512 one=595 pair=1 larger=0 picks=597 ms=206.921 high=1.030
+ds4 dec17 gpu=1 t=2 deep=0 since=1053 n0=8 v0=34.4 n1=8 v1=165.1 n2=2 v2=85.4 n3=7 v3=501.9 n4=1 v4=65.8 n5=3 v5=342.2 n6=2 v6=81.3 n7=8 v7=221.9 n8=5 v8=375.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1325.3 n12=3 v12=411.4 n13=5 v13=52.8 n14=6 v14=27.5
+ds4 dec17 gpu=0 t=2 deep=0 since=532 n0=7 v0=576.2 n1=5 v1=100.6 n2=4 v2=207.7 n3=7 v3=505.0 n4=4 v4=257.1 n5=4 v5=454.7 n6=3 v6=121.0 n7=8 v7=228.8 n8=6 v8=442.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=933.1 n12=4 v12=36.3 n13=5 v13=52.5 n14=3 v14=13.3
+ds4 dec17 gpu=3 t=2 deep=0 since=2330 n0=6 v0=27.8 n1=3 v1=61.3 n2=5 v2=210.9 n3=8 v3=579.4 n4=3 v4=219.7 n5=3 v5=348.0 n6=1 v6=39.7 n7=8 v7=229.9 n8=6 v8=440.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1435.2 n12=4 v12=484.3 n13=5 v13=51.5 n14=6 v14=25.6
+ds4 lane17 window=2 calls=512 one=585 pair=1 larger=0 picks=587 ms=206.166 high=2.730
+ds4 dec17 gpu=0 t=2 deep=0 since=542 n0=3 v0=14.2 n1=9 v1=248.2 n2=4 v2=170.7 n3=7 v3=595.7 n4=2 v4=124.0 n5=8 v5=911.5 n6=1 v6=41.4 n7=6 v7=171.0 n8=5 v8=367.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=412.3 n12=3 v12=175.2 n13=8 v13=80.8 n14=6 v14=27.8
+ds4 dec17 gpu=2 t=2 deep=0 since=1703 n0=8 v0=35.7 n1=8 v1=164.0 n2=5 v2=239.0 n3=6 v3=432.0 n4=3 v4=302.9 n5=4 v5=457.9 n6=2 v6=81.3 n7=4 v7=106.6 n8=2 v8=147.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=745.8 n12=5 v12=106.7 n13=8 v13=85.4 n14=6 v14=27.0
+ds4 lane17 window=2 calls=512 one=585 pair=1 larger=0 picks=587 ms=203.509 high=1.142
+ds4 dec17 gpu=0 t=2 deep=0 since=503 n0=3 v0=286.4 n1=5 v1=104.3 n2=4 v2=203.8 n3=6 v3=436.8 n4=11 v4=789.8 n5=4 v5=517.1 n6=2 v6=81.8 n7=5 v7=134.9 n8=3 v8=220.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1439.5 n12=5 v12=287.5 n13=4 v13=41.3 n14=6 v14=25.9
+ds4 dec17 gpu=1 t=2 deep=0 since=1103 n0=3 v0=13.1 n1=7 v1=143.0 n2=4 v2=169.1 n3=9 v3=650.2 n4=8 v4=592.5 n5=4 v5=452.6 n6=1 v6=41.8 n7=7 v7=192.0 n8=4 v8=297.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=984.3 n12=3 v12=431.7 n13=4 v13=40.3 n14=6 v14=25.9
+ds4 lane17 window=2 calls=512 one=603 pair=1 larger=0 picks=605 ms=206.488 high=1.056
+ds4 dec17 gpu=0 t=2 deep=0 since=508 n0=5 v0=22.6 n1=7 v1=282.9 n2=6 v2=343.4 n3=6 v3=435.8 n4=5 v4=303.5 n5=5 v5=570.6 n6=5 v6=201.9 n7=4 v7=118.2 n8=4 v8=301.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1647.8 n12=4 v12=432.5 n13=5 v13=53.3 n14=1 v14=4.3
+ds4 lane17 window=2 calls=512 one=665 pair=5 larger=0 picks=675 ms=201.720 high=1.121
+ds4 lane17 window=2 calls=512 one=692 pair=4 larger=0 picks=700 ms=191.506 high=1.138
+ds4 dec17 gpu=0 t=2 deep=0 since=496 n0=3 v0=13.8 n1=3 v1=60.6 n2=7 v2=476.3 n3=10 v3=751.4 n4=2 v4=124.6 n5=6 v5=684.8 n6=8 v6=498.7 n7=5 v7=138.7 n8=2 v8=155.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=682.9 n12=7 v12=788.6 n13=5 v13=52.3 n14=3 v14=15.0
+ds4 dec17 gpu=1 t=2 deep=0 since=1079 n0=4 v0=17.1 n1=6 v1=124.0 n2=4 v2=172.2 n3=8 v3=582.6 n4=1 v4=70.2 n5=7 v5=797.1 n6=7 v6=285.6 n7=5 v7=136.2 n8=4 v8=300.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1403.8 n12=4 v12=1221.1 n13=4 v13=42.1 n14=4 v14=17.3
+ds4 lane17 window=2 calls=512 one=646 pair=4 larger=0 picks=654 ms=192.977 high=1.112
+ds4 dec17 gpu=2 t=2 deep=0 since=1721 n0=6 v0=27.2 n1=4 v1=83.8 n2=4 v2=202.6 n3=7 v3=515.0 n4=7 v4=718.9 n5=6 v5=682.1 n6=5 v6=205.9 n7=5 v7=139.4 n8=4 v8=295.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=701.8 n12=7 v12=1041.0 n13=4 v13=42.9 n14=2 v14=8.6
+ds4 dec17 gpu=3 t=2 deep=0 since=2369 n0=2 v0=10.7 n1=2 v1=41.9 n2=1 v2=41.4 n3=8 v3=587.4 n4=9 v4=742.9 n5=11 v5=1259.8 n6=5 v6=201.1 n7=4 v7=118.1 n8=3 v8=220.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1873.9 n12=4 v12=89.4 n13=3 v13=32.6 n14=4 v14=20.3
+ds4 dec17 gpu=0 t=2 deep=0 since=542 n0=7 v0=33.4 n1=9 v1=261.6 n2=2 v2=86.4 n3=4 v3=288.5 n4=7 v4=433.1 n5=6 v5=688.6 n6=6 v6=245.9 n7=6 v7=169.0 n8=1 v8=72.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=873.6 n12=1 v12=8.6 n13=5 v13=54.4 n14=6 v14=26.2
+ds4 lane17 window=2 calls=512 one=544 pair=52 larger=0 picks=648 ms=201.007 high=1.894
+ds4 dec17 gpu=0 t=2 deep=0 since=615 n0=5 v0=567.5 n1=8 v1=166.9 n2=2 v2=85.1 n3=5 v3=358.9 n4=8 v4=396.6 n5=3 v5=340.0 n6=3 v6=123.2 n7=9 v7=251.7 n8=3 v8=220.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=930.6 n12=4 v12=60.0 n13=4 v13=40.2 n14=6 v14=25.9
+ds4 dec17 gpu=1 t=2 deep=0 since=1111 n0=9 v0=588.8 n1=10 v1=204.0 n2=2 v2=87.4 n3=4 v3=287.7 n4=4 v4=209.9 n5=4 v5=460.6 n6=2 v6=81.1 n7=7 v7=192.2 n8=2 v8=145.9 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1096.8 n12=4 v12=35.4 n13=4 v13=41.9 n14=7 v14=31.4
+ds4 lane17 window=2 calls=512 one=590 pair=1 larger=0 picks=592 ms=207.948 high=1.258
+ds4 dec17 gpu=0 t=2 deep=0 since=552 n0=3 v0=13.3 n1=4 v1=81.4 n2=7 v2=369.1 n3=5 v3=359.4 n4=8 v4=468.8 n5=6 v5=697.0 n6=4 v6=173.4 n7=4 v7=108.2 n8=5 v8=370.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1403.4 n12=4 v12=38.4 n13=6 v13=63.0 n14=2 v14=8.6
+ds4 lane17 window=2 calls=512 one=596 pair=4 larger=0 picks=604 ms=201.602 high=1.693
+ds4 dec17 gpu=2 t=2 deep=0 since=1780 n0=8 v0=35.5 n1=6 v1=122.6 n2=4 v2=168.3 n3=5 v3=359.5 n4=4 v4=309.9 n5=4 v5=462.4 n6=5 v6=202.6 n7=4 v7=108.3 n8=5 v8=377.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1846.1 n12=5 v12=479.0 n13=5 v13=57.0 n14=1 v14=4.3
+ds4 lane17 window=2 calls=512 one=599 pair=2 larger=0 picks=603 ms=192.768 high=1.091
+ds4 dec17 gpu=0 t=2 deep=0 since=559 n0=2 v0=8.6 n1=7 v1=143.0 n2=8 v2=423.4 n3=3 v3=217.9 n4=5 v4=288.5 n5=4 v5=454.6 n6=2 v6=82.2 n7=3 v7=85.6 n8=8 v8=596.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1564.5 n12=7 v12=1011.2 n13=4 v13=41.4 n14=4 v14=20.5
+ds4 dec17 gpu=1 t=2 deep=0 since=1093 n0=1 v0=4.5 n1=4 v1=82.2 n2=7 v2=335.5 n3=4 v3=291.7 n4=5 v4=289.3 n5=6 v5=683.8 n6=4 v6=163.0 n7=2 v7=57.4 n8=8 v8=590.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1903.0 n12=6 v12=52.8 n13=7 v13=72.0 n14=3 v14=13.6
+ds4 lane17 window=2 calls=512 one=593 pair=4 larger=0 picks=601 ms=207.105 high=1.116
+ds4 dec17 gpu=0 t=2 deep=0 since=564 n0=1 v0=4.5 n1=4 v1=90.6 n2=6 v2=307.4 n3=6 v3=432.8 n4=7 v4=514.9 n5=7 v5=797.8 n6=3 v6=123.4 n7=4 v7=111.2 n8=4 v8=297.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1103.4 n12=5 v12=513.1 n13=5 v13=52.0 n14=7 v14=37.8
+ds4 dec17 gpu=3 t=2 deep=0 since=2408 n0=4 v0=17.0 n1=5 v1=102.9 n2=7 v2=297.9 n3=4 v3=289.4 n4=5 v4=342.2 n5=4 v5=454.1 n6=4 v6=163.8 n7=4 v7=118.2 n8=5 v8=378.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1332.5 n12=8 v12=450.7 n13=7 v13=74.7 n14=2 v14=8.6
+ds4 lane17 window=2 calls=512 one=575 pair=3 larger=0 picks=581 ms=202.507 high=1.360
+ds4 dec17 gpu=0 t=2 deep=0 since=561 n0=2 v0=279.7 n1=7 v1=143.4 n2=8 v2=342.6 n3=5 v3=359.8 n4=0 v4=0.0 n5=3 v5=341.3 n6=8 v6=328.6 n7=3 v7=88.2 n8=4 v8=295.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1219.4 n12=5 v12=51.4 n13=8 v13=85.0 n14=6 v14=26.4
+ds4 dec17 gpu=1 t=2 deep=0 since=1102 n0=3 v0=13.0 n1=5 v1=104.5 n2=9 v2=383.4 n3=2 v3=141.8 n4=2 v4=129.6 n5=5 v5=571.7 n6=6 v6=243.2 n7=6 v7=162.4 n8=4 v8=296.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1640.2 n12=2 v12=450.6 n13=5 v13=51.4 n14=8 v14=34.7
+ds4 lane17 window=2 calls=512 one=592 pair=1 larger=0 picks=594 ms=205.950 high=1.206
+ds4 dec17 gpu=2 t=2 deep=0 since=1772 n0=3 v0=12.8 n1=2 v1=40.5 n2=7 v2=296.5 n3=5 v3=362.2 n4=4 v4=366.2 n5=6 v5=683.4 n6=2 v6=80.8 n7=8 v7=222.9 n8=5 v8=367.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=10 v11=2342.2 n12=4 v12=181.3 n13=4 v13=40.2 n14=4 v14=17.3
+ds4 dec17 gpu=0 t=2 deep=0 since=603 n0=9 v0=584.6 n1=5 v1=102.1 n2=5 v2=257.6 n3=4 v3=290.2 n4=4 v4=262.2 n5=10 v5=1251.8 n6=2 v6=81.8 n7=8 v7=223.5 n8=4 v8=296.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1178.1 n12=2 v12=1075.2 n13=3 v13=32.8 n14=3 v14=13.4
+ds4 lane17 window=2 calls=512 one=612 pair=0 larger=0 picks=612 ms=210.156 high=1.164
+ds4 lane17 window=2 calls=512 one=634 pair=1 larger=0 picks=636 ms=203.837 high=1.077
+ds4 dec17 gpu=1 t=2 deep=0 since=1137 n0=7 v0=31.8 n1=4 v1=81.3 n2=6 v2=288.3 n3=10 v3=721.9 n4=4 v4=290.4 n5=6 v5=690.1 n6=3 v6=122.7 n7=6 v7=161.4 n8=3 v8=224.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=719.7 n12=3 v12=332.6 n13=5 v13=51.8 n14=4 v14=17.3
+ds4 dec17 gpu=0 t=2 deep=0 since=611 n0=5 v0=294.9 n1=5 v1=102.6 n2=4 v2=206.9 n3=6 v3=441.8 n4=5 v4=255.2 n5=5 v5=572.3 n6=7 v6=283.4 n7=5 v7=136.8 n8=3 v8=220.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=717.8 n12=4 v12=215.0 n13=6 v13=64.0 n14=6 v14=27.5
+ds4 lane17 window=2 calls=512 one=678 pair=8 larger=0 picks=694 ms=198.715 high=1.076
+ds4 dec17 gpu=0 t=2 deep=0 since=516 n0=2 v0=280.2 n1=2 v1=226.4 n2=5 v2=320.8 n3=7 v3=512.5 n4=5 v4=442.1 n5=3 v5=342.2 n6=6 v6=245.4 n7=7 v7=201.1 n8=6 v8=438.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=687.5 n12=7 v12=1438.4 n13=5 v13=56.0 n14=6 v14=27.2
+ds4 lane17 window=2 calls=512 one=660 pair=7 larger=0 picks=674 ms=184.009 high=1.083
+ds4 dec17 gpu=3 t=2 deep=0 since=2398 n0=2 v0=8.6 n1=9 v1=186.2 n2=7 v2=302.9 n3=6 v3=436.6 n4=6 v4=514.4 n5=4 v5=457.1 n6=5 v6=205.4 n7=5 v7=151.7 n8=2 v8=154.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=1 v11=232.8 n12=4 v12=626.1 n13=6 v13=66.6 n14=7 v14=33.9
+ds4 lane17 window=1 calls=512 one=569 pair=0 larger=0 picks=569 ms=193.376 high=1.065
+ds4 dec17 gpu=2 t=1 deep=0 since=1049 n0=1 v0=4.5 n1=6 v1=113.3 n2=5 v2=254.9 n3=5 v3=344.5 n4=3 v4=212.6 n5=4 v5=418.9 n6=2 v6=85.4 n7=3 v7=75.5 n8=7 v8=485.6 n9=5 v9=356.5 n10=4 v10=17.8 n11=7 v11=387.2 n12=4 v12=37.0 n13=4 v13=41.6 n14=4 v14=17.9
+ds4 lane17 window=3 calls=512 one=1316 pair=98 larger=36 picks=1625 ms=474.778 high=3.376
+ds4 dec17 gpu=1 t=1 deep=0 since=706 n0=1 v0=4.3 n1=4 v1=76.0 n2=3 v2=131.4 n3=5 v3=347.4 n4=3 v4=90.2 n5=3 v5=311.0 n6=4 v6=170.9 n7=5 v7=132.8 n8=7 v8=484.3 n9=6 v9=404.2 n10=4 v10=18.2 n11=5 v11=285.9 n12=6 v12=1186.6 n13=2 v13=19.4 n14=6 v14=27.7
+ds4 lane17 window=2 calls=512 one=517 pair=98 larger=0 picks=713 ms=203.983 high=1.395
+ds4 dec17 gpu=2 t=2 deep=0 since=1753 n0=6 v0=27.2 n1=4 v1=81.0 n2=7 v2=327.8 n3=5 v3=362.7 n4=1 v4=88.3 n5=10 v5=1141.4 n6=7 v6=292.0 n7=2 v7=55.2 n8=5 v8=368.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=1 v11=232.6 n12=3 v12=33.0 n13=7 v13=71.7 n14=6 v14=27.5
+ds4 dec17 gpu=1 t=2 deep=0 since=1072 n0=9 v0=38.1 n1=3 v1=61.0 n2=6 v2=290.9 n3=2 v3=145.8 n4=3 v4=182.1 n5=6 v5=681.0 n6=4 v6=163.0 n7=4 v7=108.0 n8=7 v8=521.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=702.4 n12=5 v12=82.2 n13=8 v13=83.2 n14=4 v14=16.8
+ds4 dec17 gpu=0 t=2 deep=0 since=556 n0=6 v0=572.5 n1=9 v1=182.1 n2=7 v2=443.7 n3=4 v3=296.0 n4=3 v4=115.0 n5=7 v5=812.6 n6=2 v6=84.6 n7=4 v7=116.8 n8=3 v8=218.9 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1163.7 n12=1 v12=82.4 n13=4 v13=42.7 n14=9 v14=42.2
+ds4 lane17 window=2 calls=512 one=517 pair=54 larger=0 picks=625 ms=205.363 high=1.498
+ds4 dec17 gpu=0 t=2 deep=0 since=479 n0=4 v0=289.0 n1=4 v1=81.6 n2=2 v2=84.5 n3=6 v3=457.3 n4=5 v4=305.9 n5=9 v5=1025.0 n6=6 v6=248.6 n7=3 v7=84.3 n8=7 v8=515.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=715.4 n12=4 v12=279.2 n13=6 v13=61.0 n14=5 v14=22.4
+ds4 lane17 window=2 calls=512 one=594 pair=29 larger=0 picks=652 ms=199.833 high=1.335
+ds4 dec17 gpu=0 t=2 deep=0 since=508 n0=4 v0=20.6 n1=4 v1=84.2 n2=5 v2=282.1 n3=4 v3=287.0 n4=5 v4=268.5 n5=7 v5=801.0 n6=4 v6=162.1 n7=5 v7=140.0 n8=4 v8=292.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1631.5 n12=9 v12=187.2 n13=2 v13=21.8 n14=4 v14=17.9
+ds4 dec17 gpu=1 t=2 deep=0 since=1056 n0=4 v0=19.0 n1=6 v1=121.6 n2=5 v2=212.3 n3=5 v3=360.5 n4=3 v4=145.8 n5=8 v5=908.5 n6=6 v6=242.4 n7=3 v7=81.6 n8=7 v8=518.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1899.4 n12=4 v12=273.9 n13=3 v13=32.0 n14=2 v14=8.5
+ds4 lane17 window=2 calls=512 one=623 pair=8 larger=0 picks=639 ms=195.194 high=1.188
+ds4 dec17 gpu=0 t=2 deep=0 since=440 n0=6 v0=1733.9 n1=3 v1=63.5 n2=5 v2=253.0 n3=7 v3=504.8 n4=4 v4=209.0 n5=10 v5=1149.0 n6=5 v6=205.4 n7=6 v7=181.6 n8=4 v8=298.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=962.4 n12=4 v12=136.0 n13=4 v13=41.3 n14=2 v14=8.6
+ds4 lane17 window=2 calls=512 one=630 pair=7 larger=0 picks=644 ms=190.320 high=1.272
+ds4 dec17 gpu=0 t=1 deep=0 since=413 n0=4 v0=17.4 n1=6 v1=113.8 n2=4 v2=179.7 n3=3 v3=209.3 n4=4 v4=106.1 n5=0 v5=0.0 n6=4 v6=171.0 n7=5 v7=125.8 n8=7 v8=479.2 n9=7 v9=484.3 n10=6 v10=26.2 n11=4 v11=229.4 n12=5 v12=43.7 n13=3 v13=29.0 n14=2 v14=8.8
+ds4 dec17 gpu=2 t=2 deep=0 since=1731 n0=5 v0=21.6 n1=7 v1=142.2 n2=5 v2=241.4 n3=7 v3=504.3 n4=5 v4=408.2 n5=5 v5=571.5 n6=5 v6=206.6 n7=3 v7=85.8 n8=2 v8=149.4 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1249.3 n12=6 v12=604.3 n13=4 v13=41.8 n14=5 v14=21.8
+ds4 dec17 gpu=3 t=2 deep=0 since=2267 n0=10 v0=44.6 n1=6 v1=123.5 n2=1 v2=41.6 n3=5 v3=357.8 n4=4 v4=216.2 n5=9 v5=1028.3 n6=4 v6=166.9 n7=0 v7=0.0 n8=3 v8=226.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1248.5 n12=4 v12=87.0 n13=6 v13=62.9 n14=6 v14=27.2
+ds4 dec17 gpu=0 t=2 deep=0 since=531 n0=1 v0=4.5 n1=6 v1=141.8 n2=5 v2=249.3 n3=5 v3=359.7 n4=4 v4=189.3 n5=8 v5=1035.5 n6=4 v6=161.9 n7=3 v7=85.8 n8=5 v8=365.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1284.6 n12=5 v12=547.4 n13=8 v13=84.0 n14=4 v14=19.8
+ds4 dec17 gpu=1 t=2 deep=0 since=1034 n0=2 v0=8.3 n1=4 v1=81.6 n2=7 v2=301.9 n3=2 v3=142.9 n4=8 v4=391.4 n5=6 v5=682.1 n6=6 v6=243.2 n7=2 v7=63.5 n8=7 v8=511.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=625.3 n12=7 v12=245.9 n13=6 v13=60.6 n14=4 v14=17.1
+ds4 lane17 window=2 calls=512 one=468 pair=107 larger=0 picks=682 ms=208.294 high=1.108
+ds4 dec17 gpu=0 t=2 deep=0 since=461 n0=6 v0=571.2 n1=6 v1=124.5 n2=4 v2=177.1 n3=2 v3=145.3 n4=7 v4=364.0 n5=2 v5=226.4 n6=8 v6=362.9 n7=4 v7=108.3 n8=4 v8=296.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1033.1 n12=9 v12=1729.9 n13=5 v13=51.5 n14=2 v14=8.8
+ds4 lane17 window=2 calls=512 one=567 pair=26 larger=0 picks=619 ms=198.793 high=1.153
+ds4 dec17 gpu=0 t=2 deep=0 since=488 n0=4 v0=19.7 n1=8 v1=164.3 n2=6 v2=290.2 n3=3 v3=213.9 n4=4 v4=176.5 n5=3 v5=342.4 n6=4 v6=166.2 n7=2 v7=55.4 n8=9 v8=663.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=1002.9 n12=6 v12=55.2 n13=7 v13=74.7 n14=4 v14=17.6
+ds4 lane17 window=2 calls=512 one=609 pair=8 larger=0 picks=625 ms=195.316 high=1.467
+ds4 dec17 gpu=1 t=2 deep=0 since=1098 n0=11 v0=321.9 n1=7 v1=141.8 n2=6 v2=260.5 n3=3 v3=225.8 n4=2 v4=94.9 n5=3 v5=346.9 n6=7 v6=284.3 n7=3 v7=83.8 n8=7 v8=525.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1657.6 n12=3 v12=403.4 n13=2 v13=21.8 n14=3 v14=12.8
+ds4 lane17 window=2 calls=512 one=659 pair=7 larger=0 picks=673 ms=197.932 high=1.286
+ds4 dec17 gpu=2 t=2 deep=0 since=1681 n0=9 v0=41.6 n1=3 v1=62.7 n2=4 v2=195.5 n3=4 v3=286.7 n4=5 v4=347.4 n5=2 v5=228.6 n6=12 v6=489.0 n7=5 v7=142.1 n8=5 v8=367.0 n9=0 v9=0.0 n10=0 v10=0.0 n11=2 v11=493.6 n12=4 v12=379.4 n13=7 v13=73.4 n14=2 v14=8.5
+ds4 dec17 gpu=0 t=2 deep=0 since=569 n0=13 v0=605.3 n1=3 v1=61.0 n2=6 v2=290.4 n3=10 v3=721.3 n4=3 v4=222.7 n5=4 v5=457.1 n6=9 v6=371.7 n7=4 v7=114.9 n8=3 v8=229.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=1 v11=237.4 n12=4 v12=89.9 n13=3 v13=31.8 n14=1 v14=4.3
+ds4 dec17 gpu=3 t=1 deep=0 since=663 n0=0 v0=0.0 n1=4 v1=75.4 n2=5 v2=212.2 n3=4 v3=275.5 n4=3 v4=103.4 n5=3 v5=308.8 n6=5 v6=216.0 n7=3 v7=75.8 n8=6 v8=415.0 n9=7 v9=711.7 n10=7 v10=30.6 n11=4 v11=220.6 n12=5 v12=44.0 n13=3 v13=29.9 n14=5 v14=21.9
+ds4 lane17 window=2 calls=512 one=524 pair=84 larger=0 picks=692 ms=203.914 high=1.044
+ds4 dec17 gpu=0 t=2 deep=0 since=592 n0=4 v0=17.4 n1=5 v1=102.7 n2=3 v2=164.0 n3=6 v3=427.5 n4=6 v4=345.3 n5=9 v5=1143.0 n6=0 v6=0.0 n7=4 v7=109.9 n8=4 v8=293.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=575.5 n12=6 v12=81.6 n13=4 v13=41.0 n14=10 v14=44.0
+ds4 lane17 window=2 calls=512 one=536 pair=40 larger=0 picks=616 ms=204.381 high=1.492
+ds4 dec17 gpu=3 t=2 deep=0 since=2344 n0=12 v0=54.4 n1=3 v1=63.5 n2=3 v2=127.4 n3=4 v3=288.8 n4=7 v4=369.9 n5=6 v5=678.1 n6=5 v6=206.7 n7=5 v7=142.2 n8=4 v8=304.3 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=996.0 n12=7 v12=303.7 n13=2 v13=21.3 n14=2 v14=8.6
+ds4 dec17 gpu=1 t=2 deep=0 since=1142 n0=8 v0=581.1 n1=3 v1=62.1 n2=4 v2=208.3 n3=5 v3=358.2 n4=6 v4=320.8 n5=7 v5=802.9 n6=3 v6=122.4 n7=5 v7=137.9 n8=4 v8=294.6 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=713.9 n12=5 v12=44.5 n13=5 v13=52.3 n14=6 v14=25.8
+ds4 lane17 window=2 calls=512 one=636 pair=22 larger=0 picks=680 ms=196.603 high=1.137
+ds4 dec17 gpu=0 t=2 deep=0 since=536 n0=6 v0=298.7 n1=4 v1=457.6 n2=3 v2=346.4 n3=3 v3=215.5 n4=6 v4=291.0 n5=4 v5=458.4 n6=6 v6=243.4 n7=8 v7=221.4 n8=3 v8=219.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1091.7 n12=5 v12=288.2 n13=6 v13=61.3 n14=5 v14=23.2
+ds4 lane17 window=2 calls=512 one=654 pair=8 larger=0 picks=670 ms=186.830 high=1.227
+ds4 dec17 gpu=2 t=2 deep=0 since=1759 n0=7 v0=30.2 n1=3 v1=62.2 n2=3 v2=187.0 n3=8 v3=574.6 n4=4 v4=234.7 n5=6 v5=685.3 n6=6 v6=244.6 n7=5 v7=138.4 n8=1 v8=75.5 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1099.8 n12=6 v12=637.0 n13=2 v13=21.0 n14=8 v14=36.5
+ds4 dec17 gpu=0 t=2 deep=0 since=545 n0=7 v0=305.4 n1=5 v1=106.2 n2=5 v2=217.4 n3=1 v3=71.8 n4=4 v4=186.4 n5=5 v5=570.6 n6=15 v6=608.6 n7=3 v7=85.6 n8=1 v8=74.9 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1453.9 n12=3 v12=26.2 n13=4 v13=41.9 n14=5 v14=22.7
+ds4 lane17 window=2 calls=512 one=686 pair=6 larger=0 picks=698 ms=195.341 high=1.085
+ds4 dec17 gpu=1 t=2 deep=0 since=1049 n0=9 v0=310.1 n1=7 v1=143.2 n2=4 v2=172.3 n3=3 v3=219.2 n4=5 v4=324.8 n5=2 v5=229.6 n6=9 v6=365.0 n7=4 v7=110.6 n8=1 v8=74.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=7 v11=1577.4 n12=3 v12=568.6 n13=5 v13=53.4 n14=5 v14=21.3
+ds4 lane17 window=2 calls=512 one=567 pair=87 larger=0 picks=741 ms=206.990 high=1.184
+ds4 dec17 gpu=0 t=2 deep=0 since=558 n0=5 v0=23.4 n1=6 v1=125.6 n2=4 v2=211.5 n3=5 v3=356.5 n4=3 v4=138.7 n5=4 v5=452.3 n6=5 v6=205.6 n7=7 v7=200.6 n8=3 v8=226.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=5 v11=1041.8 n12=8 v12=492.0 n13=7 v13=74.4 n14=2 v14=9.6
+ds4 lane17 window=2 calls=512 one=547 pair=47 larger=0 picks=641 ms=209.745 high=1.222
+ds4 dec17 gpu=0 t=2 deep=0 since=511 n0=8 v0=1136.3 n1=2 v1=164.2 n2=3 v2=127.5 n3=4 v3=286.6 n4=3 v4=155.8 n5=5 v5=571.4 n6=5 v6=203.7 n7=6 v7=163.5 n8=1 v8=74.1 n9=0 v9=0.0 n10=0 v10=0.0 n11=10 v11=2198.6 n12=7 v12=1110.4 n13=7 v13=74.1 n14=3 v14=13.1
+ds4 dec17 gpu=1 t=2 deep=0 since=1060 n0=5 v0=21.8 n1=3 v1=59.4 n2=5 v2=216.0 n3=4 v3=287.2 n4=1 v4=91.7 n5=9 v5=1040.3 n6=7 v6=285.6 n7=6 v7=179.7 n8=3 v8=222.9 n9=0 v9=0.0 n10=0 v10=0.0 n11=6 v11=1109.3 n12=8 v12=1006.6 n13=5 v13=51.5 n14=2 v14=9.1
+ds4 lane17 window=2 calls=512 one=663 pair=6 larger=0 picks=675 ms=192.439 high=1.109
+ds4 dec17 gpu=3 t=2 deep=0 since=2262 n0=5 v0=21.4 n1=3 v1=63.0 n2=5 v2=212.6 n3=3 v3=214.4 n4=3 v4=171.4 n5=5 v5=568.6 n6=5 v6=203.7 n7=6 v7=167.5 n8=3 v8=224.2 n9=0 v9=0.0 n10=0 v10=0.0 n11=8 v11=1833.8 n12=5 v12=1223.8 n13=8 v13=86.7 n14=5 v14=23.5
+ds4 dec17 gpu=0 t=2 deep=0 since=515 n0=4 v0=20.0 n1=3 v1=280.5 n2=4 v2=250.9 n3=4 v3=289.9 n4=8 v4=359.7 n5=8 v5=923.8 n6=4 v6=162.6 n7=7 v7=197.0 n8=3 v8=224.8 n9=0 v9=0.0 n10=0 v10=0.0 n11=3 v11=718.4 n12=7 v12=971.8 n13=6 v13=63.8 n14=3 v14=13.1
+ds4 dec17 gpu=2 t=2 deep=0 since=1680 n0=7 v0=30.4 n1=5 v1=104.3 n2=8 v2=406.2 n3=6 v3=436.6 n4=2 v4=168.8 n5=10 v5=1144.0 n6=3 v6=123.0 n7=7 v7=201.0 n8=1 v8=74.7 n9=0 v9=0.0 n10=0 v10=0.0 n11=4 v11=960.0 n12=6 v12=424.6 n13=3 v13=31.4 n14=2 v14=9.1
+ds4 lane17 window=2 calls=512 one=633 pair=8 larger=0 picks=649 ms=190.036 high=1.380
+ds4 lane17 window=2 calls=512 one=700 pair=7 larger=0 picks=714 ms=198.856 high=1.086

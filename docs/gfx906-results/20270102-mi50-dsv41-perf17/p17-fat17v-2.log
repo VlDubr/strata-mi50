@@ -1,0 +1,1376 @@
+meta device=2 arch=gfx906 prod_api=hipblas hipblas=3.6.0 rocblas=5.6.0.8d1ae90eff7 hip_runtime=71526333 hip_driver=71526333 reps=0 warmups=0 shapes=down n=24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255,256,257,258,259,260,261,262,263,264,265,266,267,268,269,270,271,272,273,274,275,276,277,278,279,280,281,282,283,284,285,286,287,288,289,290,291,292,293,294,295,296,297,298,299,300,301,302,303,304,305,306,307,308,309,310,311,312,313,314,315,316,317,318,319,320,321,322,323,324,325,326,327,328,329,330,331,332,333,334,335,336,337,338,339,340,341,342,343,344,345,346,347,348,349,350,351,352,353,354,355,356,357,358,359,360,361,362,363,364,365,366,367,368,369,370,371,372,373,374,375,376,377,378,379,380,381,382,383,384,385,386,387,388,389,390,391,392,393,394,395,396,397,398,399,400,401,402,403,404,405,406,407,408,409,410,411,412,413,414,415,416,417,418,419,420,421,422,423,424,425,426,427,428,429,430,431,432,433,434,435,436,437,438,439,440,441,442,443,444,445,446,447,448,449,450,451,452,453,454,455,456,457,458,459,460,461,462,463,464,465,466,467,468,469,470,471,472,473,474,475,476,477,478,479,480,481 seed=2909 check_only=1
+case shape=down m=5120 k=2304 n=24 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=24 id=-605559675 status=exact
+check shape=down n=24 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=25 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=25 id=-605559675 status=exact
+check shape=down n=25 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=26 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=26 id=-605559675 status=exact
+check shape=down n=26 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=27 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=27 id=-605559675 status=exact
+check shape=down n=27 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=28 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=28 id=-605559675 status=exact
+check shape=down n=28 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=29 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=29 id=-605559675 status=exact
+check shape=down n=29 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=30 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=30 id=-605559675 status=exact
+check shape=down n=30 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=31 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=31 id=-605559675 status=exact
+check shape=down n=31 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=32 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=32 id=-605559675 status=exact
+check shape=down n=32 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=33 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=33 id=-605559675 status=exact
+check shape=down n=33 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=34 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=34 id=-605559675 status=exact
+check shape=down n=34 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=35 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=35 id=-605559675 status=exact
+check shape=down n=35 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=36 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=36 id=-605559675 status=exact
+check shape=down n=36 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=37 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=37 id=-605559675 status=exact
+check shape=down n=37 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=38 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=38 id=-605559675 status=exact
+check shape=down n=38 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=39 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=39 id=-605559675 status=exact
+check shape=down n=39 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=40 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=40 id=-605559675 status=exact
+check shape=down n=40 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=41 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=41 id=-605559675 status=exact
+check shape=down n=41 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=42 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=42 id=-605559675 status=exact
+check shape=down n=42 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=43 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=43 id=-605559675 status=exact
+check shape=down n=43 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=44 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=44 id=-605559675 status=exact
+check shape=down n=44 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=45 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=45 id=-605559675 status=exact
+check shape=down n=45 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=46 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=46 id=-605559675 status=exact
+check shape=down n=46 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=47 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=47 id=-605559675 status=exact
+check shape=down n=47 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=48 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=48 id=-605559675 status=exact
+check shape=down n=48 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=49 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=49 id=-605559675 status=exact
+check shape=down n=49 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=50 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=50 id=-605559675 status=exact
+check shape=down n=50 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=51 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=51 id=-605559675 status=exact
+check shape=down n=51 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=52 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=52 id=-605559675 status=exact
+check shape=down n=52 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=53 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=53 id=-605559675 status=exact
+check shape=down n=53 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=54 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=54 id=-605559675 status=exact
+check shape=down n=54 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=55 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=55 id=-605559675 status=exact
+check shape=down n=55 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=56 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=56 id=-605559675 status=exact
+check shape=down n=56 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=57 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=57 id=-605559675 status=exact
+check shape=down n=57 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=58 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=58 id=-605559675 status=exact
+check shape=down n=58 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=59 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=59 id=-605559675 status=exact
+check shape=down n=59 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=60 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=60 id=-605559675 status=exact
+check shape=down n=60 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=61 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=61 id=-605559675 status=exact
+check shape=down n=61 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=62 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=62 id=-605559675 status=exact
+check shape=down n=62 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=63 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=63 id=-605559675 status=exact
+check shape=down n=63 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=64 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=64 id=-605559675 status=exact
+check shape=down n=64 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=65 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=65 id=-605559675 status=exact
+check shape=down n=65 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=66 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=66 id=-605559675 status=exact
+check shape=down n=66 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=67 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=67 id=-605559675 status=exact
+check shape=down n=67 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=68 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=68 id=-605559675 status=exact
+check shape=down n=68 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=69 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=69 id=-605559675 status=exact
+check shape=down n=69 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=70 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=70 id=-605559675 status=exact
+check shape=down n=70 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=71 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=71 id=-605559675 status=exact
+check shape=down n=71 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=72 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=72 id=-605559675 status=exact
+check shape=down n=72 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=73 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=73 id=-605559675 status=exact
+check shape=down n=73 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=74 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=74 id=-605559675 status=exact
+check shape=down n=74 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=75 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=75 id=-605559675 status=exact
+check shape=down n=75 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=76 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=76 id=-605559675 status=exact
+check shape=down n=76 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=77 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=77 id=-605559675 status=exact
+check shape=down n=77 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=78 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=78 id=-605559675 status=exact
+check shape=down n=78 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=79 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=79 id=-605559675 status=exact
+check shape=down n=79 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=80 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=80 id=-605559675 status=exact
+check shape=down n=80 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=81 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=81 id=-605559675 status=exact
+check shape=down n=81 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=82 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=82 id=-605559675 status=exact
+check shape=down n=82 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=83 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=83 id=-605559675 status=exact
+check shape=down n=83 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=84 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=84 id=-605559675 status=exact
+check shape=down n=84 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=85 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=85 id=-605559675 status=exact
+check shape=down n=85 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=86 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=86 id=-605559675 status=exact
+check shape=down n=86 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=87 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=87 id=-605559675 status=exact
+check shape=down n=87 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=88 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=88 id=-605559675 status=exact
+check shape=down n=88 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=89 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=89 id=-605559675 status=exact
+check shape=down n=89 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=90 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=90 id=-605559675 status=exact
+check shape=down n=90 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=91 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=91 id=-605559675 status=exact
+check shape=down n=91 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=92 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=92 id=-605559675 status=exact
+check shape=down n=92 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=93 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=93 id=-605559675 status=exact
+check shape=down n=93 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=94 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=94 id=-605559675 status=exact
+check shape=down n=94 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=95 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=95 id=-605559675 status=exact
+check shape=down n=95 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=96 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=96 id=-605559675 status=exact
+check shape=down n=96 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=97 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=97 id=-605559675 status=exact
+check shape=down n=97 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=98 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=98 id=-605559675 status=exact
+check shape=down n=98 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=99 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=99 id=-605559675 status=exact
+check shape=down n=99 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=100 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=100 id=-605559675 status=exact
+check shape=down n=100 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=101 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=101 id=-605559675 status=exact
+check shape=down n=101 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=102 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=102 id=-605559675 status=exact
+check shape=down n=102 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=103 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=103 id=-605559675 status=exact
+check shape=down n=103 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=104 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=104 id=-605559675 status=exact
+check shape=down n=104 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=105 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=105 id=-605559675 status=exact
+check shape=down n=105 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=106 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=106 id=-605559675 status=exact
+check shape=down n=106 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=107 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=107 id=-605559675 status=exact
+check shape=down n=107 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=108 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=108 id=-605559675 status=exact
+check shape=down n=108 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=109 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=109 id=-605559675 status=exact
+check shape=down n=109 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=110 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=110 id=-605559675 status=exact
+check shape=down n=110 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=111 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=111 id=-605559675 status=exact
+check shape=down n=111 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=112 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=112 id=-605559675 status=exact
+check shape=down n=112 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=113 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=113 id=-605559675 status=exact
+check shape=down n=113 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=114 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=114 id=-605559675 status=exact
+check shape=down n=114 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=115 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=115 id=-605559675 status=exact
+check shape=down n=115 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=116 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=116 id=-605559675 status=exact
+check shape=down n=116 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=117 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=117 id=-605559675 status=exact
+check shape=down n=117 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=118 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=118 id=-605559675 status=exact
+check shape=down n=118 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=119 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=119 id=-605559675 status=exact
+check shape=down n=119 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=120 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=120 id=-605559675 status=exact
+check shape=down n=120 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=121 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=121 id=-605559675 status=exact
+check shape=down n=121 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=122 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=122 id=-605559675 status=exact
+check shape=down n=122 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=123 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=123 id=-605559675 status=exact
+check shape=down n=123 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=124 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=124 id=-605559675 status=exact
+check shape=down n=124 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=125 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=125 id=-605559675 status=exact
+check shape=down n=125 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=126 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=126 id=-605559675 status=exact
+check shape=down n=126 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=127 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=127 id=-605559675 status=exact
+check shape=down n=127 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=128 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=128 id=-605559675 status=exact
+check shape=down n=128 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=129 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=129 id=-605559675 status=exact
+check shape=down n=129 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=130 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=130 id=-605559675 status=exact
+check shape=down n=130 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=131 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=131 id=-605559675 status=exact
+check shape=down n=131 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=132 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=132 id=-605559675 status=exact
+check shape=down n=132 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=133 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=133 id=-605559675 status=exact
+check shape=down n=133 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=134 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=134 id=-605559675 status=exact
+check shape=down n=134 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=135 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=135 id=-605559675 status=exact
+check shape=down n=135 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=136 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=136 id=-605559675 status=exact
+check shape=down n=136 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=137 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=137 id=-605559675 status=exact
+check shape=down n=137 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=138 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=138 id=-605559675 status=exact
+check shape=down n=138 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=139 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=139 id=-605559675 status=exact
+check shape=down n=139 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=140 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=140 id=-605559675 status=exact
+check shape=down n=140 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=141 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=141 id=-605559675 status=exact
+check shape=down n=141 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=142 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=142 id=-605559675 status=exact
+check shape=down n=142 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=143 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=143 id=-605559675 status=exact
+check shape=down n=143 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=144 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=144 id=-605559675 status=exact
+check shape=down n=144 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=145 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=145 id=-605559675 status=exact
+check shape=down n=145 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=146 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=146 id=-605559675 status=exact
+check shape=down n=146 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=147 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=147 id=-605559675 status=exact
+check shape=down n=147 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=148 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=148 id=-605559675 status=exact
+check shape=down n=148 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=149 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=149 id=-605559675 status=exact
+check shape=down n=149 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=150 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=150 id=-605559675 status=exact
+check shape=down n=150 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=151 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=151 id=-605559675 status=exact
+check shape=down n=151 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=152 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=152 id=-605559675 status=exact
+check shape=down n=152 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=153 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=153 id=-605559675 status=exact
+check shape=down n=153 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=154 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=154 id=-605559675 status=exact
+check shape=down n=154 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=155 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=155 id=-605559675 status=exact
+check shape=down n=155 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=156 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=156 id=-605559675 status=exact
+check shape=down n=156 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=157 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=157 id=-605559675 status=exact
+check shape=down n=157 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=158 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=158 id=-605559675 status=exact
+check shape=down n=158 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=159 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=159 id=-605559675 status=exact
+check shape=down n=159 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=160 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=160 id=-605559675 status=exact
+check shape=down n=160 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=161 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=161 id=-605559675 status=exact
+check shape=down n=161 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=162 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=162 id=-605559675 status=exact
+check shape=down n=162 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=163 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=163 id=-605559675 status=exact
+check shape=down n=163 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=164 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=164 id=-605559675 status=exact
+check shape=down n=164 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=165 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=165 id=-605559675 status=exact
+check shape=down n=165 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=166 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=166 id=-605559675 status=exact
+check shape=down n=166 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=167 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=167 id=-605559675 status=exact
+check shape=down n=167 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=168 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=168 id=-605559675 status=exact
+check shape=down n=168 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=169 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=169 id=-605559675 status=exact
+check shape=down n=169 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=170 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=170 id=-605559675 status=exact
+check shape=down n=170 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=171 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=171 id=-605559675 status=exact
+check shape=down n=171 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=172 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=172 id=-605559675 status=exact
+check shape=down n=172 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=173 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=173 id=-605559675 status=exact
+check shape=down n=173 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=174 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=174 id=-605559675 status=exact
+check shape=down n=174 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=175 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=175 id=-605559675 status=exact
+check shape=down n=175 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=176 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=176 id=-605559675 status=exact
+check shape=down n=176 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=177 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=177 id=-605559675 status=exact
+check shape=down n=177 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=178 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=178 id=-605559675 status=exact
+check shape=down n=178 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=179 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=179 id=-605559675 status=exact
+check shape=down n=179 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=180 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=180 id=-605559675 status=exact
+check shape=down n=180 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=181 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=181 id=-605559675 status=exact
+check shape=down n=181 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=182 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=182 id=-605559675 status=exact
+check shape=down n=182 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=183 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=183 id=-605559675 status=exact
+check shape=down n=183 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=184 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=184 id=-605559675 status=exact
+check shape=down n=184 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=185 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=185 id=-605559675 status=exact
+check shape=down n=185 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=186 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=186 id=-605559675 status=exact
+check shape=down n=186 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=187 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=187 id=-605559675 status=exact
+check shape=down n=187 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=188 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=188 id=-605559675 status=exact
+check shape=down n=188 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=189 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=189 id=-605559675 status=exact
+check shape=down n=189 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=190 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=190 id=-605559675 status=exact
+check shape=down n=190 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=191 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=191 id=-605559675 status=exact
+check shape=down n=191 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=192 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=192 id=-605559675 status=exact
+check shape=down n=192 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=193 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=193 id=-605559675 status=exact
+check shape=down n=193 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=194 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=194 id=-605559675 status=exact
+check shape=down n=194 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=195 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=195 id=-605559675 status=exact
+check shape=down n=195 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=196 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=196 id=-605559675 status=exact
+check shape=down n=196 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=197 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=197 id=-605559675 status=exact
+check shape=down n=197 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=198 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=198 id=-605559675 status=exact
+check shape=down n=198 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=199 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=199 id=-605559675 status=exact
+check shape=down n=199 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=200 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=200 id=-605559675 status=exact
+check shape=down n=200 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=201 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=201 id=-605559675 status=exact
+check shape=down n=201 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=202 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=202 id=-605559675 status=exact
+check shape=down n=202 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=203 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=203 id=-605559675 status=exact
+check shape=down n=203 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=204 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=204 id=-605559675 status=exact
+check shape=down n=204 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=205 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=205 id=-605559675 status=exact
+check shape=down n=205 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=206 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=206 id=-605559675 status=exact
+check shape=down n=206 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=207 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=207 id=-605559675 status=exact
+check shape=down n=207 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=208 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=208 id=-605559675 status=exact
+check shape=down n=208 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=209 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=209 id=-605559675 status=exact
+check shape=down n=209 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=210 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=210 id=-605559675 status=exact
+check shape=down n=210 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=211 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=211 id=-605559675 status=exact
+check shape=down n=211 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=212 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=212 id=-605559675 status=exact
+check shape=down n=212 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=213 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=213 id=-605559675 status=exact
+check shape=down n=213 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=214 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=214 id=-605559675 status=exact
+check shape=down n=214 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=215 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=215 id=-605559675 status=exact
+check shape=down n=215 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=216 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=216 id=-605559675 status=exact
+check shape=down n=216 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=217 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=217 id=-605559675 status=exact
+check shape=down n=217 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=218 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=218 id=-605559675 status=exact
+check shape=down n=218 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=219 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=219 id=-605559675 status=exact
+check shape=down n=219 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=220 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=220 id=-605559675 status=exact
+check shape=down n=220 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=221 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=221 id=-605559675 status=exact
+check shape=down n=221 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=222 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=222 id=-605559675 status=exact
+check shape=down n=222 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=223 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=223 id=-605559675 status=exact
+check shape=down n=223 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=224 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=224 id=-605559675 status=exact
+check shape=down n=224 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=225 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=225 id=-605559675 status=exact
+check shape=down n=225 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=226 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=226 id=-605559675 status=exact
+check shape=down n=226 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=227 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=227 id=-605559675 status=exact
+check shape=down n=227 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=228 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=228 id=-605559675 status=exact
+check shape=down n=228 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=229 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=229 id=-605559675 status=exact
+check shape=down n=229 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=230 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=230 id=-605559675 status=exact
+check shape=down n=230 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=231 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=231 id=-605559675 status=exact
+check shape=down n=231 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=232 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=232 id=-605559675 status=exact
+check shape=down n=232 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=233 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=233 id=-605559675 status=exact
+check shape=down n=233 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=234 dispatch_match=skipped solutions=93 selected=1
+solution shape=down n=234 id=-605559675 status=exact
+check shape=down n=234 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=235 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=235 id=-605559675 status=exact
+check shape=down n=235 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=236 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=236 id=-605559675 status=exact
+check shape=down n=236 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=237 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=237 id=-605559675 status=exact
+check shape=down n=237 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=238 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=238 id=-605559675 status=exact
+check shape=down n=238 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=239 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=239 id=-605559675 status=exact
+check shape=down n=239 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=240 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=240 id=-605559675 status=exact
+check shape=down n=240 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=241 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=241 id=-605559675 status=exact
+check shape=down n=241 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=242 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=242 id=-605559675 status=exact
+check shape=down n=242 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=243 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=243 id=-605559675 status=exact
+check shape=down n=243 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=244 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=244 id=-605559675 status=exact
+check shape=down n=244 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=245 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=245 id=-605559675 status=exact
+check shape=down n=245 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=246 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=246 id=-605559675 status=exact
+check shape=down n=246 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=247 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=247 id=-605559675 status=exact
+check shape=down n=247 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=248 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=248 id=-605559675 status=exact
+check shape=down n=248 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=249 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=249 id=-605559675 status=exact
+check shape=down n=249 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=250 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=250 id=-605559675 status=exact
+check shape=down n=250 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=251 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=251 id=-605559675 status=exact
+check shape=down n=251 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=252 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=252 id=-605559675 status=exact
+check shape=down n=252 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=253 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=253 id=-605559675 status=exact
+check shape=down n=253 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=254 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=254 id=-605559675 status=exact
+check shape=down n=254 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=255 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=255 id=-605559675 status=exact
+check shape=down n=255 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=256 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=256 id=-605559675 status=exact
+check shape=down n=256 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=257 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=257 id=-605559675 status=exact
+check shape=down n=257 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=258 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=258 id=-605559675 status=exact
+check shape=down n=258 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=259 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=259 id=-605559675 status=exact
+check shape=down n=259 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=260 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=260 id=-605559675 status=exact
+check shape=down n=260 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=261 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=261 id=-605559675 status=exact
+check shape=down n=261 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=262 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=262 id=-605559675 status=exact
+check shape=down n=262 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=263 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=263 id=-605559675 status=exact
+check shape=down n=263 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=264 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=264 id=-605559675 status=exact
+check shape=down n=264 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=265 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=265 id=-605559675 status=exact
+check shape=down n=265 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=266 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=266 id=-605559675 status=exact
+check shape=down n=266 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=267 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=267 id=-605559675 status=exact
+check shape=down n=267 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=268 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=268 id=-605559675 status=exact
+check shape=down n=268 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=269 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=269 id=-605559675 status=exact
+check shape=down n=269 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=270 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=270 id=-605559675 status=exact
+check shape=down n=270 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=271 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=271 id=-605559675 status=exact
+check shape=down n=271 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=272 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=272 id=-605559675 status=exact
+check shape=down n=272 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=273 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=273 id=-605559675 status=exact
+check shape=down n=273 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=274 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=274 id=-605559675 status=exact
+check shape=down n=274 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=275 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=275 id=-605559675 status=exact
+check shape=down n=275 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=276 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=276 id=-605559675 status=exact
+check shape=down n=276 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=277 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=277 id=-605559675 status=exact
+check shape=down n=277 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=278 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=278 id=-605559675 status=exact
+check shape=down n=278 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=279 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=279 id=-605559675 status=exact
+check shape=down n=279 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=280 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=280 id=-605559675 status=exact
+check shape=down n=280 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=281 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=281 id=-605559675 status=exact
+check shape=down n=281 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=282 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=282 id=-605559675 status=exact
+check shape=down n=282 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=283 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=283 id=-605559675 status=exact
+check shape=down n=283 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=284 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=284 id=-605559675 status=exact
+check shape=down n=284 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=285 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=285 id=-605559675 status=exact
+check shape=down n=285 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=286 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=286 id=-605559675 status=exact
+check shape=down n=286 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=287 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=287 id=-605559675 status=exact
+check shape=down n=287 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=288 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=288 id=-605559675 status=exact
+check shape=down n=288 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=289 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=289 id=-605559675 status=exact
+check shape=down n=289 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=290 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=290 id=-605559675 status=exact
+check shape=down n=290 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=291 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=291 id=-605559675 status=exact
+check shape=down n=291 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=292 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=292 id=-605559675 status=exact
+check shape=down n=292 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=293 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=293 id=-605559675 status=exact
+check shape=down n=293 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=294 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=294 id=-605559675 status=exact
+check shape=down n=294 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=295 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=295 id=-605559675 status=exact
+check shape=down n=295 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=296 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=296 id=-605559675 status=exact
+check shape=down n=296 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=297 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=297 id=-605559675 status=exact
+check shape=down n=297 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=298 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=298 id=-605559675 status=exact
+check shape=down n=298 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=299 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=299 id=-605559675 status=exact
+check shape=down n=299 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=300 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=300 id=-605559675 status=exact
+check shape=down n=300 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=301 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=301 id=-605559675 status=exact
+check shape=down n=301 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=302 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=302 id=-605559675 status=exact
+check shape=down n=302 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=303 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=303 id=-605559675 status=exact
+check shape=down n=303 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=304 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=304 id=-605559675 status=exact
+check shape=down n=304 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=305 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=305 id=-605559675 status=exact
+check shape=down n=305 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=306 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=306 id=-605559675 status=exact
+check shape=down n=306 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=307 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=307 id=-605559675 status=exact
+check shape=down n=307 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=308 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=308 id=-605559675 status=exact
+check shape=down n=308 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=309 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=309 id=-605559675 status=exact
+check shape=down n=309 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=310 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=310 id=-605559675 status=exact
+check shape=down n=310 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=311 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=311 id=-605559675 status=exact
+check shape=down n=311 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=312 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=312 id=-605559675 status=exact
+check shape=down n=312 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=313 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=313 id=-605559675 status=exact
+check shape=down n=313 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=314 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=314 id=-605559675 status=exact
+check shape=down n=314 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=315 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=315 id=-605559675 status=exact
+check shape=down n=315 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=316 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=316 id=-605559675 status=exact
+check shape=down n=316 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=317 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=317 id=-605559675 status=exact
+check shape=down n=317 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=318 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=318 id=-605559675 status=exact
+check shape=down n=318 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=319 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=319 id=-605559675 status=exact
+check shape=down n=319 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=320 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=320 id=-605559675 status=exact
+check shape=down n=320 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=321 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=321 id=-605559675 status=exact
+check shape=down n=321 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=322 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=322 id=-605559675 status=exact
+check shape=down n=322 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=323 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=323 id=-605559675 status=exact
+check shape=down n=323 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=324 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=324 id=-605559675 status=exact
+check shape=down n=324 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=325 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=325 id=-605559675 status=exact
+check shape=down n=325 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=326 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=326 id=-605559675 status=exact
+check shape=down n=326 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=327 dispatch_match=skipped solutions=83 selected=1
+solution shape=down n=327 id=-605559675 status=exact
+check shape=down n=327 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=328 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=328 id=-605559675 status=exact
+check shape=down n=328 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=329 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=329 id=-605559675 status=exact
+check shape=down n=329 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=330 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=330 id=-605559675 status=exact
+check shape=down n=330 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=331 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=331 id=-605559675 status=exact
+check shape=down n=331 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=332 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=332 id=-605559675 status=exact
+check shape=down n=332 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=333 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=333 id=-605559675 status=exact
+check shape=down n=333 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=334 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=334 id=-605559675 status=exact
+check shape=down n=334 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=335 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=335 id=-605559675 status=exact
+check shape=down n=335 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=336 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=336 id=-605559675 status=exact
+check shape=down n=336 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=337 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=337 id=-605559675 status=exact
+check shape=down n=337 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=338 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=338 id=-605559675 status=exact
+check shape=down n=338 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=339 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=339 id=-605559675 status=exact
+check shape=down n=339 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=340 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=340 id=-605559675 status=exact
+check shape=down n=340 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=341 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=341 id=-605559675 status=exact
+check shape=down n=341 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=342 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=342 id=-605559675 status=exact
+check shape=down n=342 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=343 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=343 id=-605559675 status=exact
+check shape=down n=343 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=344 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=344 id=-605559675 status=exact
+check shape=down n=344 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=345 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=345 id=-605559675 status=exact
+check shape=down n=345 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=346 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=346 id=-605559675 status=exact
+check shape=down n=346 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=347 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=347 id=-605559675 status=exact
+check shape=down n=347 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=348 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=348 id=-605559675 status=exact
+check shape=down n=348 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=349 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=349 id=-605559675 status=exact
+check shape=down n=349 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=350 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=350 id=-605559675 status=exact
+check shape=down n=350 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=351 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=351 id=-605559675 status=exact
+check shape=down n=351 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=352 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=352 id=-605559675 status=exact
+check shape=down n=352 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=353 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=353 id=-605559675 status=exact
+check shape=down n=353 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=354 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=354 id=-605559675 status=exact
+check shape=down n=354 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=355 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=355 id=-605559675 status=exact
+check shape=down n=355 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=356 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=356 id=-605559675 status=exact
+check shape=down n=356 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=357 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=357 id=-605559675 status=exact
+check shape=down n=357 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=358 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=358 id=-605559675 status=exact
+check shape=down n=358 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=359 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=359 id=-605559675 status=exact
+check shape=down n=359 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=360 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=360 id=-605559675 status=exact
+check shape=down n=360 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=361 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=361 id=-605559675 status=exact
+check shape=down n=361 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=362 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=362 id=-605559675 status=exact
+check shape=down n=362 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=363 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=363 id=-605559675 status=exact
+check shape=down n=363 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=364 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=364 id=-605559675 status=exact
+check shape=down n=364 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=365 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=365 id=-605559675 status=exact
+check shape=down n=365 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=366 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=366 id=-605559675 status=exact
+check shape=down n=366 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=367 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=367 id=-605559675 status=exact
+check shape=down n=367 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=368 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=368 id=-605559675 status=exact
+check shape=down n=368 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=369 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=369 id=-605559675 status=exact
+check shape=down n=369 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=370 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=370 id=-605559675 status=exact
+check shape=down n=370 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=371 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=371 id=-605559675 status=exact
+check shape=down n=371 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=372 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=372 id=-605559675 status=exact
+check shape=down n=372 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=373 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=373 id=-605559675 status=exact
+check shape=down n=373 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=374 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=374 id=-605559675 status=exact
+check shape=down n=374 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=375 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=375 id=-605559675 status=exact
+check shape=down n=375 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=376 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=376 id=-605559675 status=exact
+check shape=down n=376 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=377 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=377 id=-605559675 status=exact
+check shape=down n=377 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=378 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=378 id=-605559675 status=exact
+check shape=down n=378 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=379 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=379 id=-605559675 status=exact
+check shape=down n=379 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=380 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=380 id=-605559675 status=exact
+check shape=down n=380 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=381 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=381 id=-605559675 status=exact
+check shape=down n=381 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=382 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=382 id=-605559675 status=exact
+check shape=down n=382 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=383 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=383 id=-605559675 status=exact
+check shape=down n=383 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=384 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=384 id=-605559675 status=exact
+check shape=down n=384 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=385 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=385 id=-605559675 status=exact
+check shape=down n=385 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=386 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=386 id=-605559675 status=exact
+check shape=down n=386 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=387 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=387 id=-605559675 status=exact
+check shape=down n=387 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=388 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=388 id=-605559675 status=exact
+check shape=down n=388 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=389 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=389 id=-605559675 status=exact
+check shape=down n=389 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=390 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=390 id=-605559675 status=exact
+check shape=down n=390 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=391 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=391 id=-605559675 status=exact
+check shape=down n=391 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=392 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=392 id=-605559675 status=exact
+check shape=down n=392 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=393 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=393 id=-605559675 status=exact
+check shape=down n=393 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=394 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=394 id=-605559675 status=exact
+check shape=down n=394 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=395 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=395 id=-605559675 status=exact
+check shape=down n=395 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=396 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=396 id=-605559675 status=exact
+check shape=down n=396 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=397 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=397 id=-605559675 status=exact
+check shape=down n=397 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=398 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=398 id=-605559675 status=exact
+check shape=down n=398 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=399 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=399 id=-605559675 status=exact
+check shape=down n=399 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=400 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=400 id=-605559675 status=exact
+check shape=down n=400 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=401 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=401 id=-605559675 status=exact
+check shape=down n=401 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=402 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=402 id=-605559675 status=exact
+check shape=down n=402 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=403 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=403 id=-605559675 status=exact
+check shape=down n=403 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=404 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=404 id=-605559675 status=exact
+check shape=down n=404 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=405 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=405 id=-605559675 status=exact
+check shape=down n=405 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=406 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=406 id=-605559675 status=exact
+check shape=down n=406 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=407 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=407 id=-605559675 status=exact
+check shape=down n=407 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=408 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=408 id=-605559675 status=exact
+check shape=down n=408 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=409 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=409 id=-605559675 status=exact
+check shape=down n=409 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=410 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=410 id=-605559675 status=exact
+check shape=down n=410 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=411 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=411 id=-605559675 status=exact
+check shape=down n=411 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=412 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=412 id=-605559675 status=exact
+check shape=down n=412 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=413 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=413 id=-605559675 status=exact
+check shape=down n=413 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=414 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=414 id=-605559675 status=exact
+check shape=down n=414 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=415 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=415 id=-605559675 status=exact
+check shape=down n=415 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=416 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=416 id=-605559675 status=exact
+check shape=down n=416 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=417 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=417 id=-605559675 status=exact
+check shape=down n=417 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=418 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=418 id=-605559675 status=exact
+check shape=down n=418 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=419 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=419 id=-605559675 status=exact
+check shape=down n=419 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=420 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=420 id=-605559675 status=exact
+check shape=down n=420 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=421 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=421 id=-605559675 status=exact
+check shape=down n=421 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=422 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=422 id=-605559675 status=exact
+check shape=down n=422 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=423 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=423 id=-605559675 status=exact
+check shape=down n=423 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=424 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=424 id=-605559675 status=exact
+check shape=down n=424 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=425 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=425 id=-605559675 status=exact
+check shape=down n=425 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=426 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=426 id=-605559675 status=exact
+check shape=down n=426 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=427 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=427 id=-605559675 status=exact
+check shape=down n=427 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=428 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=428 id=-605559675 status=exact
+check shape=down n=428 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=429 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=429 id=-605559675 status=exact
+check shape=down n=429 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=430 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=430 id=-605559675 status=exact
+check shape=down n=430 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=431 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=431 id=-605559675 status=exact
+check shape=down n=431 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=432 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=432 id=-605559675 status=exact
+check shape=down n=432 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=433 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=433 id=-605559675 status=exact
+check shape=down n=433 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=434 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=434 id=-605559675 status=exact
+check shape=down n=434 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=435 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=435 id=-605559675 status=exact
+check shape=down n=435 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=436 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=436 id=-605559675 status=exact
+check shape=down n=436 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=437 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=437 id=-605559675 status=exact
+check shape=down n=437 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=438 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=438 id=-605559675 status=exact
+check shape=down n=438 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=439 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=439 id=-605559675 status=exact
+check shape=down n=439 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=440 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=440 id=-605559675 status=exact
+check shape=down n=440 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=441 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=441 id=-605559675 status=exact
+check shape=down n=441 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=442 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=442 id=-605559675 status=exact
+check shape=down n=442 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=443 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=443 id=-605559675 status=exact
+check shape=down n=443 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=444 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=444 id=-605559675 status=exact
+check shape=down n=444 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=445 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=445 id=-605559675 status=exact
+check shape=down n=445 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=446 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=446 id=-605559675 status=exact
+check shape=down n=446 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=447 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=447 id=-605559675 status=exact
+check shape=down n=447 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=448 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=448 id=-605559675 status=exact
+check shape=down n=448 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=449 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=449 id=-605559675 status=exact
+check shape=down n=449 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=450 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=450 id=-605559675 status=exact
+check shape=down n=450 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=451 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=451 id=-605559675 status=exact
+check shape=down n=451 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=452 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=452 id=-605559675 status=exact
+check shape=down n=452 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=453 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=453 id=-605559675 status=exact
+check shape=down n=453 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=454 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=454 id=-605559675 status=exact
+check shape=down n=454 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=455 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=455 id=-605559675 status=exact
+check shape=down n=455 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=456 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=456 id=-605559675 status=exact
+check shape=down n=456 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=457 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=457 id=-605559675 status=exact
+check shape=down n=457 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=458 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=458 id=-605559675 status=exact
+check shape=down n=458 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=459 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=459 id=-605559675 status=exact
+check shape=down n=459 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=460 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=460 id=-605559675 status=exact
+check shape=down n=460 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=461 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=461 id=-605559675 status=exact
+check shape=down n=461 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=462 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=462 id=-605559675 status=exact
+check shape=down n=462 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=463 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=463 id=-605559675 status=exact
+check shape=down n=463 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=464 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=464 id=-605559675 status=exact
+check shape=down n=464 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=465 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=465 id=-605559675 status=exact
+check shape=down n=465 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=466 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=466 id=-605559675 status=exact
+check shape=down n=466 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=467 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=467 id=-605559675 status=exact
+check shape=down n=467 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=468 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=468 id=-605559675 status=exact
+check shape=down n=468 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=469 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=469 id=-605559675 status=exact
+check shape=down n=469 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=470 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=470 id=-605559675 status=exact
+check shape=down n=470 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=471 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=471 id=-605559675 status=exact
+check shape=down n=471 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=472 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=472 id=-605559675 status=exact
+check shape=down n=472 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=473 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=473 id=-605559675 status=exact
+check shape=down n=473 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=474 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=474 id=-605559675 status=exact
+check shape=down n=474 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=475 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=475 id=-605559675 status=exact
+check shape=down n=475 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=476 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=476 id=-605559675 status=exact
+check shape=down n=476 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=477 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=477 id=-605559675 status=exact
+check shape=down n=477 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=478 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=478 id=-605559675 status=exact
+check shape=down n=478 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=479 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=479 id=-605559675 status=exact
+check shape=down n=479 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=480 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=480 id=-605559675 status=exact
+check shape=down n=480 exact=1 missing=0 status=pass
+case shape=down m=5120 k=2304 n=481 dispatch_match=skipped solutions=73 selected=1
+solution shape=down n=481 id=-605559675 status=exact
+check shape=down n=481 exact=1 missing=0 status=pass
+summary cases=458 solutions=458 exact=458 mismatch=0 guard_rejected=0 errors=0 cases_with_exact=458

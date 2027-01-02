@@ -1,0 +1,18 @@
+GPU0 gfx906:sramecc+:xnack- seed=1214
+T=2 parity random=96 ok
+T=2 parity forced=resident/cpu1/cpu2 ok
+T=2 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+T=1 parity random=96 ok
+T=1 parity forced=resident/cpu1/cpu2 ok
+T=1 parity k=1 ties nan-all nan-mixed-ties dim=5119/5118 ok
+parity +/-0 Inf NaN repeated -FLT_MAX extreme tie ok
+T=1 cpuMask=0 cpuPicksPerCpuRow=0 v4lead=16.155 stage384min=11.713 us
+T=1 cpuMask=1 cpuPicksPerCpuRow=1 v4lead=18.378 stage384min=14.887 us
+T=1 cpuMask=1 cpuPicksPerCpuRow=2 v4lead=18.358 stage384min=14.840 us
+T=2 cpuMask=0 cpuPicksPerCpuRow=0 v4lead=18.092 stage384min=12.157 us
+T=2 cpuMask=1 cpuPicksPerCpuRow=1 v4lead=21.650 stage384min=15.257 us
+T=2 cpuMask=2 cpuPicksPerCpuRow=1 v4lead=21.670 stage384min=14.980 us
+T=2 cpuMask=3 cpuPicksPerCpuRow=1 v4lead=21.853 stage384min=15.683 us
+T=2 cpuMask=3 cpuPicksPerCpuRow=2 v4lead=21.855 stage384min=15.677 us
+T=2 cpuMask=2 cpuPicksPerCpuRow=2 v4lead=21.667 stage384min=14.942 us
+PASS pubcheck17 exact + guards + early mailbox

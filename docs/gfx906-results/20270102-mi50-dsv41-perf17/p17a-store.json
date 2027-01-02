@@ -1,0 +1,9 @@
+{
+  "run": "p17a",
+  "page_bytes": 4096,
+  "read": 2606109,
+  "written": 296611,
+  "held": 2630889,
+  "capacity": 8388608,
+  "flushed_slots": 8
+}

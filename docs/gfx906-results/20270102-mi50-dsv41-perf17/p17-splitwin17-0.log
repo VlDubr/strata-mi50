@@ -1,0 +1,16 @@
+gfx906:sramecc+:xnack- gpu=0 seed=1214 q8k=0 T2 k5 IQ17=1 us across quant+GU+quant+DN
+IQ2_XS case=0 entries=10 pairs=0 max_group=1 exact=1 us direct=260.008(+0.0%) g_single=252.584(-2.9%) g256=274.160(+5.4%) g512=270.456(+4.0%) d3=277.408(+6.7%) combo=269.784(+3.8%) d1=254.712(-2.0%)
+IQ2_XS case=1 entries=10 pairs=1 max_group=2 exact=1 us direct=239.712(+0.0%) g_single=238.872(-0.4%) g256=251.400(+4.9%) g512=254.792(+6.3%) d3=262.096(+9.3%) combo=260.832(+8.8%) d1=242.560(+1.2%)
+IQ2_XS case=2 entries=10 pairs=3 max_group=2 exact=1 us direct=199.512(+0.0%) g_single=207.833(+4.2%) g256=213.200(+6.9%) g512=213.808(+7.2%) d3=224.512(+12.5%) combo=234.864(+17.7%) d1=207.400(+4.0%)
+IQ2_XS case=3 entries=10 pairs=5 max_group=2 exact=1 us direct=156.568(+0.0%) g_single=172.704(+10.3%) g256=172.896(+10.4%) g512=174.392(+11.4%) d3=189.608(+21.1%) combo=203.728(+30.1%) d1=169.216(+8.1%)
+IQ2_XS case=4 entries=8 pairs=1 max_group=2 exact=1 us direct=191.296(+0.0%) g_single=191.584(+0.2%) g256=200.816(+5.0%) g512=201.720(+5.4%) d3=209.280(+9.4%) combo=211.376(+10.5%) d1=193.960(+1.4%)
+IQ2_XS case=5 entries=9 pairs=0 max_group=1 exact=1 us direct=237.008(+0.0%) g_single=230.640(-2.7%) g256=247.000(+4.2%) g512=247.288(+4.3%) d3=252.536(+6.6%) combo=246.504(+4.0%) d1=234.416(-1.1%)
+IQ2_XS full parity maps=42 modes=7
+IQ2_XXS case=0 entries=10 pairs=0 max_group=1 exact=1 us direct=241.232(+0.0%) g_single=233.896(-3.0%) g256=250.456(+3.8%) g512=255.160(+5.8%) d3=265.160(+9.9%) combo=256.976(+6.5%) d1=242.592(+0.6%)
+IQ2_XXS case=1 entries=10 pairs=1 max_group=2 exact=1 us direct=222.240(+0.0%) g_single=219.496(-1.2%) g256=235.024(+5.8%) g512=240.008(+8.0%) d3=249.384(+12.2%) combo=246.264(+10.8%) d1=227.792(+2.5%)
+IQ2_XXS case=2 entries=10 pairs=3 max_group=2 exact=1 us direct=186.920(+0.0%) g_single=190.808(+2.1%) g256=199.176(+6.6%) g512=202.160(+8.2%) d3=214.424(+14.7%) combo=219.512(+17.4%) d1=196.968(+5.4%)
+IQ2_XXS case=3 entries=10 pairs=5 max_group=2 exact=1 us direct=150.144(+0.0%) g_single=164.704(+9.7%) g256=164.384(+9.5%) g512=162.072(+7.9%) d3=182.120(+21.3%) combo=195.200(+30.0%) d1=161.808(+7.8%)
+IQ2_XXS case=4 entries=8 pairs=1 max_group=2 exact=1 us direct=178.544(+0.0%) g_single=176.192(-1.3%) g256=187.336(+4.9%) g512=190.608(+6.8%) d3=200.864(+12.5%) combo=199.640(+11.8%) d1=184.296(+3.2%)
+IQ2_XXS case=5 entries=9 pairs=0 max_group=1 exact=1 us direct=220.672(+0.0%) g_single=211.776(-4.0%) g256=228.496(+3.5%) g512=231.704(+5.0%) d3=242.888(+10.1%) combo=234.200(+6.1%) d1=221.168(+0.2%)
+IQ2_XXS full parity maps=42 modes=7
+PASS SPLIT T2 k5; FP32 H/part, Q8 and scales, gaps, guards

@@ -1,0 +1,11 @@
+seed=1705
+gfx906:sramecc+:xnack- GPU3, 9 samples x 24 calls, timing in us
+matrix NC nj n k mode-threads-mask median min max delta
+T=1 mode=SUB8=2 us=45.637 vs_sub8_saved_us=0.000 wins=0/9 fill_us=75.240 amortize_calls=-1.0 bits=32768 packed_bytes=28835840
+T=1 mode=p64 us=42.033 vs_sub8_saved_us=3.720 wins=9/9 fill_us=75.240 amortize_calls=20.2 bits=32768 packed_bytes=28835840
+T=1 mode=p128 us=42.433 vs_sub8_saved_us=3.193 wins=9/9 fill_us=75.240 amortize_calls=23.6 bits=32768 packed_bytes=28835840
+T=1 mode=p256 us=42.387 vs_sub8_saved_us=3.410 wins=9/9 fill_us=75.240 amortize_calls=22.1 bits=32768 packed_bytes=28835840
+T=2 mode=SUB8=2 us=48.150 vs_sub8_saved_us=0.000 wins=0/9 fill_us=76.160 amortize_calls=-1.0 bits=65536 packed_bytes=28835840
+T=2 mode=p64 us=45.540 vs_sub8_saved_us=2.550 wins=9/9 fill_us=76.160 amortize_calls=29.9 bits=65536 packed_bytes=28835840
+T=2 mode=p128 us=44.017 vs_sub8_saved_us=4.263 wins=9/9 fill_us=76.160 amortize_calls=17.9 bits=65536 packed_bytes=28835840
+T=2 mode=p256 us=43.840 vs_sub8_saved_us=4.457 wins=9/9 fill_us=76.160 amortize_calls=17.1 bits=65536 packed_bytes=28835840

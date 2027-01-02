@@ -1,0 +1,25 @@
+gfx906:sramecc+:xnack- GPU=2 seed=5417 Q3_K down17+wait13+post, ready replies only in timing, ABBA 9x32
+T=1 masks=31,-1 shared_picks=0 cpu=0,-1 mode=poll stagepack_us=56.720 test_us=54.102 paired_saved_us=3.015 wins=9/9
+T=1 masks=31,-1 shared_picks=0 cpu=0,-1 mode=poll_copy stagepack_us=58.702 test_us=55.120 paired_saved_us=3.627 wins=9/9
+T=1 masks=21,-1 shared_picks=0 cpu=1,-1 mode=poll stagepack_us=40.837 test_us=37.630 paired_saved_us=3.217 wins=9/9
+T=1 masks=21,-1 shared_picks=0 cpu=1,-1 mode=poll_copy stagepack_us=41.210 test_us=37.100 paired_saved_us=4.045 wins=9/9
+T=1 masks=15,-1 shared_picks=0 cpu=1,-1 mode=poll stagepack_us=49.715 test_us=46.697 paired_saved_us=3.007 wins=9/9
+T=1 masks=15,-1 shared_picks=0 cpu=1,-1 mode=poll_copy stagepack_us=50.317 test_us=46.072 paired_saved_us=4.152 wins=9/9
+T=1 masks=0,-1 shared_picks=0 cpu=0,-1 mode=poll stagepack_us=13.350 test_us=10.357 paired_saved_us=2.990 wins=9/9
+T=1 masks=0,-1 shared_picks=0 cpu=0,-1 mode=poll_copy stagepack_us=13.527 test_us=10.412 paired_saved_us=3.093 wins=9/9
+PASS T=1 ready=120 delayed=72 guards+parts+outputs+flags+copied_bytes
+T=2 masks=31,31 shared_picks=0 cpu=0,0 mode=poll stagepack_us=107.920 test_us=111.210 paired_saved_us=-3.070 wins=0/9
+T=2 masks=31,31 shared_picks=0 cpu=0,0 mode=poll_copy stagepack_us=108.705 test_us=111.205 paired_saved_us=-2.713 wins=0/9
+T=2 masks=21,21 shared_picks=1 cpu=1,1 mode=poll stagepack_us=47.712 test_us=47.637 paired_saved_us=0.552 wins=6/9
+T=2 masks=21,21 shared_picks=1 cpu=1,1 mode=poll_copy stagepack_us=48.422 test_us=45.705 paired_saved_us=2.717 wins=9/9
+T=2 masks=31,21 shared_picks=0 cpu=0,1 mode=poll stagepack_us=90.045 test_us=92.087 paired_saved_us=-1.980 wins=0/9
+T=2 masks=31,21 shared_picks=0 cpu=0,1 mode=poll_copy stagepack_us=90.437 test_us=91.012 paired_saved_us=-0.540 wins=1/9
+T=2 masks=21,31 shared_picks=0 cpu=1,0 mode=poll stagepack_us=89.797 test_us=92.100 paired_saved_us=-2.137 wins=0/9
+T=2 masks=21,31 shared_picks=0 cpu=1,0 mode=poll_copy stagepack_us=90.152 test_us=90.975 paired_saved_us=-0.812 wins=0/9
+T=2 masks=15,15 shared_picks=0 cpu=1,1 mode=poll stagepack_us=90.867 test_us=92.655 paired_saved_us=-1.885 wins=0/9
+T=2 masks=15,15 shared_picks=0 cpu=1,1 mode=poll_copy stagepack_us=91.565 test_us=91.037 paired_saved_us=0.485 wins=7/9
+T=2 masks=0,0 shared_picks=1 cpu=0,0 mode=poll stagepack_us=17.727 test_us=14.932 paired_saved_us=2.752 wins=9/9
+T=2 masks=0,0 shared_picks=1 cpu=0,0 mode=poll_copy stagepack_us=17.807 test_us=14.922 paired_saved_us=2.870 wins=9/9
+T=2 masks=31,31 shared_picks=1 cpu=0,0 mode=poll stagepack_us=67.547 test_us=67.725 paired_saved_us=-0.055 wins=4/9
+T=2 masks=31,31 shared_picks=1 cpu=0,0 mode=poll_copy stagepack_us=68.345 test_us=68.340 paired_saved_us=-0.018 wins=4/9
+PASS T=2 ready=120 delayed=72 guards+parts+outputs+flags+copied_bytes

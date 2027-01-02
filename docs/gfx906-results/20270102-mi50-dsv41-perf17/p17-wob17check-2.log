@@ -1,0 +1,6 @@
+GPU2 gfx906:sramecc+:xnack- seed=7331 3 raw Q5_K maps 9 ABBA x 12 GEMV13+hc_post, Q8 outside events
+T=1 quad-prod base_us=47.913 us=45.300 saved_us=+2.560 wins=9/9 exact=1
+T=1 exact=24/24
+T=2 quad-prod base_us=50.980 us=50.313 saved_us=+0.720 wins=9/9 exact=1
+T=2 exact=24/24
+elapsed=0.577s

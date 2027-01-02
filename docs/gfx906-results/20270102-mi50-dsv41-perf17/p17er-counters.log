@@ -1,0 +1,49 @@
+ds4 loadphases17 phase=model_begin anon=145555456 file=4022272 shmem=0 inactive_file=3231744 refault_file=660
+ds4 loadphases17 phase=model_begin ms=0.10 delta_ms=0.10 scan_ms=0.24 proc_r=0 proc_delta=-1 cg_r=4014080 cg_delta=-1 cg_resolved=1 avail=110624899072
+ds4 loadphases17 phase=pack_open anon=157769728 file=7720960 shmem=0 inactive_file=6926336 refault_file=1563
+ds4 loadphases17 phase=pack_open ms=40.73 delta_ms=40.39 scan_ms=0.11 proc_r=3698688 proc_delta=3698688 cg_r=7712768 cg_delta=3698688 cg_resolved=1 avail=110608011264
+ds4 loadphases17 phase=dense_ready anon=795639808 file=10144436224 shmem=3113734144 inactive_file=7029780480 refault_file=1653882
+ds4 loadphases17 phase=dense_ready ms=10789.16 delta_ms=10748.31 scan_ms=0.31 proc_r=7026614272 proc_delta=7022915584 cg_r=7030628352 cg_delta=7022915584 cg_resolved=1 avail=106956095488
+ds4 loadphases17 load17=1 mmap_experts=0 cache=0 mode=2
+ds4 loadphases17 phase=gpu_begin lane=cpu_all payload=53879777280 resident=17687883360 unknown=0 full=260 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=gpu_begin lane=gpu_all payload=121368729600 resident=4200582240 unknown=0 full=40 ranges=31917 lost=0 gained=0
+ds4 loadphases17 phase=gpu_begin mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=gpu_begin anon=795639808 file=10144436224 shmem=3113734144 inactive_file=7029780480 refault_file=1653882
+ds4 loadphases17 phase=gpu_begin ms=10789.58 delta_ms=0.11 scan_ms=3407.79 proc_r=7026614272 proc_delta=0 cg_r=7030628352 cg_delta=0 cg_resolved=1 avail=106964303872
+ds4 loadphases17 phase=gpu_join lane=cpu_all payload=53879777280 resident=18514012160 unknown=0 full=1501 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=gpu_join lane=gpu_all payload=121368729600 resident=528111616 unknown=0 full=0 ranges=31917 lost=0 gained=0
+ds4 loadphases17 phase=gpu_join mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=gpu_join anon=795836416 file=11430977536 shmem=3113734144 inactive_file=8316321792 refault_file=2489071
+ds4 loadphases17 phase=gpu_join ms=226230.76 delta_ms=212033.40 scan_ms=3377.08 proc_r=125153157120 proc_delta=118126542848 cg_r=125157171200 cg_delta=118126542848 cg_resolved=1 avail=107222642688
+ds4 loadphases17 phase=cpu_budget lane=cpu_all payload=53879777280 resident=18514012160 unknown=0 full=1501 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=cpu_budget mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=cpu_budget anon=795836416 file=11430977536 shmem=3113734144 inactive_file=8316321792 refault_file=2489071
+ds4 loadphases17 phase=cpu_budget ms=229608.36 delta_ms=0.53 scan_ms=1240.22 proc_r=125153157120 proc_delta=0 cg_r=125157171200 cg_delta=0 cg_resolved=1 avail=107198914560
+ds4 loadphases17 phase=cpu_snapshot anon=795836416 file=11430977536 shmem=3113734144 inactive_file=8316321792 refault_file=2489071
+ds4 loadphases17 phase=cpu_snapshot ms=230849.48 delta_ms=0.90 scan_ms=0.08 proc_r=125153157120 proc_delta=0 cg_r=125157171200 cg_delta=0 cg_resolved=1 avail=107198914560
+ds4 loadphases17 phase=cpu_snapshot lane=copy_jobs payload=53879777280 resident=18514012160 unknown=0 full=1501 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=cpu_read_begin anon=795836416 file=11430981632 shmem=3113734144 inactive_file=8316321792 refault_file=2489071
+ds4 loadphases17 phase=cpu_read_begin ms=232092.38 delta_ms=1242.82 scan_ms=0.15 proc_r=125153157120 proc_delta=0 cg_r=125157171200 cg_delta=0 cg_resolved=1 avail=107190763520
+ds4 loadphases17 phase=cpu_read_join anon=54675648512 file=33515311104 shmem=3113734144 inactive_file=30400561152 refault_file=4831679
+ds4 loadphases17 phase=cpu_read_join ms=306048.14 delta_ms=73955.61 scan_ms=0.36 proc_r=161488261120 proc_delta=36335104000 cg_r=161492275200 cg_delta=36335104000 cg_resolved=1 avail=53438963712
+ds4 loadphases17 phase=cpu_pre_read lane=copy_jobs payload=53879777280 resident=18458735520 unknown=0 full=832 ranges=14163 lost=72877792 gained=17601152
+ds4 loadphases17 phase=cpu_pin_end lane=cpu_all payload=53879777280 resident=43233166528 unknown=0 full=2787 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=cpu_pin_end mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=cpu_pin_end anon=54675652608 file=33239199744 shmem=3113734144 inactive_file=30124486656 refault_file=4831679
+ds4 loadphases17 phase=cpu_pin_end ms=317747.15 delta_ms=11698.64 scan_ms=2708.97 proc_r=161488261120 proc_delta=0 cg_r=161492275200 cg_delta=0 cg_resolved=1 avail=52779528192
+ds4 loadphases17 phase=expert_ready lane=cpu_all payload=53879777280 resident=43233166528 unknown=0 full=2787 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=expert_ready mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=expert_ready anon=54675652608 file=33239199744 shmem=3113734144 inactive_file=30124486656 refault_file=4831679
+ds4 loadphases17 phase=expert_ready ms=320456.31 delta_ms=0.19 scan_ms=1423.97 proc_r=161488261120 proc_delta=0 cg_r=161492275200 cg_delta=0 cg_resolved=1 avail=52748476416
+ds4 loadphases17 phase=shadow_begin anon=54678851584 file=33643999232 shmem=3518533632 inactive_file=30124544000 refault_file=4831679
+ds4 loadphases17 phase=shadow_begin ms=322223.33 delta_ms=343.04 scan_ms=0.20 proc_r=161488261120 proc_delta=0 cg_r=161492275200 cg_delta=0 cg_resolved=1 avail=52319555584
+ds4 loadphases17 phase=shadow_end lane=cpu_all payload=53879777280 resident=25576542528 unknown=0 full=1679 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=shadow_end mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=shadow_end anon=54678851584 file=37499514880 shmem=21773590528 inactive_file=15725002752 refault_file=4831679
+ds4 loadphases17 phase=shadow_end ms=362440.08 delta_ms=40216.55 scan_ms=1352.46 proc_r=161488261120 proc_delta=0 cg_r=161492275200 cg_delta=0 cg_resolved=1 avail=33895862272
+ds4 loadphases17 phase=model_ready lane=cpu_all payload=53879777280 resident=25576542528 unknown=0 full=1679 ranges=14163 lost=0 gained=0
+ds4 loadphases17 phase=model_ready lane=gpu_all payload=121368729600 resident=575754208 unknown=0 full=0 ranges=31917 lost=0 gained=0
+ds4 loadphases17 phase=model_ready mincore_check_permissions=1 nonowner_fds=9
+ds4 loadphases17 phase=model_ready anon=54700085248 file=39648280576 shmem=23922352128 inactive_file=15725006848 refault_file=4831679
+ds4 loadphases17 phase=model_ready ms=366239.40 delta_ms=2446.86 scan_ms=3445.95 proc_r=161488261120 proc_delta=0 cg_r=161492275200 cg_delta=0 cg_resolved=1 avail=31336849408
+ds4 slots: retained 34 verified snapshot(s), 2145264628 bytes in RAM at startup

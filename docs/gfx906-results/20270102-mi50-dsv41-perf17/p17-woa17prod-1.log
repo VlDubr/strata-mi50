@@ -1,0 +1,5 @@
+woa17 gfx906 GPU1 9 ABBA rounds 32 launches per sample, us/input
+na=1 pos=131071 rd=32 baseline_us=15.917 us=4.213 saved_us=+11.705 wins=9/9 exact=1
+na=1 pos=131071 rd=64 baseline_us=15.255 us=4.085 saved_us=+11.170 wins=9/9 exact=1
+na=1 pos=131071 rd=128 baseline_us=15.430 us=4.245 saved_us=+11.198 wins=9/9 exact=1
+woa17 exact=30 full buffer comparisons, elapsed 0.604s

@@ -1,0 +1,113 @@
+touch=0 span_mib=12 pages=18432 populate_s=1.7207 free_mib=53240 elapsed_s=1.7811
+pass=0 layout=0 thp_mib=36864 exact=1 elapsed=2.016
+pass=0 layout=0 r=0 nt=1 mode=0 p50_us=280.53 p95_us=379.01 mean_us=293.39
+pass=0 layout=0 r=0 nt=1 mode=2 p50_us=271.11 p95_us=306.75 mean_us=262.29
+pass=0 layout=0 r=1 nt=2 mode=2 p50_us=283.92 p95_us=317.95 mean_us=277.89
+pass=0 layout=0 r=1 nt=2 mode=0 p50_us=282.65 p95_us=324.78 mean_us=285.82
+pass=0 layout=0 r=2 nt=1 mode=0 p50_us=271.55 p95_us=299.76 mean_us=269.29
+pass=0 layout=0 r=2 nt=1 mode=2 p50_us=270.92 p95_us=304.39 mean_us=262.12
+pass=0 layout=0 r=3 nt=2 mode=2 p50_us=286.06 p95_us=327.61 mean_us=281.98
+pass=0 layout=0 r=3 nt=2 mode=0 p50_us=285.39 p95_us=332.22 mean_us=289.15
+pass=0 layout=0 r=4 nt=1 mode=0 p50_us=272.44 p95_us=303.96 mean_us=269.79
+pass=0 layout=0 r=4 nt=1 mode=2 p50_us=270.40 p95_us=303.22 mean_us=262.08
+pass=0 layout=0 r=5 nt=2 mode=2 p50_us=284.43 p95_us=319.81 mean_us=277.92
+pass=0 layout=0 r=5 nt=2 mode=0 p50_us=282.26 p95_us=320.56 mean_us=285.10
+touch=1 span_mib=1024 pages=18432 populate_s=1.7132 free_mib=53185 elapsed_s=4.5274
+pass=1 layout=1 thp_mib=36864 exact=1 elapsed=4.755
+pass=1 layout=1 r=0 nt=1 mode=2 p50_us=272.65 p95_us=330.85 mean_us=270.29
+pass=1 layout=1 r=0 nt=1 mode=0 p50_us=271.33 p95_us=307.65 mean_us=269.54
+pass=1 layout=1 r=1 nt=2 mode=0 p50_us=281.89 p95_us=322.48 mean_us=286.19
+pass=1 layout=1 r=1 nt=2 mode=2 p50_us=283.46 p95_us=320.20 mean_us=278.96
+pass=1 layout=1 r=2 nt=1 mode=2 p50_us=266.95 p95_us=306.11 mean_us=262.21
+pass=1 layout=1 r=2 nt=1 mode=0 p50_us=270.78 p95_us=305.84 mean_us=269.80
+pass=1 layout=1 r=3 nt=2 mode=0 p50_us=281.79 p95_us=323.06 mean_us=285.96
+pass=1 layout=1 r=3 nt=2 mode=2 p50_us=283.92 p95_us=317.71 mean_us=277.56
+pass=1 layout=1 r=4 nt=1 mode=2 p50_us=268.42 p95_us=302.75 mean_us=261.74
+pass=1 layout=1 r=4 nt=1 mode=0 p50_us=270.00 p95_us=304.48 mean_us=269.76
+pass=1 layout=1 r=5 nt=2 mode=0 p50_us=281.23 p95_us=321.99 mean_us=285.48
+pass=1 layout=1 r=5 nt=2 mode=2 p50_us=283.81 p95_us=320.90 mean_us=277.39
+touch=2 span_mib=8192 pages=18432 populate_s=1.7038 free_mib=53105 elapsed_s=7.2542
+pass=2 layout=2 thp_mib=36864 exact=1 elapsed=7.478
+pass=2 layout=2 r=0 nt=1 mode=0 p50_us=265.36 p95_us=344.26 mean_us=272.63
+pass=2 layout=2 r=0 nt=1 mode=2 p50_us=254.19 p95_us=296.68 mean_us=252.71
+pass=2 layout=2 r=1 nt=2 mode=2 p50_us=277.02 p95_us=310.81 mean_us=271.82
+pass=2 layout=2 r=1 nt=2 mode=0 p50_us=278.55 p95_us=320.93 mean_us=281.71
+pass=2 layout=2 r=2 nt=1 mode=0 p50_us=260.48 p95_us=299.65 mean_us=263.85
+pass=2 layout=2 r=2 nt=1 mode=2 p50_us=253.38 p95_us=296.98 mean_us=253.25
+pass=2 layout=2 r=3 nt=2 mode=2 p50_us=275.83 p95_us=311.32 mean_us=271.02
+pass=2 layout=2 r=3 nt=2 mode=0 p50_us=279.44 p95_us=316.74 mean_us=282.32
+pass=2 layout=2 r=4 nt=1 mode=0 p50_us=262.18 p95_us=301.95 mean_us=263.31
+pass=2 layout=2 r=4 nt=1 mode=2 p50_us=254.41 p95_us=296.68 mean_us=252.93
+pass=2 layout=2 r=5 nt=2 mode=2 p50_us=277.88 p95_us=315.69 mean_us=272.82
+pass=2 layout=2 r=5 nt=2 mode=0 p50_us=278.70 p95_us=323.96 mean_us=282.63
+touch=3 span_mib=36864 pages=18432 populate_s=1.5706 free_mib=53097 elapsed_s=9.8325
+pass=3 layout=3 thp_mib=36864 exact=1 elapsed=10.054
+pass=3 layout=3 r=0 nt=1 mode=2 p50_us=237.21 p95_us=303.39 mean_us=242.57
+pass=3 layout=3 r=0 nt=1 mode=0 p50_us=253.53 p95_us=291.25 mean_us=256.40
+pass=3 layout=3 r=1 nt=2 mode=0 p50_us=276.01 p95_us=323.31 mean_us=280.42
+pass=3 layout=3 r=1 nt=2 mode=2 p50_us=258.39 p95_us=302.21 mean_us=262.67
+pass=3 layout=3 r=2 nt=1 mode=2 p50_us=238.45 p95_us=278.34 mean_us=238.92
+pass=3 layout=3 r=2 nt=1 mode=0 p50_us=257.43 p95_us=292.43 mean_us=260.34
+pass=3 layout=3 r=3 nt=2 mode=0 p50_us=280.83 p95_us=328.26 mean_us=286.04
+pass=3 layout=3 r=3 nt=2 mode=2 p50_us=263.88 p95_us=316.57 mean_us=268.96
+pass=3 layout=3 r=4 nt=1 mode=2 p50_us=237.98 p95_us=287.99 mean_us=241.41
+pass=3 layout=3 r=4 nt=1 mode=0 p50_us=258.12 p95_us=301.03 mean_us=260.38
+pass=3 layout=3 r=5 nt=2 mode=0 p50_us=284.91 p95_us=334.90 mean_us=289.86
+pass=3 layout=3 r=5 nt=2 mode=2 p50_us=260.16 p95_us=306.57 mean_us=263.46
+touch=3 span_mib=36864 pages=18432 populate_s=1.3138 free_mib=53035 elapsed_s=12.1418
+pass=4 layout=3 thp_mib=36864 exact=1 elapsed=12.365
+pass=4 layout=3 r=0 nt=1 mode=0 p50_us=252.26 p95_us=322.71 mean_us=260.53
+pass=4 layout=3 r=0 nt=1 mode=2 p50_us=231.58 p95_us=278.44 mean_us=232.89
+pass=4 layout=3 r=1 nt=2 mode=2 p50_us=254.20 p95_us=296.11 mean_us=256.73
+pass=4 layout=3 r=1 nt=2 mode=0 p50_us=271.36 p95_us=304.98 mean_us=275.21
+pass=4 layout=3 r=2 nt=1 mode=0 p50_us=249.98 p95_us=285.22 mean_us=252.69
+pass=4 layout=3 r=2 nt=1 mode=2 p50_us=233.13 p95_us=280.76 mean_us=233.09
+pass=4 layout=3 r=3 nt=2 mode=2 p50_us=253.54 p95_us=296.74 mean_us=256.82
+pass=4 layout=3 r=3 nt=2 mode=0 p50_us=272.68 p95_us=305.33 mean_us=275.33
+pass=4 layout=3 r=4 nt=1 mode=0 p50_us=249.42 p95_us=283.51 mean_us=252.35
+pass=4 layout=3 r=4 nt=1 mode=2 p50_us=230.27 p95_us=278.69 mean_us=232.78
+pass=4 layout=3 r=5 nt=2 mode=2 p50_us=252.89 p95_us=294.75 mean_us=257.26
+pass=4 layout=3 r=5 nt=2 mode=0 p50_us=272.51 p95_us=308.45 mean_us=275.58
+touch=2 span_mib=8192 pages=18432 populate_s=1.3176 free_mib=53110 elapsed_s=14.4417
+pass=5 layout=2 thp_mib=36864 exact=1 elapsed=14.664
+pass=5 layout=2 r=0 nt=1 mode=2 p50_us=239.63 p95_us=305.67 mean_us=245.19
+pass=5 layout=2 r=0 nt=1 mode=0 p50_us=251.99 p95_us=291.37 mean_us=255.83
+pass=5 layout=2 r=1 nt=2 mode=0 p50_us=273.72 p95_us=309.37 mean_us=277.25
+pass=5 layout=2 r=1 nt=2 mode=2 p50_us=255.53 p95_us=297.72 mean_us=260.41
+pass=5 layout=2 r=2 nt=1 mode=2 p50_us=235.70 p95_us=281.40 mean_us=238.13
+pass=5 layout=2 r=2 nt=1 mode=0 p50_us=250.57 p95_us=291.52 mean_us=256.25
+pass=5 layout=2 r=3 nt=2 mode=0 p50_us=274.56 p95_us=310.67 mean_us=277.68
+pass=5 layout=2 r=3 nt=2 mode=2 p50_us=256.36 p95_us=297.90 mean_us=260.53
+pass=5 layout=2 r=4 nt=1 mode=2 p50_us=237.60 p95_us=284.32 mean_us=239.47
+pass=5 layout=2 r=4 nt=1 mode=0 p50_us=251.46 p95_us=289.75 mean_us=255.69
+pass=5 layout=2 r=5 nt=2 mode=0 p50_us=277.17 p95_us=320.74 mean_us=280.70
+pass=5 layout=2 r=5 nt=2 mode=2 p50_us=269.43 p95_us=316.42 mean_us=272.48
+touch=1 span_mib=1024 pages=18432 populate_s=1.3180 free_mib=53027 elapsed_s=16.7492
+pass=6 layout=1 thp_mib=36864 exact=1 elapsed=16.971
+pass=6 layout=1 r=0 nt=1 mode=0 p50_us=260.16 p95_us=328.06 mean_us=266.39
+pass=6 layout=1 r=0 nt=1 mode=2 p50_us=237.27 p95_us=280.26 mean_us=238.12
+pass=6 layout=1 r=1 nt=2 mode=2 p50_us=259.20 p95_us=299.68 mean_us=262.06
+pass=6 layout=1 r=1 nt=2 mode=0 p50_us=275.24 p95_us=313.07 mean_us=278.59
+pass=6 layout=1 r=2 nt=1 mode=0 p50_us=253.60 p95_us=292.90 mean_us=257.52
+pass=6 layout=1 r=2 nt=1 mode=2 p50_us=238.70 p95_us=280.78 mean_us=238.75
+pass=6 layout=1 r=3 nt=2 mode=2 p50_us=257.60 p95_us=296.03 mean_us=260.31
+pass=6 layout=1 r=3 nt=2 mode=0 p50_us=274.94 p95_us=314.17 mean_us=279.01
+pass=6 layout=1 r=4 nt=1 mode=0 p50_us=255.83 p95_us=293.67 mean_us=257.58
+pass=6 layout=1 r=4 nt=1 mode=2 p50_us=237.50 p95_us=280.32 mean_us=238.26
+pass=6 layout=1 r=5 nt=2 mode=2 p50_us=259.13 p95_us=298.97 mean_us=261.04
+pass=6 layout=1 r=5 nt=2 mode=0 p50_us=275.73 p95_us=311.65 mean_us=278.24
+touch=0 span_mib=12 pages=18432 populate_s=1.3136 free_mib=53026 elapsed_s=19.0486
+pass=7 layout=0 thp_mib=36864 exact=1 elapsed=19.271
+pass=7 layout=0 r=0 nt=1 mode=2 p50_us=265.86 p95_us=345.86 mean_us=266.73
+pass=7 layout=0 r=0 nt=1 mode=0 p50_us=266.88 p95_us=297.97 mean_us=267.08
+pass=7 layout=0 r=1 nt=2 mode=0 p50_us=279.00 p95_us=318.21 mean_us=283.45
+pass=7 layout=0 r=1 nt=2 mode=2 p50_us=278.90 p95_us=315.89 mean_us=274.48
+pass=7 layout=0 r=2 nt=1 mode=2 p50_us=258.08 p95_us=298.67 mean_us=257.53
+pass=7 layout=0 r=2 nt=1 mode=0 p50_us=267.70 p95_us=299.33 mean_us=266.77
+pass=7 layout=0 r=3 nt=2 mode=0 p50_us=280.33 p95_us=316.59 mean_us=283.52
+pass=7 layout=0 r=3 nt=2 mode=2 p50_us=277.43 p95_us=313.90 mean_us=274.48
+pass=7 layout=0 r=4 nt=1 mode=2 p50_us=258.68 p95_us=298.07 mean_us=257.33
+pass=7 layout=0 r=4 nt=1 mode=0 p50_us=267.18 p95_us=298.95 mean_us=266.47
+pass=7 layout=0 r=5 nt=2 mode=0 p50_us=279.67 p95_us=318.70 mean_us=284.44
+pass=7 layout=0 r=5 nt=2 mode=2 p50_us=276.70 p95_us=316.72 mean_us=274.78
+PASS identical h + y, first touch ABCDDCBA, swap_delta=0 elapsed_s=20.061

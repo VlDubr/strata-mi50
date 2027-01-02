@@ -1,0 +1,27 @@
+gcc version 15.2.0 (Ubuntu 15.2.0-16ubuntu1)
+fbd09abb5a1103ed1fc2dd9a9233adad933fac9a9213560b05a5141461eac06e  cputail17.cpp
+START 128 15 1 0
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+base nt=1 gap=0 p50_us=286.16 p95_us=323.83 mean_us=285.82
+tail nt=1 gap=0 p50_us=280.25 p95_us=318.41 mean_us=281.19
+paired median delta=-2.13% wins=15/15
+FINISH 128 15 1 0
+START 128 15 2 0
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+base nt=2 gap=0 p50_us=283.73 p95_us=334.76 mean_us=287.56
+tail nt=2 gap=0 p50_us=283.25 p95_us=334.92 mean_us=285.40
+paired median delta=-0.26% wins=8/15
+FINISH 128 15 2 0
+START 128 15 1 300
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+base nt=1 gap=300 p50_us=313.31 p95_us=379.55 mean_us=320.38
+tail nt=1 gap=300 p50_us=308.68 p95_us=372.73 mean_us=317.29
+paired median delta=-1.14% wins=14/15
+FINISH 128 15 1 300
+START 128 15 2 300
+PASS guard, tile coverage, bitwise h/hq/y for IQ2_XXS/XS/S, nt=1,2. Q3_K iq256x / zen17
+base nt=2 gap=300 p50_us=321.30 p95_us=388.48 mean_us=325.69
+tail nt=2 gap=300 p50_us=317.11 p95_us=385.54 mean_us=323.04
+paired median delta=-1.37% wins=12/15
+FINISH 128 15 2 300
+rc=0

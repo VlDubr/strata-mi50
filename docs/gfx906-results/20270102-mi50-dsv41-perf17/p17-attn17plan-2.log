@@ -1,0 +1,37 @@
+gfx906:sramecc+:xnack- GPU2, 5 rounds, microseconds, bytes=113602096
+timing T=7 n=1523 R=2 p0=3040 pitch=262208 reps=16 base=27.470 pair=21.090 single=20.610 saved=6.430 wins=5/5 checked=1835520
+timing T=7 n=3047 R=1 p0=3040 pitch=262208 reps=16 base=42.320 pair=21.995 single=24.890 saved=20.295 wins=5/5 checked=1835520
+timing T=7 n=7617 R=2 p0=15228 pitch=262208 reps=16 base=83.230 pair=31.490 single=37.930 saved=51.745 wins=5/5 checked=1835520
+timing T=7 n=9141 R=1 p0=9134 pitch=262208 reps=16 base=103.305 pair=43.990 single=46.710 saved=59.385 wins=5/5 checked=1835520
+timing T=7 n=15235 R=1 p0=15228 pitch=262208 reps=9 base=158.897 pair=54.835 single=60.009 saved=104.089 wins=5/5 checked=1835520
+timing T=7 n=15235 R=2 p0=30463 pitch=262208 reps=9 base=159.306 pair=54.933 single=60.107 saved=104.373 wins=5/5 checked=1835520
+timing T=9 n=1524 R=2 p0=3040 pitch=262208 reps=16 base=32.670 pair=21.320 single=21.200 saved=11.395 wins=5/5 checked=2359936
+timing T=9 n=3049 R=1 p0=3040 pitch=262208 reps=16 base=50.695 pair=22.700 single=25.360 saved=27.995 wins=5/5 checked=2359936
+timing T=9 n=7622 R=2 p0=15236 pitch=262208 reps=14 base=104.023 pair=43.429 single=46.766 saved=60.594 wins=5/5 checked=2359936
+timing T=9 n=9147 R=1 p0=9138 pitch=262208 reps=12 base=124.800 pair=45.907 single=52.347 saved=78.880 wins=5/5 checked=2359936
+timing T=9 n=15245 R=1 p0=15236 pitch=262208 reps=7 base=198.720 pair=66.628 single=72.000 saved=132.125 wins=5/5 checked=2359936
+timing T=9 n=15245 R=2 p0=30481 pitch=262208 reps=7 base=198.788 pair=66.663 single=72.011 saved=132.228 wins=5/5 checked=2359936
+timing T=32 n=528 R=2 p0=1024 pitch=262208 reps=16 base=41.635 pair=29.235 single=24.655 saved=12.405 wins=5/5 checked=8390720
+timing T=32 n=544 R=1 p0=512 pitch=262208 reps=16 base=41.635 pair=29.255 single=24.665 saved=12.405 wins=5/5 checked=8390720
+timing T=32 n=1024 R=1 p0=992 pitch=262208 reps=16 base=61.855 pair=30.590 single=30.450 saved=31.260 wins=5/5 checked=8390720
+timing T=32 n=1024 R=2 p0=2016 pitch=262208 reps=16 base=61.890 pair=30.635 single=30.400 saved=31.255 wins=5/5 checked=8390720
+timing T=32 n=2048 R=1 p0=2016 pitch=262208 reps=15 base=103.610 pair=43.184 single=46.987 saved=60.405 wins=5/5 checked=8390720
+timing T=32 n=2048 R=2 p0=4064 pitch=262208 reps=15 base=103.642 pair=43.200 single=46.939 saved=60.427 wins=5/5 checked=8390720
+timing T=32 n=2052 R=2 p0=4073 pitch=262208 reps=15 base=103.909 pair=43.227 single=47.776 saved=60.651 wins=5/5 checked=8390720
+timing T=32 n=4089 R=2 p0=8146 pitch=262208 reps=7 base=197.062 pair=67.543 single=72.400 saved=129.520 wins=5/5 checked=8390720
+timing T=32 n=4096 R=1 p0=4064 pitch=262208 reps=7 base=197.142 pair=67.588 single=72.423 saved=129.520 wins=5/5 checked=8390720
+timing T=32 n=4096 R=2 p0=8160 pitch=262208 reps=7 base=197.051 pair=67.623 single=72.400 saved=129.474 wins=5/5 checked=8390720
+timing T=32 n=4105 R=1 p0=4073 pitch=262208 reps=7 base=197.794 pair=67.200 single=72.480 saved=130.537 wins=5/5 checked=8390720
+timing T=32 n=8178 R=1 p0=8146 pitch=262208 reps=3 base=375.732 pair=114.400 single=126.986 saved=261.359 wins=5/5 checked=8390720
+timing T=32 n=8192 R=1 p0=8160 pitch=262208 reps=3 base=375.999 pair=114.453 single=126.826 saved=261.626 wins=5/5 checked=8390720
+timing T=32 n=8192 R=2 p0=16352 pitch=262208 reps=3 base=375.892 pair=114.507 single=126.880 saved=261.306 wins=5/5 checked=8390720
+timing T=32 n=8198 R=2 p0=16365 pitch=262208 reps=3 base=377.252 pair=114.106 single=127.173 saved=263.146 wins=5/5 checked=8390720
+timing T=32 n=12288 R=1 p0=12256 pitch=262208 reps=2 base=555.599 pair=160.880 single=178.639 saved=394.719 wins=5/5 checked=8390720
+timing T=32 n=12288 R=2 p0=24544 pitch=262208 reps=2 base=555.759 pair=160.960 single=178.639 saved=394.679 wins=5/5 checked=8390720
+timing T=32 n=12292 R=1 p0=12260 pitch=262208 reps=2 base=556.239 pair=160.560 single=178.520 saved=395.520 wins=5/5 checked=8390720
+timing T=32 n=12292 R=2 p0=24552 pitch=262208 reps=2 base=555.999 pair=160.680 single=178.759 saved=395.319 wins=5/5 checked=8390720
+timing T=32 n=16352 R=1 p0=16320 pitch=262208 reps=2 base=733.398 pair=213.000 single=231.479 saved=520.359 wins=5/5 checked=8390720
+timing T=32 n=16365 R=1 p0=16333 pitch=262208 reps=2 base=733.398 pair=213.120 single=231.840 saved=520.239 wins=5/5 checked=8390720
+timing T=32 n=16368 R=2 p0=32704 pitch=262208 reps=2 base=733.558 pair=212.919 single=231.759 saved=520.639 wins=5/5 checked=8390720
+timing T=32 n=16381 R=2 p0=32730 pitch=262208 reps=2 base=733.638 pair=213.039 single=231.680 saved=520.599 wins=5/5 checked=8390720
+PASS attn17plan score_cases=165 measured=35 exact_bits=1

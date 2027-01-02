@@ -1,0 +1,259 @@
+ds4: CUDA0 compact16: 550871040 bytes in the original chunk, 62914560 extra after expert placement, 555745280 free (floor 535494144)
+ds4: CUDA1 compact16: 539729920 bytes in the original chunk, 74055680 extra after expert placement, 549453824 free (floor 402653184)
+ds4: CUDA2 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 543162368 free (floor 402653184)
+ds4: CUDA3 compact16: 504078336 bytes in the original chunk, 74055680 extra after expert placement, 545259520 free (floor 402653184)
+ds4: MI50 cold prompts >= 32768 tokens use chunks up to 3072 (ordinary 768)
+ds4: CPU lane type 11: Zen17 Q3_K rows verified (mode=2)
+ds4: 4719 routed experts on the CPU lane (53.9 GB): 4719 copied into RAM (1 NUMA parts), the rest in place in the model's files; 16 threads
+ds4 drain15 resident replies=1
+ds4 lane17 window=3 calls=512 one=1391 pair=102 larger=36 picks=1707 ms=532.788 high=6.777
+ds4 lane17 window=3 calls=512 one=1387 pair=146 larger=31 picks=1796 ms=530.835 high=3.639
+ds4 drain15 resident replies=128
+ds4 lane17 window=2 calls=512 one=484 pair=102 larger=0 picks=688 ms=210.590 high=1.665
+ds4 lane17 window=1 calls=512 one=551 pair=0 larger=0 picks=551 ms=202.271 high=1.033
+ds4 lane17 window=1 calls=512 one=555 pair=0 larger=0 picks=555 ms=204.192 high=0.895
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=202.301 high=1.038
+ds4 lane17 window=1 calls=512 one=559 pair=0 larger=0 picks=559 ms=205.011 high=1.027
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=202.874 high=1.024
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=203.388 high=0.927
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=201.488 high=1.040
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=202.181 high=0.952
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=201.342 high=1.022
+ds4 lane17 window=1 calls=512 one=555 pair=0 larger=0 picks=555 ms=202.638 high=0.938
+ds4 drain15 resident replies=1024
+ds4 lane17 window=1 calls=512 one=548 pair=0 larger=0 picks=548 ms=196.982 high=1.017
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=202.402 high=0.972
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=200.881 high=1.022
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=201.239 high=0.978
+ds4 lane17 window=1 calls=512 one=550 pair=0 larger=0 picks=550 ms=201.151 high=0.947
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=200.983 high=1.032
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=202.216 high=0.960
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=201.577 high=3.441
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=201.468 high=0.985
+ds4 lane17 window=1 calls=512 one=562 pair=0 larger=0 picks=562 ms=205.579 high=1.218
+ds4 lane17 window=1 calls=512 one=550 pair=0 larger=0 picks=550 ms=199.184 high=1.004
+ds4 lane17 window=1 calls=512 one=551 pair=0 larger=0 picks=551 ms=198.919 high=1.025
+ds4 lane17 window=1 calls=512 one=553 pair=0 larger=0 picks=553 ms=199.487 high=1.109
+ds4 lane17 window=1 calls=512 one=580 pair=0 larger=0 picks=580 ms=209.765 high=1.113
+ds4 lane17 window=1 calls=512 one=568 pair=0 larger=0 picks=568 ms=206.973 high=1.204
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=202.486 high=1.007
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=198.107 high=0.845
+ds4 lane17 window=1 calls=512 one=548 pair=0 larger=0 picks=548 ms=197.961 high=1.089
+ds4 lane17 window=1 calls=512 one=558 pair=0 larger=0 picks=558 ms=201.708 high=1.097
+ds4 lane17 window=1 calls=512 one=587 pair=0 larger=0 picks=587 ms=212.416 high=1.195
+ds4 lane17 window=1 calls=512 one=558 pair=0 larger=0 picks=558 ms=203.392 high=1.165
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=200.352 high=1.009
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=197.340 high=1.018
+ds4 lane17 window=1 calls=512 one=554 pair=0 larger=0 picks=554 ms=199.821 high=1.158
+ds4 lane17 window=1 calls=512 one=568 pair=0 larger=0 picks=568 ms=206.539 high=1.117
+ds4 lane17 window=1 calls=512 one=572 pair=0 larger=0 picks=572 ms=207.842 high=1.190
+ds4 lane17 window=1 calls=512 one=563 pair=0 larger=0 picks=563 ms=205.147 high=0.995
+ds4 lane17 window=1 calls=512 one=556 pair=0 larger=0 picks=556 ms=199.553 high=0.794
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=197.932 high=1.083
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=200.060 high=1.089
+ds4 lane17 window=1 calls=512 one=586 pair=0 larger=0 picks=586 ms=212.786 high=1.095
+ds4 lane17 window=1 calls=512 one=560 pair=0 larger=0 picks=560 ms=205.692 high=1.246
+ds4 lane17 window=1 calls=512 one=557 pair=0 larger=0 picks=557 ms=200.930 high=0.999
+ds4 lane17 window=1 calls=512 one=552 pair=0 larger=0 picks=552 ms=198.913 high=1.021
+ds4 lane17 window=1 calls=512 one=549 pair=0 larger=0 picks=549 ms=198.343 high=1.097
+ds4 lane17 window=1 calls=512 one=565 pair=0 larger=0 picks=565 ms=205.883 high=1.122
+ds4 lane17 window=2 calls=512 one=528 pair=52 larger=0 picks=632 ms=214.222 high=1.700
+ds4 lane17 window=2 calls=512 one=585 pair=7 larger=0 picks=599 ms=213.799 high=1.182
+ds4 lane17 window=2 calls=512 one=621 pair=1 larger=0 picks=623 ms=220.883 high=1.034
+ds4 lane17 window=2 calls=512 one=622 pair=1 larger=0 picks=624 ms=221.617 high=1.601
+ds4 lane17 window=2 calls=512 one=592 pair=2 larger=0 picks=596 ms=212.629 high=1.030
+ds4 lane17 window=2 calls=512 one=571 pair=3 larger=0 picks=577 ms=208.927 high=1.734
+ds4 lane17 window=2 calls=512 one=585 pair=4 larger=0 picks=593 ms=212.323 high=1.070
+ds4 lane17 window=2 calls=512 one=612 pair=0 larger=0 picks=612 ms=218.974 high=1.239
+ds4 lane17 window=2 calls=512 one=613 pair=1 larger=0 picks=615 ms=219.056 high=1.371
+ds4 lane17 window=2 calls=512 one=690 pair=1 larger=0 picks=692 ms=201.305 high=1.201
+ds4 lane17 window=2 calls=512 one=697 pair=1 larger=0 picks=699 ms=199.869 high=1.302
+ds4 lane17 window=2 calls=512 one=584 pair=31 larger=0 picks=646 ms=206.954 high=1.645
+ds4 lane17 window=2 calls=512 one=567 pair=21 larger=0 picks=609 ms=216.091 high=1.677
+ds4 lane17 window=2 calls=512 one=611 pair=1 larger=0 picks=613 ms=217.741 high=1.312
+ds4 lane17 window=2 calls=512 one=611 pair=2 larger=0 picks=615 ms=216.833 high=1.103
+ds4 lane17 window=2 calls=512 one=606 pair=1 larger=0 picks=608 ms=217.075 high=1.582
+ds4 lane17 window=2 calls=512 one=580 pair=3 larger=0 picks=586 ms=209.040 high=1.037
+ds4 lane17 window=2 calls=512 one=571 pair=4 larger=0 picks=579 ms=206.142 high=1.129
+ds4 lane17 window=2 calls=512 one=598 pair=2 larger=0 picks=602 ms=216.373 high=1.197
+ds4 lane17 window=2 calls=512 one=617 pair=0 larger=0 picks=617 ms=219.468 high=1.474
+ds4 lane17 window=2 calls=512 one=658 pair=1 larger=0 picks=660 ms=216.454 high=1.347
+ds4 lane17 window=2 calls=512 one=717 pair=0 larger=0 picks=717 ms=205.605 high=1.291
+ds4 lane17 window=2 calls=512 one=644 pair=2 larger=0 picks=648 ms=198.702 high=1.321
+ds4 lane17 window=2 calls=512 one=557 pair=33 larger=0 picks=623 ms=210.928 high=1.742
+ds4 lane17 window=2 calls=512 one=582 pair=3 larger=0 picks=588 ms=210.192 high=1.200
+ds4 lane17 window=2 calls=512 one=613 pair=0 larger=0 picks=613 ms=217.922 high=1.550
+ds4 lane17 window=2 calls=512 one=610 pair=2 larger=0 picks=614 ms=218.751 high=1.586
+ds4 lane17 window=2 calls=512 one=588 pair=5 larger=0 picks=598 ms=212.243 high=1.103
+ds4 lane17 window=2 calls=512 one=568 pair=3 larger=0 picks=574 ms=206.721 high=1.028
+ds4 lane17 window=2 calls=512 one=597 pair=0 larger=0 picks=597 ms=205.551 high=1.215
+ds4 lane17 window=2 calls=512 one=608 pair=0 larger=0 picks=608 ms=217.295 high=1.203
+ds4 lane17 window=2 calls=512 one=629 pair=1 larger=0 picks=631 ms=205.969 high=1.123
+ds4 lane17 window=2 calls=512 one=701 pair=8 larger=0 picks=717 ms=204.619 high=1.177
+ds4 lane17 window=2 calls=512 one=684 pair=4 larger=0 picks=692 ms=198.317 high=1.156
+ds4 lane17 window=2 calls=512 one=550 pair=49 larger=0 picks=648 ms=201.911 high=1.330
+ds4 lane17 window=2 calls=512 one=569 pair=15 larger=0 picks=599 ms=209.625 high=1.112
+ds4 lane17 window=2 calls=512 one=586 pair=7 larger=0 picks=600 ms=211.237 high=1.221
+ds4 lane17 window=2 calls=512 one=610 pair=4 larger=0 picks=618 ms=208.773 high=1.157
+ds4 lane17 window=2 calls=512 one=595 pair=1 larger=0 picks=597 ms=210.551 high=1.194
+ds4 lane17 window=2 calls=512 one=571 pair=3 larger=0 picks=577 ms=197.423 high=1.059
+ds4 lane17 window=2 calls=512 one=583 pair=1 larger=0 picks=585 ms=209.272 high=1.204
+ds4 lane17 window=2 calls=512 one=599 pair=0 larger=0 picks=599 ms=215.889 high=1.309
+ds4 lane17 window=2 calls=512 one=607 pair=6 larger=0 picks=619 ms=218.187 high=1.076
+ds4 lane17 window=2 calls=512 one=653 pair=10 larger=0 picks=673 ms=213.342 high=1.367
+ds4 lane17 window=2 calls=512 one=676 pair=3 larger=0 picks=682 ms=196.245 high=1.368
+ds4 lane17 window=2 calls=512 one=636 pair=4 larger=0 picks=644 ms=207.055 high=1.217
+ds4 lane17 window=2 calls=512 one=554 pair=31 larger=0 picks=616 ms=205.139 high=1.424
+ds4 lane17 window=2 calls=512 one=606 pair=3 larger=0 picks=612 ms=217.975 high=1.201
+ds4 lane17 window=2 calls=512 one=612 pair=1 larger=0 picks=614 ms=205.834 high=1.045
+ds4 lane17 window=2 calls=512 one=603 pair=0 larger=0 picks=603 ms=203.758 high=1.090
+ds4 lane17 window=2 calls=512 one=591 pair=3 larger=0 picks=597 ms=211.869 high=1.036
+ds4 lane17 window=2 calls=512 one=568 pair=4 larger=0 picks=576 ms=206.466 high=1.023
+ds4 lane17 window=2 calls=512 one=599 pair=0 larger=0 picks=599 ms=216.077 high=1.193
+ds4 lane17 window=2 calls=512 one=603 pair=3 larger=0 picks=609 ms=215.576 high=1.206
+ds4 lane17 window=2 calls=512 one=618 pair=0 larger=0 picks=618 ms=212.044 high=1.376
+ds4 lane17 window=2 calls=512 one=693 pair=2 larger=0 picks=697 ms=201.981 high=1.105
+ds4 lane17 window=2 calls=512 one=685 pair=1 larger=0 picks=687 ms=202.336 high=1.618
+ds4 lane17 window=1 calls=512 one=568 pair=0 larger=0 picks=568 ms=199.732 high=1.209
+ds4 lane17 window=3 calls=512 one=1335 pair=107 larger=36 picks=1660 ms=504.174 high=3.076
+ds4 lane17 window=2 calls=512 one=479 pair=115 larger=0 picks=709 ms=206.791 high=1.284
+ds4 lane17 window=2 calls=512 one=519 pair=65 larger=0 picks=649 ms=213.222 high=1.615
+ds4 lane17 window=2 calls=512 one=616 pair=16 larger=0 picks=648 ms=198.317 high=1.320
+ds4 lane17 window=2 calls=512 one=634 pair=6 larger=0 picks=646 ms=214.536 high=1.458
+ds4 lane17 window=2 calls=512 one=631 pair=3 larger=0 picks=637 ms=197.816 high=1.075
+ds4 lane17 window=2 calls=512 one=464 pair=102 larger=0 picks=668 ms=212.743 high=1.202
+ds4 lane17 window=2 calls=512 one=599 pair=16 larger=0 picks=631 ms=207.292 high=1.108
+ds4 lane17 window=2 calls=512 one=620 pair=6 larger=0 picks=632 ms=197.515 high=1.304
+ds4 lane17 window=2 calls=512 one=638 pair=15 larger=0 picks=668 ms=196.394 high=1.213
+ds4 lane17 window=2 calls=512 one=504 pair=88 larger=0 picks=680 ms=208.603 high=1.217
+ds4 lane17 window=2 calls=512 one=550 pair=31 larger=0 picks=612 ms=210.645 high=1.229
+ds4 lane17 window=2 calls=512 one=646 pair=9 larger=0 picks=664 ms=193.531 high=1.118
+ds4 lane17 window=2 calls=512 one=658 pair=6 larger=0 picks=670 ms=197.354 high=1.487
+ds4 lane17 window=2 calls=512 one=703 pair=2 larger=0 picks=707 ms=204.974 high=1.082
+ds4 lane17 window=2 calls=512 one=552 pair=84 larger=0 picks=720 ms=206.325 high=0.945
+ds4 lane17 window=2 calls=512 one=586 pair=18 larger=0 picks=622 ms=202.398 high=1.200
+ds4 lane17 window=2 calls=512 one=663 pair=6 larger=0 picks=675 ms=193.439 high=1.236
+ds4 lane17 window=2 calls=512 one=634 pair=7 larger=0 picks=648 ms=186.202 high=1.489
+ds4 lane17 window=2 calls=512 one=698 pair=5 larger=0 picks=708 ms=202.011 high=1.171
+ds4 index15 check phase=prefill pos=98337 R=2 T=256 keys=49168 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98465 R=1 T=224 keys=98465 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=prefill pos=98337 R=1 T=256 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 meta16 sample=1 device=0 chunks=43 bounds=430/3657 slots=11/430 light=126050/2012768
+ds4 stage17 gpu=0 chunks=43 invalid=0 middle_ms=251420.90 handoff_ms=0.00
+ds4 layer17 gpu=0 layer=0 n=41 prep=509.42 index=28.02 output=7017.16 shared=1883.87 moe=10310.35
+ds4 layer17 gpu=0 layer=1 n=41 prep=12673.82 index=30.27 output=7091.99 shared=1885.68 moe=11051.43
+ds4 layer17 gpu=0 layer=2 n=41 prep=809.26 index=4188.98 output=10312.03 shared=1890.20 moe=10741.25
+ds4 layer17 gpu=0 layer=3 n=41 prep=565.64 index=29.68 output=10312.00 shared=1886.01 moe=10084.49
+ds4 layer17 gpu=0 layer=4 n=41 prep=561.39 index=29.72 output=10319.62 shared=1888.41 moe=10177.05
+ds4 layer17 gpu=0 layer=5 n=41 prep=565.80 index=29.80 output=10420.84 shared=1888.25 moe=10593.04
+ds4 layer17 gpu=0 layer=6 n=41 prep=560.60 index=29.94 output=10314.63 shared=1888.25 moe=11300.13
+ds4 layer17 gpu=0 layer=7 n=41 prep=562.82 index=29.90 output=10319.66 shared=1887.38 moe=11806.51
+ds4 layer17 gpu=0 layer=8 n=41 prep=818.20 index=4112.40 output=10435.14 shared=1887.29 moe=11082.78
+ds4 layer17 gpu=0 layer=9 n=41 prep=563.37 index=29.96 output=10480.69 shared=1890.77 moe=10739.49
+ds4 meta16 sample=1 device=1 chunks=43 bounds=430/5295 slots=11/430 light=216339/2119168
+ds4 stage17 gpu=1 chunks=43 invalid=0 middle_ms=262279.12 handoff_ms=1148.99
+ds4 layer17 gpu=1 layer=10 n=41 prep=499.01 index=25.70 output=10281.34 shared=1866.44 moe=10307.67
+ds4 layer17 gpu=1 layer=11 n=41 prep=558.70 index=29.23 output=10304.98 shared=1866.32 moe=11391.87
+ds4 layer17 gpu=1 layer=12 n=41 prep=559.42 index=29.22 output=10307.40 shared=1865.30 moe=11727.82
+ds4 layer17 gpu=1 layer=13 n=41 prep=554.77 index=29.67 output=10300.83 shared=1865.22 moe=12204.95
+ds4 layer17 gpu=1 layer=14 n=41 prep=12886.12 index=4084.76 output=10299.04 shared=1866.99 moe=10687.93
+ds4 layer17 gpu=1 layer=15 n=41 prep=561.93 index=29.31 output=10298.81 shared=1865.43 moe=11069.83
+ds4 layer17 gpu=1 layer=16 n=41 prep=561.16 index=29.08 output=10315.30 shared=1972.96 moe=10802.14
+ds4 layer17 gpu=1 layer=17 n=41 prep=561.53 index=28.98 output=10310.64 shared=1867.05 moe=12503.28
+ds4 layer17 gpu=1 layer=18 n=41 prep=557.39 index=29.48 output=10473.69 shared=1865.81 moe=11934.19
+ds4 layer17 gpu=1 layer=19 n=41 prep=557.32 index=29.61 output=10328.82 shared=1866.18 moe=12738.19
+ds4 meta16 sample=1 device=2 chunks=43 bounds=430/5780 slots=11/430 light=225896/2121136
+ds4 stage17 gpu=2 chunks=43 invalid=0 middle_ms=262805.52 handoff_ms=21657.10
+ds4 layer17 gpu=2 layer=20 n=41 prep=601.84 index=6630.13 output=10245.51 shared=1876.40 moe=9940.52
+ds4 layer17 gpu=2 layer=21 n=41 prep=561.92 index=28.96 output=10252.95 shared=1879.40 moe=10590.40
+ds4 layer17 gpu=2 layer=22 n=41 prep=557.38 index=28.18 output=10259.91 shared=1878.15 moe=10716.02
+ds4 layer17 gpu=2 layer=23 n=41 prep=557.60 index=28.44 output=10254.69 shared=1877.19 moe=11005.81
+ds4 layer17 gpu=2 layer=24 n=41 prep=556.75 index=2418.08 output=10249.37 shared=1878.77 moe=10288.52
+ds4 layer17 gpu=2 layer=25 n=41 prep=557.44 index=28.67 output=10254.92 shared=1882.24 moe=12620.90
+ds4 layer17 gpu=2 layer=26 n=41 prep=561.60 index=28.09 output=10241.14 shared=1878.27 moe=11337.78
+ds4 layer17 gpu=2 layer=27 n=41 prep=560.93 index=28.58 output=10256.93 shared=1876.28 moe=12091.21
+ds4 layer17 gpu=2 layer=28 n=41 prep=556.49 index=2413.89 output=10255.98 shared=1878.99 moe=11852.04
+ds4 layer17 gpu=2 layer=29 n=41 prep=559.93 index=28.68 output=10252.53 shared=1879.15 moe=10801.37
+ds4 meta16 sample=1 device=3 chunks=43 bounds=430/4413 slots=11/430 light=198638/2051776
+ds4 stage17 gpu=3 chunks=43 invalid=0 middle_ms=262888.83 handoff_ms=35195.25
+ds4 layer17 gpu=3 layer=30 n=41 prep=471.02 index=23.83 output=10166.68 shared=1852.98 moe=10614.50
+ds4 layer17 gpu=3 layer=31 n=41 prep=550.66 index=29.28 output=10223.18 shared=1853.52 moe=10697.71
+ds4 layer17 gpu=3 layer=32 n=41 prep=553.23 index=2404.13 output=10229.91 shared=1850.81 moe=10867.40
+ds4 layer17 gpu=3 layer=33 n=41 prep=550.36 index=29.53 output=10327.47 shared=1853.43 moe=10802.61
+ds4 layer17 gpu=3 layer=34 n=41 prep=555.17 index=29.13 output=10230.30 shared=1853.72 moe=11275.80
+ds4 layer17 gpu=3 layer=35 n=41 prep=553.30 index=29.21 output=10226.12 shared=1853.46 moe=10614.93
+ds4 layer17 gpu=3 layer=36 n=41 prep=553.96 index=2399.23 output=10228.91 shared=1854.53 moe=10045.31
+ds4 layer17 gpu=3 layer=37 n=41 prep=555.55 index=29.17 output=10333.99 shared=1851.41 moe=10316.23
+ds4 layer17 gpu=3 layer=38 n=41 prep=553.68 index=29.48 output=10234.59 shared=1853.57 moe=10496.46
+ds4 layer17 gpu=3 layer=39 n=41 prep=554.44 index=29.67 output=10215.48 shared=1854.66 moe=11279.87
+ds4 batch transfers, CUDA0: requests 1, H2D 70718423040 bytes, 6312 copies, 8162 local hits, 1075 fills, 1075 restores
+ds4 ring fences, CUDA0: free_wait 3655/13391, fill_record 2731/13399, free_record 3657/13399 (issued/per-slot), fill_wait 2731/3657 active batches
+ds4 batch transfers, CUDA1: requests 1, H2D 159167139840 bytes, 13906 copies, 7400 local hits, 1433 fills, 1433 restores
+ds4 ring fences, CUDA1: free_wait 5296/19865, fill_record 4865/19873, free_record 5298/19873 (issued/per-slot), fill_wait 4862/5295 active batches
+ds4 batch transfers, CUDA2: requests 1, H2D 194291251200 bytes, 16619 copies, 6451 local hits, 1251 fills, 1251 restores
+ds4 ring fences, CUDA2: free_wait 5779/21811, fill_record 5530/21819, free_record 5781/21819 (issued/per-slot), fill_wait 5529/5780 active batches
+ds4 batch transfers, CUDA3: requests 1, H2D 123388416000 bytes, 10770 copies, 6948 local hits, 1281 fills, 1281 restores
+ds4 ring fences, CUDA3: free_wait 4411/16429, fill_record 4017/16437, free_record 4413/16437 (issued/per-slot), fill_wait 4017/4413 active batches
+ds4 index15 check phase=decode pos=131072 R=2 T=1 keys=65536 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=131073 cand=0 validated=1 fast=8192 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 index15 check phase=decode pos=131073 R=1 T=1 keys=16384 cand=1 validated=1 fast=8185 fallback=0 hit=100.000% mismatch=0 disabled=0
+ds4 lane17 window=1 calls=512 one=592 pair=0 larger=0 picks=592 ms=217.293 high=1.183
+ds4 meta16 sample=2 device=0 chunks=43 bounds=430/1700 slots=11/430 light=44311/1688480
+ds4 stage17 gpu=0 chunks=43 invalid=0 middle_ms=259238.55 handoff_ms=0.00
+ds4 layer17 gpu=0 layer=0 n=41 prep=515.21 index=28.76 output=7084.29 shared=1870.20 moe=10968.53
+ds4 layer17 gpu=0 layer=1 n=41 prep=12678.82 index=30.08 output=7119.85 shared=1890.28 moe=12452.25
+ds4 layer17 gpu=0 layer=2 n=41 prep=819.02 index=4106.56 output=10336.12 shared=1888.80 moe=10843.93
+ds4 layer17 gpu=0 layer=3 n=41 prep=565.87 index=29.32 output=10326.89 shared=1890.12 moe=11957.83
+ds4 layer17 gpu=0 layer=4 n=41 prep=563.85 index=30.14 output=10339.79 shared=1874.12 moe=10580.30
+ds4 layer17 gpu=0 layer=5 n=41 prep=567.94 index=29.72 output=10331.71 shared=1889.83 moe=10858.85
+ds4 layer17 gpu=0 layer=6 n=41 prep=562.63 index=29.83 output=10337.07 shared=1891.24 moe=11531.75
+ds4 layer17 gpu=0 layer=7 n=41 prep=560.68 index=30.05 output=10344.73 shared=1888.05 moe=12372.00
+ds4 layer17 gpu=0 layer=8 n=41 prep=817.50 index=4106.11 output=10347.44 shared=1891.29 moe=11672.17
+ds4 layer17 gpu=0 layer=9 n=41 prep=562.96 index=30.02 output=10347.02 shared=1890.98 moe=11500.53
+ds4 meta16 sample=2 device=1 chunks=43 bounds=430/3506 slots=11/430 light=157469/1961376
+ds4 stage17 gpu=1 chunks=43 invalid=0 middle_ms=261227.42 handoff_ms=1508.22
+ds4 layer17 gpu=1 layer=10 n=41 prep=500.18 index=25.62 output=10400.38 shared=1868.05 moe=10558.65
+ds4 layer17 gpu=1 layer=11 n=41 prep=553.02 index=29.39 output=10326.36 shared=1867.97 moe=11731.41
+ds4 layer17 gpu=1 layer=12 n=41 prep=561.22 index=29.22 output=10333.14 shared=1865.44 moe=11290.54
+ds4 layer17 gpu=1 layer=13 n=41 prep=560.26 index=29.61 output=10325.21 shared=1867.07 moe=11608.44
+ds4 layer17 gpu=1 layer=14 n=41 prep=12924.24 index=4096.38 output=10332.05 shared=1869.21 moe=10204.27
+ds4 layer17 gpu=1 layer=15 n=41 prep=560.98 index=29.43 output=10338.98 shared=1868.10 moe=11130.73
+ds4 layer17 gpu=1 layer=16 n=41 prep=564.18 index=29.36 output=10345.28 shared=1866.35 moe=10910.99
+ds4 layer17 gpu=1 layer=17 n=41 prep=560.85 index=29.57 output=10348.53 shared=1869.57 moe=11927.37
+ds4 layer17 gpu=1 layer=18 n=41 prep=557.05 index=29.67 output=10334.83 shared=1867.80 moe=11598.77
+ds4 layer17 gpu=1 layer=19 n=41 prep=561.53 index=29.92 output=10437.36 shared=1867.17 moe=11935.23
+ds4 meta16 sample=2 device=2 chunks=43 bounds=430/3707 slots=11/430 light=154515/1969056
+ds4 stage17 gpu=2 chunks=43 invalid=0 middle_ms=261701.03 handoff_ms=22241.00
+ds4 layer17 gpu=2 layer=20 n=41 prep=602.47 index=6768.73 output=10245.78 shared=1877.66 moe=9912.83
+ds4 layer17 gpu=2 layer=21 n=41 prep=559.78 index=29.18 output=10253.79 shared=1875.76 moe=10540.34
+ds4 layer17 gpu=2 layer=22 n=41 prep=555.67 index=28.37 output=10252.40 shared=1878.69 moe=10226.71
+ds4 layer17 gpu=2 layer=23 n=41 prep=559.89 index=28.26 output=10255.34 shared=1879.46 moe=10821.93
+ds4 layer17 gpu=2 layer=24 n=41 prep=557.98 index=2419.18 output=10257.70 shared=1879.64 moe=10641.34
+ds4 layer17 gpu=2 layer=25 n=41 prep=559.34 index=29.09 output=10359.91 shared=1882.59 moe=11227.23
+ds4 layer17 gpu=2 layer=26 n=41 prep=554.10 index=28.84 output=10251.46 shared=1877.91 moe=10314.80
+ds4 layer17 gpu=2 layer=27 n=41 prep=560.18 index=28.69 output=10274.80 shared=1879.13 moe=12159.97
+ds4 layer17 gpu=2 layer=28 n=41 prep=561.33 index=2421.96 output=10268.96 shared=1878.76 moe=11836.06
+ds4 layer17 gpu=2 layer=29 n=41 prep=561.62 index=28.11 output=10262.12 shared=1877.68 moe=11293.80
+ds4 meta16 sample=2 device=3 chunks=43 bounds=430/2867 slots=11/430 light=122087/1897840
+ds4 stage17 gpu=3 chunks=43 invalid=0 middle_ms=261819.46 handoff_ms=29735.99
+ds4 layer17 gpu=3 layer=30 n=41 prep=474.89 index=24.06 output=10171.47 shared=1854.98 moe=11815.28
+ds4 layer17 gpu=3 layer=31 n=41 prep=553.75 index=29.44 output=10223.55 shared=1852.16 moe=11298.78
+ds4 layer17 gpu=3 layer=32 n=41 prep=553.05 index=2407.56 output=10225.48 shared=1852.52 moe=11160.33
+ds4 layer17 gpu=3 layer=33 n=41 prep=553.62 index=29.21 output=10220.65 shared=1851.91 moe=11344.65
+ds4 layer17 gpu=3 layer=34 n=41 prep=555.83 index=29.50 output=10231.70 shared=1853.76 moe=11199.27
+ds4 layer17 gpu=3 layer=35 n=41 prep=555.86 index=29.23 output=10228.72 shared=1853.30 moe=10931.25
+ds4 layer17 gpu=3 layer=36 n=41 prep=557.93 index=2401.65 output=10229.02 shared=1853.73 moe=10730.82
+ds4 layer17 gpu=3 layer=37 n=41 prep=556.02 index=29.36 output=10233.72 shared=1851.91 moe=11127.95
+ds4 layer17 gpu=3 layer=38 n=41 prep=554.90 index=29.41 output=10230.43 shared=1852.23 moe=10808.07
+ds4 layer17 gpu=3 layer=39 n=41 prep=556.52 index=28.93 output=10219.88 shared=1852.64 moe=11235.89
+ds4 batch transfers, CUDA0: requests 1, H2D 17638318080 bytes, 1572 copies, 4708 local hits, 648 fills, 648 restores
+ds4 ring fences, CUDA0: free_wait 1700/5624, fill_record 482/5632, free_record 1702/5632 (issued/per-slot), fill_wait 480/1700 active batches
+ds4 batch transfers, CUDA1: requests 1, H2D 72572405760 bytes, 6325 copies, 7828 local hits, 1422 fills, 1422 restores
+ds4 ring fences, CUDA1: free_wait 3507/12723, fill_record 2446/12731, free_record 3509/12731 (issued/per-slot), fill_wait 2443/3506 active batches
+ds4 batch transfers, CUDA2: requests 1, H2D 83279646720 bytes, 7138 copies, 7792 local hits, 1360 fills, 1360 restores
+ds4 ring fences, CUDA2: free_wait 3706/13562, fill_record 2898/13570, free_record 3708/13570 (issued/per-slot), fill_wait 2897/3707 active batches
+ds4 batch transfers, CUDA3: requests 1, H2D 46901606400 bytes, 4099 copies, 7269 local hits, 1211 fills, 1211 restores
+ds4 ring fences, CUDA3: free_wait 2866/10149, fill_record 1635/10157, free_record 2868/10157 (issued/per-slot), fill_wait 1634/2867 active batches
+ds4 lane17 window=1 calls=512 one=603 pair=0 larger=0 picks=603 ms=220.971 high=1.184
+ds4 lane17 window=3 calls=512 one=1616 pair=118 larger=51 picks=2041 ms=606.949 high=4.661
+ds4 lane17 window=3 calls=512 one=1488 pair=164 larger=97 picks=2251 ms=606.668 high=4.144

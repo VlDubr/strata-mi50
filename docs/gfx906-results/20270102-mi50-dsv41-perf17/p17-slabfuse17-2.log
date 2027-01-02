@@ -1,0 +1,25 @@
+gfx906:sramecc+:xnack- GPU2, 11 alternating pairs; exact Q or O16 + preserved source O; 240 MiB
+checked na=1 p0=0 a0=0 rd=32 words=32768 exact_all=1
+FAIL o-scalar O16 na=3 p0=127 a0=0 rd=64 pattern=2 byte=649 ref=80 got=00
+FAIL o-swz O16 na=3 p0=127 a0=0 rd=64 pattern=2 byte=649 ref=80 got=00
+FAIL o-pair O16 na=3 p0=127 a0=0 rd=64 pattern=2 byte=649 ref=80 got=00
+FAIL o-vec4 O16 na=3 p0=127 a0=0 rd=64 pattern=2 byte=649 ref=80 got=00
+checked na=3 p0=127 a0=0 rd=64 words=98304 exact_all=0
+checked na=17 p0=128 a0=768 rd=128 words=557056 exact_all=0
+checked na=9 p0=0 a0=1536 rd=64 words=294912 exact_all=0
+checked na=512 p0=129024 a0=1536 rd=64 words=16777216 exact_all=0
+checked na=768 p0=129024 a0=0 rd=64 words=25165824 exact_all=0
+checked na=768 p0=258968 a0=2304 rd=128 words=25165824 exact_all=0
+na=768 pos=129792 rd=32 q-scalar  baseline_us=1142.879 us=142.080 saved_us=+1000.640 wins=11/11 exact=1
+na=768 pos=129792 rd=32 q-pair    baseline_us=1143.040 us=153.440 saved_us=+989.439 wins=11/11 exact=1
+na=768 pos=129792 rd=32 q-vec4    baseline_us=1142.880 us=168.640 saved_us=+974.240 wins=11/11 exact=1
+estimate rd=32 paired_q_plus_o_us=1000.640 ideal_flow_saved_s=1.8312 aggregate_gpu_saved_s=6.8444
+na=768 pos=129792 rd=64 q-scalar  baseline_us=1141.440 us=253.280 saved_us=+887.840 wins=11/11 exact=1
+na=768 pos=129792 rd=64 q-pair    baseline_us=1141.920 us=286.080 saved_us=+855.840 wins=11/11 exact=1
+na=768 pos=129792 rd=64 q-vec4    baseline_us=1141.920 us=293.600 saved_us=+848.160 wins=11/11 exact=1
+estimate rd=64 paired_q_plus_o_us=887.840 ideal_flow_saved_s=1.6247 aggregate_gpu_saved_s=6.0728
+na=768 pos=129792 rd=128 q-scalar  baseline_us=1163.040 us=250.240 saved_us=+913.120 wins=11/11 exact=1
+na=768 pos=129792 rd=128 q-pair    baseline_us=1163.360 us=259.520 saved_us=+903.840 wins=11/11 exact=1
+na=768 pos=129792 rd=128 q-vec4    baseline_us=1163.200 us=293.600 saved_us=+869.760 wins=11/11 exact=1
+estimate rd=128 paired_q_plus_o_us=913.120 ideal_flow_saved_s=1.6710 aggregate_gpu_saved_s=6.2457
+elapsed 2.024s exact_all=0

@@ -1,0 +1,9 @@
+gfx906:sramecc+:xnack- gpu=0 seed=1214 FFN HC + gate, 4 weight sets, 11 x 2 x 128
+T=1 mode=prod exact=40 median=35.978 min=35.924 max=36.016 us delta=+0.00%
+T=1 mode=early exact=40 median=30.219 min=30.178 max=30.250 us delta=-16.00%
+T=1 mode=early-lds exact=40 median=30.239 min=30.176 max=30.252 us delta=-15.95%
+T=1 mode=early-alt exact=40 median=30.436 min=30.416 max=30.503 us delta=-15.40%
+T=2 mode=prod exact=40 median=34.285 min=34.220 max=34.330 us delta=+0.00%
+T=2 mode=early exact=40 median=28.953 min=28.914 max=29.023 us delta=-15.55%
+T=2 mode=early-lds exact=40 median=28.960 min=28.913 max=29.049 us delta=-15.53%
+T=2 mode=early-alt exact=40 median=28.481 min=28.457 max=28.635 us delta=-16.93%

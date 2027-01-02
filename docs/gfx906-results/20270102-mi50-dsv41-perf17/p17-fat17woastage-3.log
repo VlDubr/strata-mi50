@@ -1,0 +1,9 @@
+woastage17 device=3 arch=gfx906:sramecc+:xnack- rocblas=5.6.0.8d1ae90eff7 hipblas=3.6.0 T=3049 tail=745 seed=37204 seed2=2654464237 K=4096 D=8192 M=1024 ldb=32768 ldc=8192 Q5_K rounds=4
+parity seed=37204 plans=5 fp16=133464064 fp32=24977408 guards=0
+parity seed=2654464237 plans=5 fp16=133464064 fp32=24977408 guards=0
+trial T=3049 mode=same dq=8 gemms=32 batched_slabs=0 exact=2 guards=0 base_ms=28.1452 candidate_ms=27.6160 saved_ms=+0.5802 median_pct=+2.057 abba_pct=+2.440 baab_pct=+1.563 worst_pct=+0.868
+trial T=3049 mode=prefixpair dq=32 gemms=20 batched_slabs=3 exact=2 guards=0 base_ms=27.9253 candidate_ms=26.4417 saved_ms=+1.4468 median_pct=+5.171 abba_pct=+4.489 baab_pct=+6.151 worst_pct=+4.424
+trial T=3049 mode=prefix521 dq=8 gemms=17 batched_slabs=3 exact=2 guards=0 base_ms=28.0151 candidate_ms=25.6435 saved_ms=+2.3716 median_pct=+8.465 abba_pct=+8.465 baab_pct=+8.308 worst_pct=+7.519
+trial T=3049 mode=pair dq=32 gemms=16 batched_slabs=4 exact=2 guards=0 base_ms=28.1039 candidate_ms=25.9669 saved_ms=+2.1610 median_pct=+7.699 abba_pct=+7.682 baab_pct=+7.987 worst_pct=+7.561
+trial T=3049 mode=batch521 dq=8 gemms=12 batched_slabs=4 exact=2 guards=0 base_ms=28.2017 candidate_ms=24.9298 saved_ms=+3.2719 median_pct=+11.602 abba_pct=+11.082 baab_pct=+11.996 worst_pct=+10.531
+done elapsed_s=3.850

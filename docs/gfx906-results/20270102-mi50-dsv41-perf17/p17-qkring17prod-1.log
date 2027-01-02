@@ -1,0 +1,39 @@
+gfx906:sramecc+:xnack- GPU1, 9 x 64 calls in us; delta vs separate4
+bit-exact 840 cases per mode including full Q, ext, rings, backup, raw inputs, guards
+T=1 multi=0 pos=63 rd=64 separate4    21.407 20.780 21.642 +0.00%
+T=1 multi=0 pos=63 rd=64 owner1-swz   5.323 5.235 5.917 -75.14%
+T=2 multi=0 pos=63 rd=64 separate4    23.407 23.302 23.497 +0.00%
+T=2 multi=0 pos=63 rd=64 owner1-swz   5.342 5.317 5.923 -77.18%
+T=2 multi=1 pos=63 rd=64 separate4    25.672 25.482 25.873 +0.00%
+T=2 multi=1 pos=63 rd=64 owner1-swz   6.460 6.445 6.568 -74.84%
+T=1 multi=0 pos=128 rd=64 separate4    21.562 21.460 22.015 +0.00%
+T=1 multi=0 pos=128 rd=64 owner1-swz   6.098 6.060 6.190 -71.72%
+T=2 multi=0 pos=128 rd=64 separate4    23.538 23.400 23.680 +0.00%
+T=2 multi=0 pos=128 rd=64 owner1-swz   6.100 6.080 6.180 -74.08%
+T=2 multi=1 pos=128 rd=64 separate4    25.778 25.627 26.660 +0.00%
+T=2 multi=1 pos=128 rd=64 owner1-swz   7.250 7.207 7.347 -71.87%
+T=1 multi=0 pos=131071 rd=64 separate4    21.592 21.350 22.642 +0.00%
+T=1 multi=0 pos=131071 rd=64 owner1-swz   6.183 6.165 6.452 -71.37%
+T=2 multi=0 pos=131071 rd=64 separate4    24.372 24.288 24.477 +0.00%
+T=2 multi=0 pos=131071 rd=64 owner1-swz   6.682 6.650 7.403 -72.58%
+T=2 multi=1 pos=131071 rd=64 separate4    25.725 25.627 25.773 +0.00%
+T=2 multi=1 pos=131071 rd=64 owner1-swz   7.325 7.307 7.405 -71.53%
+T=1 multi=0 pos=63 rd=128 separate4    21.573 21.440 21.765 +0.00%
+T=1 multi=0 pos=63 rd=128 owner1-swz   5.350 5.300 5.432 -75.20%
+T=2 multi=0 pos=63 rd=128 separate4    23.740 23.580 23.890 +0.00%
+T=2 multi=0 pos=63 rd=128 owner1-swz   5.320 5.305 5.725 -77.59%
+T=2 multi=1 pos=63 rd=128 separate4    25.933 25.775 26.013 +0.00%
+T=2 multi=1 pos=63 rd=128 owner1-swz   6.487 6.412 6.765 -74.98%
+T=1 multi=0 pos=128 rd=128 separate4    21.733 21.667 21.882 +0.00%
+T=1 multi=0 pos=128 rd=128 owner1-swz   6.128 6.100 6.218 -71.80%
+T=2 multi=0 pos=128 rd=128 separate4    23.857 23.765 23.975 +0.00%
+T=2 multi=0 pos=128 rd=128 owner1-swz   6.185 6.150 7.015 -74.08%
+T=2 multi=1 pos=128 rd=128 separate4    26.035 25.905 26.170 +0.00%
+T=2 multi=1 pos=128 rd=128 owner1-swz   7.280 7.258 7.420 -72.04%
+T=1 multi=0 pos=131071 rd=128 separate4    21.723 21.493 21.958 +0.00%
+T=1 multi=0 pos=131071 rd=128 owner1-swz   6.210 6.190 6.330 -71.41%
+T=2 multi=0 pos=131071 rd=128 separate4    24.648 24.515 24.795 +0.00%
+T=2 multi=0 pos=131071 rd=128 owner1-swz   6.715 6.665 6.790 -72.76%
+T=2 multi=1 pos=131071 rd=128 separate4    26.073 25.833 26.168 +0.00%
+T=2 multi=1 pos=131071 rd=128 owner1-swz   7.323 7.298 7.425 -71.91%
+elapsed 1.850s
