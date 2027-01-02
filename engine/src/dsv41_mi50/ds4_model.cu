@@ -10463,15 +10463,19 @@ struct Model::Impl {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(__x86_64__) && !defined(__HIP_DEVICE_COMPILE__)
         // Decode lane only. Halve the last 16 tiles in each phase, preserving
         // both barriers and each row's arithmetic. Never split the Q8_K pass.
-        static const bool tail17 = [] {
+        static const int tail17 = [] {
             auto is = [](const char* name, const char* value) {
                 const char* v = std::getenv(name);
                 return v && !std::strcmp(v, value);
             };
-            return is("DS4_MI50_CPU_TAIL17", "1") && is("DS4_POOL_BATCH_DONE", "1") &&
-                   is("DS4_GG_IQ256", "1") && is("DS4_GG_Q8K_AVX2", "1") &&
-                   is("DS4_XXS_ZEN2", "1") && is("DS4_QUANT_ROWS", "16,17") &&
-                   is("DS4_Q3K_ZEN17", "2") && !std::getenv("DS4_Q3_ZEN2");
+            int mode = is("DS4_MI50_CPU_TAIL17", "1") ? 1 : 0;
+#if defined(__linux__)
+            if (is("DS4_MI50_CPU_TAIL17", "2")) mode = 2;
+#endif
+            if (!mode || !is("DS4_POOL_BATCH_DONE", "1") || !is("DS4_GG_IQ256", "1") ||
+                !is("DS4_GG_Q8K_AVX2", "1") || !is("DS4_XXS_ZEN2", "1") || !is("DS4_QUANT_ROWS", "16,17") ||
+                !is("DS4_Q3K_ZEN17", "2") || std::getenv("DS4_Q3_ZEN2")) return 0;
+            return mode;
         }();
         if (tail17 && ne == 1 && lane_rows >= 1 && lane_rows <= 2 && !ord &&
             ents[0].n >= 1 && ents[0].n <= lane_rows && NH == 1 && !cpulog && !prof_on && !store &&
@@ -10486,7 +10490,11 @@ struct Model::Impl {
             });
             quant(en);
             pools[0]->run(96, [&](int j) {
-                const int lo = j < 64 ? j * 64 : 4096 + (j - 64) * 32;
+                // Mode 2 cycles over 16 bands of 320 rows. Each receives
+                // four 64-row jobs and two 32-row jobs in ticket order.
+                const int lo = tail17 == 2
+                    ? (j % 16) * 320 + (j < 64 ? (j / 16) * 64 : 256 + ((j - 64) / 16) * 32)
+                    : (j < 64 ? j * 64 : 4096 + (j - 64) * 32);
                 down_band(0, en, lo, lo + (j < 64 ? 64 : 32));
             });
             return;

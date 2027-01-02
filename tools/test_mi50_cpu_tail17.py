@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -34,7 +35,19 @@ struct Case {
     bool copy_mode=true, resident=true, store=false, cpulog=false, prof_on=false, ordered=false;
     std::string ram_stripe;
 };
-bool split;
+bool split, stripe;
+thread_local int ticket = -1;
+std::atomic<int> covered[E/32];
+struct ObservedPool : Pool {
+    using Pool::Pool;
+    void run(int n, const std::function<void(int)>& fn) {
+        Pool::run(n, [&](int j) {
+            ticket=j;
+            fn(j);
+            ticket=-1;
+        });
+    }
+};
 int width;
 std::atomic<int> gates, downs, quants;
 const uint8_t weights[6]{};
@@ -45,6 +58,7 @@ void iq_cpu_gate_up(const IqCpu&, const uint8_t* g, const uint8_t* u, const void
     assert(g==weights+3 && u==weights+4 && limit==10.f);
     assert(lo>=0 && hi<=FF && hi-lo==(split && lo>=1536 ? 24 : width));
     assert(!quants && !downs);
+    if (split) assert(lo==(ticket<32 ? ticket*48 : 1536+(ticket-32)*24));
     for (int i=0; i<nt; ++i)
         for (int k=lo; k<hi; ++k)
             h[i][k] = *(const float*)a[i] + k;
@@ -59,7 +73,16 @@ void iq_cpu_quant(int type, const float* h, int n, void* dst) {
 void iq_cpu_down(const IqCpu&, const uint8_t* w, const void* const* h, int nt, float* const* y,
                  int lo, int hi) {
     assert(w==weights+5 && quants==nt);
-    assert(lo>=0 && hi<=E && hi-lo==(split && lo>=4096 ? 32 : 64));
+    assert(lo>=0 && hi<=E && lo%32==0 && hi%32==0);
+    if (split) {
+        assert(ticket>=0 && ticket<96);
+        assert(hi-lo==(ticket<64 ? 64 : 32));
+        const int offset[]={0,64,128,192,256,288};
+        const int want=stripe ? (ticket%16)*320+offset[ticket/16]
+                              : (ticket<64 ? ticket*64 : 4096+(ticket-64)*32);
+        assert(lo==want);
+    } else assert(hi-lo==64);
+    for (int k=lo/32;k<hi/32;++k) assert(covered[k].fetch_add(1)==0);
     for (int i=0; i<nt; ++i)
         for (int k=lo; k<hi; ++k)
             std::memcpy(y[i]+k, (const uint8_t*)h[i]+(k%FF)*4, 4);
@@ -67,8 +90,9 @@ void iq_cpu_down(const IqCpu&, const uint8_t* w, const void* const* h, int nt, f
 }
 }
 
-void check(Pool& pool, Case o, bool expected) {
+void check(ObservedPool& pool, Case o, bool expected) {
     gates=downs=quants=0;
+    for (auto& visits:covered) visits=0;
     split=expected;
     width=o.gate_rows;
     Layer l;
@@ -79,7 +103,7 @@ void check(Pool& pool, Case o, bool expected) {
     const float lim=10.f;
     int index=0;
     const int* ord=o.ordered ? &index : nullptr;
-    Pool* pools[]={&pool};
+    ObservedPool* pools[]={&pool};
     gg::IqCpu fm{o.tg,o.td,E,FF,o.gu,o.down};
     Ent ents[1];
     ents[0].n=o.nt;
@@ -99,6 +123,7 @@ void check(Pool& pool, Case o, bool expected) {
         @ENGINE@
     };
     execute();
+    for (auto& visits:covered) assert(visits==1);
     assert(calls==(split ? 0 : 2) && downs==(split ? 96 : 80) && quants==o.nt);
     for (int i=0; i<4; ++i) {
         const bool active=i>=1 && i<=o.nt;
@@ -112,7 +137,8 @@ void check(Pool& pool, Case o, bool expected) {
 int main(int argc,char** argv) {
     assert(argc==2);
     const bool enabled=std::atoi(argv[1]);
-    Pool pool(15);
+    stripe=std::atoi(argv[1])==2;
+    ObservedPool pool(15);
     for (int tg : {16,17,22}) {
         Case c;
         c.tg=tg;
@@ -139,7 +165,7 @@ int main(int argc,char** argv) {
     c=Case{}; c.ram_stripe="32"; reject(c);
     c=Case{}; c.gate_rows=32; reject(c);
     c.gate_rows=64; reject(c);
-    Pool smaller(7);
+    ObservedPool smaller(7);
     check(smaller,Case{},false);
 }
 """
@@ -163,17 +189,22 @@ class CpuTail(unittest.TestCase):
                             "-fno-sanitize-recover=all", str(cpp), "-o", str(exe)], check=True)
             base = dict(os.environ, **ENV)
             base.pop("DS4_Q3_ZEN2", None)
-            for key, value in [(None, None), ("DS4_MI50_CPU_TAIL17", None),
-                               ("DS4_MI50_CPU_TAIL17", "01"), ("DS4_Q3_ZEN2", "1"),
-                               *((name, "0") for name in ENV)]:
+            key = "DS4_MI50_CPU_TAIL17"
+            for mode in (None, "0", "01", "02", "2 ", "3", "1", "2"):
                 env = base.copy()
-                if key:
-                    if value is None:
-                        del env[key]
-                    else:
-                        env[key] = value
-                with self.subTest(key=key, value=value):
-                    subprocess.run([str(exe), "0" if key else "1"], env=env, timeout=30, check=True)
+                if mode is None:
+                    del env[key]
+                else:
+                    env[key] = mode
+                enabled = mode == "1" or (mode == "2" and sys.platform.startswith("linux"))
+                with self.subTest(mode=mode):
+                    subprocess.run([str(exe), mode if enabled else "0"], env=env, timeout=30, check=True)
+                if enabled:
+                    wrong = [(k, "0") for k in ENV if k != key]
+                    wrong.extend([("DS4_Q3_ZEN2", "0"), ("DS4_Q3_ZEN2", "1")])
+                    for name, value in wrong:
+                        with self.subTest(mode=mode, mismatch=name, value=value):
+                            subprocess.run([str(exe), "0"], env={**env, name: value}, timeout=30, check=True)
 
 
 if __name__ == "__main__":
