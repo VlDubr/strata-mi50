@@ -185,6 +185,45 @@ int main() {
 
 @unittest.skipUnless(shutil.which(CXX), 'needs a C++17 compiler')
 class QkRing17(unittest.TestCase):
+    def test_kv_rounding_order(self):
+        # A dynamically trip-counted finish_kernel accumulates in lane order.
+        # On gfx906 the compiler can exchange the rounded and fused squares
+        # when this two-element reduction is unrolled.
+        ring = (SRC / 'ds4_qkring17.inc').read_text(encoding='utf-8')
+        body = part(ring, '    float x[2], ss =', '    const float inv =')
+        code = r"""
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+static float run(float* kvr) {
+    struct { float* kvr; } a{kvr};
+    constexpr int tid = 0, t = 0, D = 512;
+@SS@
+    return ss;
+}
+int main() {
+    float kv[512]{};
+    uint32_t state = 1214;
+    auto value = [&] {
+        state = 1664525u * state + 1013904223u;
+        return float(state >> 8) * 0x1p-22f - 2.f;
+    };
+    int differing = 0;
+    for (int i = 0; i < 8192; ++i) {
+        const float x = kv[0] = value(), y = kv[256] = value();
+        const float ref = std::fma(y, y, x * x);
+        differing += ref != std::fma(x, x, y * y);
+        assert(run(kv) == ref);
+    }
+    assert(differing > 0);
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'order'
+            subprocess.run([CXX, '-std=c++17', '-O3', '-ffp-contract=off', '-x', 'c++', '-', '-o', str(binary)],
+                           input=code.replace('@SS@', body), text=True, check=True, timeout=30)
+            subprocess.run([binary], check=True, timeout=5, cwd=tmp)
+
     def test_device_replay(self):
         probe.host_test()
 

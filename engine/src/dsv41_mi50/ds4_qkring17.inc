@@ -63,7 +63,9 @@ __device__ __forceinline__ void commit(const Args& a, int t) {
 #pragma unroll
     for (int j = 0; j < 2; ++j) {
         x[j] = a.kvr[t * D + tid + j * 256];
-        ss += x[j] * x[j];
+        // Match finish_kernel's dynamic loop: round the first square,
+        // then accumulate the second with one fused multiply-add.
+        ss = fmaf(x[j], x[j], ss);
     }
     const float inv = rsqrtf(block_sum(ss) / float(D) + a.eps);
     uint16_t* dst = a.ext + (N + (Multi ? t * (N + 1) : t)) * D;
