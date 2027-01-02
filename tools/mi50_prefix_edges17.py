@@ -146,7 +146,8 @@ def wave(client, args, case, rep, base, captures):
             end = sat.clock()
             check(end <= deadline, "deadline")
             row.update(i=i, input_hash=h, start=start, end=end, ttft=stamps[0]-start,
-                       first=stamps[0], last=stamps[-1], chunks=len(stamps))
+                       first=stamps[0], last=stamps[-1], chunks=len(stamps),
+                       gaps=sat.gaps([b-a for a, b in zip(stamps, stamps[1:])]))
             results.put((row, stamps, data))
         except Exception as exc:
             code = str(exc) if isinstance(exc, sat.Failure) else type(exc).__name__
@@ -178,7 +179,7 @@ def wave(client, args, case, rep, base, captures):
     start = min(r["start"] for r in rows)
     trigger = max(s[args.after-1] for _, s, _ in pairs[:8])
     earliest_end = min(r["last"] for r in rows[:8])
-    for i, (row, _, data) in enumerate(pairs):
+    for i, (row, stamps, data) in enumerate(pairs):
         p = row["usage"]["prompt_tokens"]
         cached = row["timings"]["cache_n"]
         if i >= 8:
@@ -190,6 +191,7 @@ def wave(client, args, case, rep, base, captures):
             captures[h] = (inputs[i][0], data, p)
         else:
             check(cached == p-1, f"initial_{i}_cache_{cached}_expected_{p-1}")
+            row["at_gate"] = stamps[args.after-1]-start
         for key in ("start", "end", "first", "last"):
             row[key] -= start
     return dict(model=sat.MODEL, case=list(case), repeat=rep, tokens=args.tokens, after=args.after,

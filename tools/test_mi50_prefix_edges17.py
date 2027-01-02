@@ -82,6 +82,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(out[-1]["waves"], 2*len(e.FULL))
         self.assertTrue(out[-1]["complete"])
         self.assertTrue(all(c["last_bytes"]==1 for c in out[-1]["cuts"]))
+        for w in out[:-1]:
+            self.assertEqual(w["trigger"], max(r["at_gate"] for r in w["rows"][:8]))
+            for r in w["rows"]:
+                self.assertEqual("at_gate" in r, r["i"] < 8)
+                self.assertEqual(r["gaps"]["count"], r["chunks"]-1)
+                self.assertAlmostEqual(r["gaps"]["max"], .01)
+                self.assertAlmostEqual(r["gaps"]["p95"], .01)
         def ref(rec):
             return SimpleNamespace(stat=lambda:SimpleNamespace(st_size=1),
                                    read_text=lambda **kw:"\n".join(map(json.dumps, rec)))
