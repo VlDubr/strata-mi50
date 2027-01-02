@@ -931,7 +931,7 @@ constexpr int kMaxJobs = 8;
 struct Jobs {
     MvJob j[kMaxJobs];
 };
-template <int T, int NC>
+template <int T, int NC, class Reader = void>
 __global__ void __launch_bounds__(kThreads) mv_kernel(const Jobs J) {
     __shared__ uint32_t tab[Ty<T>::TAB > 0 ? Ty<T>::TAB : 1];
     if constexpr (Ty<T>::TAB > 0) {
@@ -948,7 +948,8 @@ __global__ void __launch_bounds__(kThreads) mv_kernel(const Jobs J) {
     for (int c = 0; c < NC; ++c) acc[c] = 0.0f;
     for (int kb = lane; kb < nsb; kb += 32) {
         Sub s;
-        decode<T>(w, kb, tab, s);
+        if constexpr (std::is_void_v<Reader>) decode<T>(w, kb, tab, s);
+        else Reader::read(b.w, row, kb, s);
 #pragma unroll
         for (int c = 0; c < NC; ++c)
             if (c < b.ncol) {
@@ -1476,6 +1477,7 @@ bool light_set(const SetArgs& a, bool gu, cudaStream_t s, prompt::Light16View li
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_gemv12.inc"
 #include "ds4_sub8_hip.inc"
+#include "ds4_wqpack17.inc"
 #include "ds4_gemv13.inc"
 #endif
 
@@ -1651,6 +1653,31 @@ __global__ void __launch_bounds__(kThreads) dq_rows_kernel(const uint8_t* __rest
 }
 
 }  // namespace
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool prepare_wq17(void* data, bool& packed) {
+    packed = false;
+    if (!data || ((uintptr_t) data & 15u)) return false;
+    const char* mode = std::getenv("DS4_MI50_WQPACK17");
+    if (!mode || std::strcmp(mode, "1") != 0 || mi50_sub8::mode() != 2 ||
+        !mi50_gemv::enabled(1) || !mi50_gemv::enabled(2)) return true;
+    // The original upload uses the default stream. Finish conversion here
+    // before load_dense hands the matrix to any non-blocking stream.
+    strata_ds4_launch(mi50_wqpack17::repack, 4096, 320, 0, nullptr, static_cast<uint4*>(data));
+    if (cudaGetLastError() != cudaSuccess || cudaStreamSynchronize(nullptr) != cudaSuccess) return false;
+    packed = true;
+    return true;
+}
+
+bool rows_wq17(const void* data, int n, uint16_t* dst, bool bf16, cudaStream_t s) {
+    if (!data || !dst || n <= 0 || n > 32768 || n % 8 || (((uintptr_t) data | (uintptr_t) dst) & 15u))
+        return false;
+    const auto* src = static_cast<const uint8_t*>(data);
+    if (bf16) strata_ds4_launch(mi50_wqpack17::expand<true>, n / 4, 160, 0, s, src, dst);
+    else strata_ds4_launch(mi50_wqpack17::expand<false>, n / 4, 160, 0, s, src, dst);
+    return true;
+}
+#endif
 
 // Which dense dequantizer: dq_rows_kernel2 (the coalesced transpose, 0.2.7 DS Support: 566 -> 592 ppts on the R9700, ids identical) or the
 // row-per-lane dq_rows_kernel, which main's fd33cb6ee gave 16-byte stores and a staged input.  That kernel gave different dense weights on
@@ -2127,6 +2154,11 @@ bool mv(const MvJob* jobs, int n, cudaStream_t s) {
             }
 #define MV_(T) mv_nc<T>(J, nj, max_n, max_c, s)
             switch (t) {   // the experts' types and the dense matrices' 5- and 6-bit ones
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                case kPackedWq17:
+                    if (!mi50_wqpack17::mv(J, nj, max_c, s)) return false;
+                    break;
+#endif
                 case kQ5_K: MV_(kQ5_K); break;
                 case kQ6_K: MV_(kQ6_K); break;
                 default: DS4_IQ_SWITCH(t, MV_)

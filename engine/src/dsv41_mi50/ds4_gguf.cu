@@ -1358,6 +1358,12 @@ void mv_set(int f, const BfJobs& J, int nj, int max_n, int max_c, bool vec, cuda
 
 x3::Mat view(const x3::Mat& m, int c0, int nc) {
     x3::Mat v = m;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (m.fmt == kFmtWq17 && (c0 < 0 || nc <= 0 || nc > m.n || c0 > m.n - nc || ((c0 | nc) & 7))) {
+        v.raw = nullptr;  // A packed view must contain complete groups of eight rows.
+        return v;
+    }
+#endif
     const size_t ld = row_stride(m);
     v.ld = (int) ld;
     v.raw = m.fmt != kFmtBF16 ? (const void*) ((const uint8_t*) m.raw + (size_t) c0 * ld)
@@ -1371,6 +1377,9 @@ static void iq_job(iq::MvJob& b, const x3::MvJob& q, const int8_t* xq, const flo
     b.w = (const uint8_t*) m.raw;
     b.ld = row_stride(m);
     b.type = m.K;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (m.fmt == kFmtWq17) b.type = iq::kPackedWq17;
+#endif
     b.k = m.k;
     b.n = m.n;
     b.ncol = q.ncol;
@@ -1408,10 +1417,19 @@ bool try_wob17(const x3::MvJob& q, cudaStream_t s, const float* res, const float
     return true;
 }
 
+bool pack_wq17(x3::Mat& m) {
+    if (m.fmt != kFmtGG || m.K != iq::kQ5_K || m.k != 1280 || m.n != 32768 ||
+        m.ld != 880 || !m.raw || ((uintptr_t) m.raw & 15u)) return true;
+    bool packed = false;
+    if (!iq::prepare_wq17(const_cast<void*>(m.raw), packed)) return false;
+    if (packed) m.fmt = kFmtWq17;
+    return true;
+}
+
 bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched) {
     launched = false;
     if (!qr || !q.m || !q.y || q.xf != qr || q.xf_cs != 1280 || q.y_cs != 32768 ||
-        (q.ncol != 1 && q.ncol != 2) || q.m->fmt != kFmtGG || q.m->K != iq::kQ5_K ||
+        (q.ncol != 1 && q.ncol != 2) || (q.m->fmt != kFmtGG && q.m->fmt != kFmtWq17) || q.m->K != iq::kQ5_K ||
         q.m->k != 1280 || q.m->n != 32768 || !q.m->raw || !qopt17_enabled(id)) return true;
     Scratch* sc = scratch(s);
     if (!sc || !qopt17(id, qr, q.ncol, fq, sc->mq, sc->md, sc->ms, s)) return true;
@@ -1463,7 +1481,11 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
     for (int i = 0; i < n; ++i) {
         const x3::MvJob& q = jobs[i];
         const x3::Mat& m = *q.m;
-        if (m.fmt == kFmtGG) {   // the activations rounded to int8 (job i's rows of the scratch), then ds4_iq's GEMV
+        bool low_bit = m.fmt == kFmtGG;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        low_bit |= m.fmt == kFmtWq17;
+#endif
+        if (low_bit) {   // the activations rounded to int8 (job i's rows of the scratch), then ds4_iq's GEMV
             Scratch* sc = scratch(s);
             if (sc == nullptr || m.raw == nullptr || q.xf == nullptr || q.y == nullptr || q.ncol < 1 ||
 #if !defined(STRATA_METAL)
@@ -1622,6 +1644,13 @@ bool try_swig17(const x3::MvJob& q, cudaStream_t s, int id, const float* gate, c
 #endif
 
 void rows(const x3::Mat& m, uint16_t* dst, bool bf16, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (m.fmt == kFmtWq17) {
+        if (m.K != iq::kQ5_K || m.k != 1280 || m.ld != 880 || !iq::rows_wq17(m.raw, m.n, dst, bf16, s))
+            fail("rows: invalid wq_b layout");
+        return;
+    }
+#endif
 #if defined(STRATA_METAL)
     if (!bf16 && m.raw != nullptr) {   // the prompt chunk's dense matrices: F16 rows for the MPP GEMM
         const int kind = m.fmt == kFmtGG ? m.K : m.fmt == kFmtQ8_0 ? 8 : m.fmt == kFmtBF16 ? 0 : -1;

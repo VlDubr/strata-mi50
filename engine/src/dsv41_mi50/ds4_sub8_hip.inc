@@ -1,10 +1,10 @@
 // Q5_K decode for 1214 wq_b and w2. Include after ds4_gemv12.inc.
 // The caller must check mi50_gemv::eligible and select the exact K and NC.
 namespace mi50_sub8 {
-template<int NC, int K, int NT, bool Stage, bool Wq17 = false>
+template<int NC, int K, int NT, bool Stage, bool Wq17 = false, class Reader = void>
 __global__ void __launch_bounds__(NT) q5(const Jobs jobs) {
     static_assert((NC == 1 || NC == 2) && (K == 1280 || K == 2304) && NT % 64 == 0);
-    static_assert(!Wq17 || (NC == 1 && K == 1280 && NT == 64 && Stage));
+    static_assert(!Wq17 || (K == 1280 && Stage && ((NC == 1 && NT == 64) || !std::is_void_v<Reader>)));
     constexpr int count = K / 32, entries = Stage ? NC * count : 1;
     const MvJob& b = jobs.j[blockIdx.y];
     const int tid = threadIdx.x, row = blockIdx.x * (NT / 8) + (tid >> 3), ib = tid & 7;
@@ -31,7 +31,10 @@ __global__ void __launch_bounds__(NT) q5(const Jobs jobs) {
 #pragma unroll 1
     for (int block = 0; block < K / 256; ++block) {
         Sub s;
-        mi50_gemv::unpack<Wq17 ? 31 : 15>(w + block * Ty<kQ5_K>::B, ib, s);
+        if constexpr (std::is_void_v<Reader>)
+            mi50_gemv::unpack<Wq17 ? 31 : 15>(w + block * Ty<kQ5_K>::B, ib, s);
+        else
+            Reader::read(b.w, row, block * 8 + ib, s);
 #pragma unroll
         for (int c = 0; c < NC; ++c) {
             const int pos = c * count + block * 8 + ib;

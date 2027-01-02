@@ -151,6 +151,9 @@ struct MvJob {
 };
 bool mv(const MvJob* jobs, int n, cudaStream_t s);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+constexpr int kPackedWq17 = -17;  // Private device dispatch ID, distinct from every GGUF type.
+bool prepare_wq17(void* data, bool& packed);
+bool rows_wq17(const void* data, int n, uint16_t* dst, bool bf16, cudaStream_t s);
 bool wob17_eligible(const MvJob& b);
 void wob17_launch(const MvJob& b, const float* res, const float* post, const float* comb, float* out, cudaStream_t s);
 #endif

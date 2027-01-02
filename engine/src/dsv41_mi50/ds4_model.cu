@@ -6661,6 +6661,13 @@ struct Model::Impl {
                       mat(d, P + "ffn.shared_experts.w2", l.s2, err, acct, mi, nm, false, l.il % nm) &&
                       mat(d, P + "ffn.shared_experts.w3", l.s3, err, acct, mi, nm, true, l.il % nm);
             if (!ok) return false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (pk.gguf && nm == 1 && !l.mtp && l.ahn == 64 && g.hd == 512 && g.q_lora == 1280 &&
+                g.nl == 40 && g.dim == 5120 && !gg::pack_wq17(l.wq_b)) {
+                err = "failed to prepare MI50 wq_b layout";
+                return false;
+            }
+#endif
             if (non_bos_guard && !l.mtp) {
                 int mask_ids[3] = {};
                 const int nmask = non_bos_masked_experts(l.il, mask_ids);
