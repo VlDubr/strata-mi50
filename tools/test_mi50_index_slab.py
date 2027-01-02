@@ -28,6 +28,7 @@ def harness():
 
 TEST = r"""
 #include "ds4_index_slab.hpp"
+#include "ds4_fat17.hpp"
 #include <array>
 #include <cassert>
 #include <climits>
@@ -38,6 +39,7 @@ using namespace strata::ds4;
 
 struct Dev { int st = 37; };
 struct Chunk {
+    Fat17Gemm fat17;
     int A = 768, AI = 32, HQ = 32768, blas = 13;
     float *q, *o, *iq, *scores, *bm;
     uint16_t *qr16, *w16;

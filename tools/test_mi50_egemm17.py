@@ -31,6 +31,7 @@ def harness():
 
 TEST = r"""
 #include "ds4_egemm17.hpp"
+#include "ds4_fat17.hpp"
 #include <algorithm>
 #include <cassert>
 #include <climits>
@@ -277,6 +278,7 @@ struct Dev {
     int id = 0;
 };
 struct Chunk {
+    strata::ds4::Fat17Gemm fat17;
     int C = kMaxC;
     int A = 768;
     int HQ = 32768;
