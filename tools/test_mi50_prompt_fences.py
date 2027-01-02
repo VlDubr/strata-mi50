@@ -26,11 +26,12 @@ def harness():
         return src[start:src.index(after, start)]
 
     shadow = src.index('bool init_prompt_shadow(')
+    # Use the complete device check, including the inner Linux-only eviction policy.
+    flow = '#if defined(STRATA_USE_HIP)\n        if (env_tri("DS4_MI50_FLOW15")'
     return (TEST.replace('@CURSOR@', between('struct FlowCursor {', '\n    };') + '\n};')
             .replace('@FLAG@', between('bool resident_batch =', '\n'))
             .replace('@STATS@', between('bool flow15 =', 'cudaEvent_t bounds_ready'))
-            .replace('@DEVICE@', between('#if defined(STRATA_USE_HIP)',
-                                         '        if (planned)\n            std::fprintf', shadow))
+            .replace('@DEVICE@', between(flow, '\n        }\n#endif', shadow) + '\n        }\n#endif')
             .replace('@INIT@', between('c.reuse_enabled = !active_prompt_gate',
                                        'if (c.reuse_enabled && (first'))
             .replace('@PUMP@', between('while (c.n_dma < c.n_read &&', 'if (it.bad.load'))
