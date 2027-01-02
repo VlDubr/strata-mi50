@@ -1,5 +1,8 @@
 """Run ds4_main's compact-row admission, round_turn and release with a host model.
 
+CXX=g++ UBSAN=1 python3 -B tools/test_mi50_short17.py
+CXX=clang++ UBSAN=1 python3 -B tools/test_mi50_short17.py
+
 As in test_mi50_admission, compile the scheduler source verbatim. Start at eight
 ready answers, drive turns directly and observe both model input and wire output.
 """
@@ -89,12 +92,28 @@ struct Model {
     void set_penalties(int, float, float, float) {}
     bool gpu_dirty(std::string&) const { return false; }
     bool can_pipe_multi() const { return pipe; }
-    int verify_max() const { return 16; }
-    int draft_block() const { return 0; }
-    bool spec_together() const { return false; }
-    template<class... A> bool can_draft_multi(A&&...) { std::abort(); }
+    // MOCK_SPEC: the engine drafts. A window large enough that nine or ten
+    // rows still have room to draft, so only the scheduler can prevent it.
+    bool spec_on = std::getenv("MOCK_SPEC") != nullptr;
+    int verify_max() const { return spec_on ? 64 : 16; }
+    int draft_block() const { return spec_on ? 4 : 0; }
+    bool spec_together() const { return spec_on; }
+    // The driver's view of acts: a compact or prompt-feeding row can join this step.
+    std::function<bool()> compact_live;
+    bool can_draft_multi(const int* sv, int n) {
+        assert(spec_on && !compact_live());
+        for (int i = 0; i < n; ++i) assert(sv[i] >= 0 && sv[i] < 8);
+        return false;   // (one conversation at a time through draft)
+    }
     template<class... A> bool draft_multi(A&&...) { std::abort(); }
-    template<class... A> bool draft(A&&...) { std::abort(); }
+    // Drafts none: the round goes on as a plain or pipe step, tokens unchanged.
+    bool draft(int, std::vector<int>& out, std::vector<float>& conf, std::string&) {
+        assert(spec_on && !compact_live() && slot >= 0 && slot < 8);
+        std::printf("DRAFT %d\n", slot);
+        out.clear();
+        conf.clear();
+        return true;
+    }
     template<class... A> bool step_multi_spec(A&&...) { std::abort(); }
     template<class... A> bool verify_multi(A&&...) { std::abort(); }
 
@@ -110,7 +129,7 @@ struct Model {
         std::printf("FEED %d %d\n", s, t);
         if (mode == "early" && s == 0 && position[s] == 1) interrupt();
         if (mode == "restart" && s == 0 && position[s] == 4) interrupt();
-        if (s == (mode == "initial" ? 0 : 8) && position[s] == 2) interrupt();
+        if (s == (mode == "initial" ? 0 : 8) && position[s] == (mode == "third" ? 6 : 2)) interrupt();
     }
     int pick(int s, uint64_t seed, uint64_t counter) {
         assert(seed == (uint64_t)s+1);
@@ -193,16 +212,17 @@ int main(int argc, char** argv) {
     Input in;
     std::vector<Pic> held;
     strata::ds4::save16::Spill spill;
-    bool quit = false, staging_lines = false, spec = false;
-    int g_spec_depth = 0;
+    bool quit = false, staging_lines = false, spec = m.spec_on;
+    int g_spec_depth = spec ? 4 : 0;
     float conf_min = 0;
     std::vector<int> eos{2};
     auto dspark_cum_default = [](Model&) { return 0.f; };
     // Cohorts can drain one step apart, leaving a single answer at the end.
-    auto round = [](Model& m, int tok, int room, bool, float, float, float, int, float,
+    auto round = [](Model& m, int tok, int room, bool try_spec, float, float, float, int, float,
                     uint64_t seed, unsigned long long& counter, std::vector<int>& got,
                     int&, int&, std::string&, float) {
         assert(room > 0 && !m.entered && got.empty());
+        assert(!try_spec || m.slot < 8);   // a compact row never drafts, even alone
         m.feed(m.slot, tok);
         got.push_back(m.pick(m.slot, seed, counter++));
         return true;
@@ -226,6 +246,11 @@ DRIVER = r"""
         a->limit = m.mode == "near" && i == 0 ? 63 : 70;
         acts.push_back(std::move(a));
     }
+    m.compact_live = [&] {
+        return std::any_of(acts.begin(), acts.end(), [](const std::unique_ptr<Act>& a) {
+            return (a->seq >= 8 || a->input_left) && !a->done && !a->reading;
+        });
+    };
     for (std::string line; std::getline(std::cin, line);) {
         waiting.push_back(line);
         ++lines_taken;
@@ -245,9 +270,12 @@ DRIVER = r"""
         if (m.mode == "stop") {
             in.stop_rids.push_back(9);
             ++in.stop_epoch;
-        } else if (m.mode == "arrival" || m.mode == "initial" || m.mode == "early" || m.mode == "restart") {
+        } else if (m.mode == "arrival" || m.mode == "initial" || m.mode == "early" || m.mode == "restart" ||
+                   m.mode == "second" || m.mode == "third") {
             assert(m.entered);
-            if (m.mode != "initial") incoming.push_back("GEN 2 rid=11 seed=11 32,33");
+            // second: the next request of a burst, while the first compact row decodes
+            if (m.mode == "second") incoming.push_back("GEN 2 rid=10 seed=10 32,33");
+            else if (m.mode != "initial") incoming.push_back("GEN 2 rid=11 seed=11 32,33");
             lines_posted += incoming.size();
             std::puts("POST");
         }
@@ -284,13 +312,17 @@ class Short17(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.binary = Path(tmp.name) / 'short17'
-        subprocess.run([CXX, '-std=c++17', '-pthread', '-I', str(SOURCE),
-                        '-x', 'c++', '-', '-o', str(cls.binary)],
-                       input=harness(), text=True, check=True, timeout=60)
+        flags = ['-std=c++17', '-pthread', '-g']
+        if os.environ.get('UBSAN') == '1':
+            flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
+        subprocess.run([CXX, *flags, '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
+                       input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_'))}
+    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False, spec=False):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_'))}
         env['DS4_MI50_PAIR17'] = str(int(pair))
+        if spec:
+            env['MOCK_SPEC'] = '1'
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS=str(rounds),
                    DS4_MI50_SIDE17='1', DS4_CPIPE_K=cohorts, DS4_PIPE_SAMPLE_BATCH=str(int(batch)))
         result = subprocess.run([str(self.binary), mode], env=env, text=True,
@@ -403,15 +435,56 @@ class Short17(unittest.TestCase):
         self.done(9, 0, 4, 'cancel')
         self.compact(10, [2, 11, 12], [1000, 1001])
 
-    def test_new_arrival_drains_then_resumes(self):
+    def test_second_arrival_joins_live_compact_row(self):
+        # The server tokenizes one request at a time: the second of a burst
+        # arrives while the first already decodes in row 8.
         ids = [9, 2, 11, 12]
-        self.assertEqual(self.simulate(gen(9, ids, 3), mode='arrival'), ['GEN 2 rid=11 seed=11 32,33'])
-        self.compact(9, ids, [900, 901, 902])
-        start, end = self.lines.index('POST'), self.lines.index('TAKEN')
-        self.assertEqual(self.lines[start:end].count('LEAVE'), 1)
-        self.assertFalse(any(s.startswith('BEGIN ') for s in self.lines[start:end]))
-        self.assertLess(end, self.lines.index('FEED 8 11'))
-        self.assertEqual(self.values('RESET'), [8])
+        for pair in (False, True):
+            with self.subTest(pair=pair):
+                self.assertEqual(self.simulate(gen(9, ids, 3), mode='second', pair=pair), [])
+                self.assertEqual(self.values('ADMITTED'), [1])
+                self.compact(9, ids, [900, 901, 902])
+                self.compact(10, [32, 33], [1000, 1001])
+                start, end = self.lines.index('POST'), self.lines.index('TAKEN')
+                self.assertEqual(self.lines[start:end].count('LEAVE'), 1)
+                self.assertFalse(any(s.startswith('BEGIN ') for s in self.lines[start:end]))
+                self.assertLess(end, self.lines.index('RESET 9'))
+                self.assertLess(self.lines.index('RESET 9'), self.lines.index('FEED 8 11'))
+                self.assertEqual(self.values('RESET'), [8, 9])
+
+    def test_third_waits_after_two_granted(self):
+        # Row 9 has already ended and row 8 is live: the side door stays shut
+        # until a full context is released, even with a free extra row.
+        ids = [13, 2, 16, 11]
+        third = 'GEN 2 rid=11 seed=11 32,33'
+        for pair in (False, True):
+            with self.subTest(pair=pair):
+                self.assertEqual(self.simulate(gen(9, ids, 8), gen(10, [7], 1), mode='third', pair=pair), [third])
+                self.compact(9, ids, list(range(900, 908)))
+                self.compact(10, [7], [1000])
+                self.assertLess(next(i for i, s in enumerate(self.lines) if s.startswith('DONE 10 ')),
+                                self.lines.index('POST'))
+                self.assertEqual(self.values('RESET'), [8, 9])
+
+    def test_compact_rows_never_draft(self):
+        a, b = [2, 34, 30, 2], [15, 2]
+        for mode, pair in [('pipe', False), ('pipe', True), ('plain', False), ('solo', False)]:
+            with self.subTest(mode=mode, pair=pair):
+                self.assertEqual(self.simulate(gen(9, a, 3), gen(10, b, 5), mode=mode, pair=pair, spec=True), [])
+                self.compact(9, a, [900, 901, 902])
+                self.compact(10, b, [1000, 1001, 1002, 1003, 1004])
+                drafts = [i for i, s in enumerate(self.lines) if s.startswith('DRAFT ')]
+                if mode == 'solo':
+                    self.assertEqual(drafts, [])
+                else:
+                    # The full contexts draft again once both compact rows wrote their last token (the
+                    # DONE lines follow at the end of that round; the mock asserts none is in the step).
+                    self.assertTrue(drafts)
+                    last = max(i for i, s in enumerate(self.lines) if s.startswith(('T 9 ', 'T 10 ')))
+                    self.assertGreater(min(drafts), last)
+        # a second compact row arriving while full contexts could draft
+        self.assertEqual(self.simulate(gen(9, [9, 2, 11, 12], 3), mode='second', spec=True), [])
+        self.compact(10, [32, 33], [1000, 1001])
 
     def test_arrival_during_eight_way_decode(self):
         self.assertEqual(self.simulate(gen(9, [2, 8], 1), gen(10, [5], 2), mode='initial'), [])
@@ -430,9 +503,15 @@ class Short17(unittest.TestCase):
         self.compact(10, [2], [1000])
         self.assertEqual(self.simulate(gen(9, [2, 3, 4], 2), mode='tiny'), [])
         self.compact(9, [2, 3, 4], [900, 901])
+        # pin below 256 (the server's automatic system-prompt pin) changes nothing in an ordinary read either
+        for keys in ('pin=1', 'pin=95', 'pin=255'):
+            with self.subTest(keys=keys):
+                self.assertEqual(self.simulate(gen(9, [11], 1, keys)), [])
+                self.compact(9, [11], [900])
         for bad in [gen(9, range(96), 1), gen(9, [2], 33), gen(9, [2], 0), gen(9, [2], -1),
                     gen(9, [4096], 1), gen(9, [-1], 1), gen(1, [9], 1), gen(9, [], 1),
-                    gen(9, [11], 1, 'spec=1'), gen(9, [11], 1, 'marks=1')]:
+                    gen(9, [11], 1, 'spec=1'), gen(9, [11], 1, 'marks=1'), gen(9, [11], 1, 'pin=256'),
+                    gen(9, [11], 1, 'shared=5'), gen(9, [11], 1, 'tail=5')]:
             with self.subTest(line=bad):
                 self.assertEqual(self.simulate(bad, third), [bad, third])
                 self.assertEqual(self.values('RESET'), [])

@@ -390,6 +390,8 @@ struct Req {
     long long pin = 0;      // pin=N: the first N prompt tokens are a start other requests share (a system prompt and its
                             // tools): the state at N is kept as a checkpoint, so another agent behind the same start
                             // goes back to it instead of reading it again
+    // pin=N acts only from here (as shared=N). A shorter pin is a hint that changes nothing in the read.
+    static constexpr long long kPinShared = 256;
     // marks=<pos>,... and shared=<pos>: restore points the read keeps (the server's: the start of the last user message;
     // the end of a start other conversations share, given up last) - a later prompt that leaves this one past one of them
     // goes back there (ds4_marks.hpp); pin=N is shared=N.  tail=<pos>: the point near the prompt's tail, kept like a mark
@@ -1955,7 +1957,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     said_off = true;
                 }
             }
-            const long long shared = r.shared >= 0 ? r.shared : (r.pin >= 256 ? r.pin : -1);
+            const long long shared = r.shared >= 0 ? r.shared : (r.pin >= Req::kPinShared ? r.pin : -1);
             if (!asked.empty() || shared >= 0) {
                 std::vector<std::pair<int64_t, int64_t>> spans;
                 for (const Pic& q : pics) spans.push_back({q.start, (int64_t) q.len});
@@ -2374,8 +2376,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const bool side17 = short_rounds && nseq > 1 && env_count("DS4_MI50_SIDE17", 0) == 1;
         const bool short17 = side17 && nseq == 8 && extra == 2 && m.can_pipe_multi() && cpipe_k_cfg() != 0;
         const bool pair17 = short17 && env_count("DS4_MI50_PAIR17", 0) == 1;
-        int short_live = 0;
-        bool short_used = false;
+        // short_live: compact rows in acts. short_granted: compact admissions
+        // since a full context was last released (at most `extra`), so a
+        // live row plus a finished one never reopen the side door.
+        int short_live = 0, short_granted = 0;
         constexpr size_t short_limit = 256, long_limit = 768;
         const auto short_request = [&](const Act& a) {
             return a.r.ids.size() - a.P.from <= short_limit && a.P.pics.empty();
@@ -2476,7 +2480,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             } else {
                 seq_rid[(size_t) a.seq] = -1;
                 seq_used[(size_t) a.seq] = ++use_clock;
-                short_used = false;
+                short_granted = 0;
             }
             in.forget(a.r.rid);
         };
@@ -2599,7 +2603,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const int room = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.pos());
             penalties(a.r);
             int off = 0, acc = 0;
-            const bool try_spec = (a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool;
+            // (a compact row has no drafter state of its own, and its verify window would not advance its prompt)
+            const bool try_spec = (a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool && a.seq < nseq;
             if (!round(m, a.tok, room, try_spec, a.r.conf >= 0 ? a.r.conf : conf_min, a.r.temperature, a.r.top_p,
                        a.r.top_k, a.r.min_p, a.r.seed, a.counter, a.got, off, acc, err, a.r.cum)) {
                 std::fprintf(stderr, "ds4: %s\n", err.c_str());
@@ -2631,10 +2636,16 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::vector<char> tried((size_t) nn, 0);
             std::vector<int> rooms((size_t) nn, 1), dsv, dys, dix, dmax;   // (the ones that draft: conversation, y, index, cap)
             bool any = false, failed = false;
+            // No drafts for anyone while a compact row or a row still feeding its prompt is in this step: any kept
+            // draft sends every row through step_multi_spec / verify_multi, which would replace that row's next
+            // prompt token with a sampled one (next_input runs only on the plain and pipe paths).
+            const bool spec_off = std::any_of(need.begin(), need.end(),
+                                              [&](const Act* a) { return a->input_left || a->seq >= nseq; });
             for (int i = 0; i < nn; ++i) {
                 Act& a = *need[(size_t) i];
                 int room = (int) std::min<long long>(a.limit - a.produced, m.max_context() - m.seq_pos(a.seq));
                 rooms[(size_t) i] = room = std::min(room, share);
+                if (spec_off) continue;
                 if (!((a.r.spec < 0 ? spec : a.r.spec != 0) && !a.cool && room > 1 && m.draft_block() > 0 && m.spec_together())) continue;
                 tried[(size_t) i] = 1;
                 dsv.push_back(a.seq);
@@ -3040,6 +3051,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const auto admit_waiting = [&] {
             if (!quit) retire_waiting17();
             // Prompt workers and checkpoint selection only see full contexts.
+            // A long read with a live compact row is not admitted: the read
+            // paths size their work by acts.size() against nseq (collecting,
+            // saturation) and their decode callbacks split cohorts without
+            // the compact rows. It waits until the compact rows end.
             if (short_live) return;
             while (!quit && !waiting.empty() && std::find(seq_rid.begin(), seq_rid.end(), -1LL) != seq_rid.end()) {
                 const std::string g = waiting.front();
@@ -3047,25 +3062,42 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 admit(g);
             }
         };
-        // After the ordinary pipe drains, accept up to two queued, bounded
-        // text rows. Do this at most once until a full context is released.
-        // No prompt worker, checkpoint, shared prefix or slot spill belongs
-        // to an extra row. Its input advances along with the other answers.
+        // After the ordinary pipe drains, accept queued, bounded text rows
+        // into free extra rows, in FIFO order (the first unsuitable line
+        // stops it). At most `extra` such admissions until a full context is
+        // released, even if a compact row has already ended. A later line
+        // joins a live compact row at the next turn: the new line drains the
+        // pipe first. No prompt worker, checkpoint, shared prefix or slot
+        // spill belongs to an extra row. Its input advances along with the
+        // other answers.
         const auto admit_short = [&] {
-            if (!short17 || quit || short_used || short_live || waiting.empty() || staging_lines ||
-                !read_line.empty() || acts.size() != (size_t) nseq || !m.can_pipe_multi() ||
+            if (!short17 || quit || short_granted >= extra || waiting.empty() || staging_lines ||
+                !read_line.empty() || !m.can_pipe_multi() ||
                 lines_posted.load(std::memory_order_acquire) != lines_taken) return;
-            for (const auto& ap : acts)
-                if (ap->reading || ap->done || !ap->got.empty() || ap->seq >= nseq ||
-                    ap->limit - ap->produced < 64 || in.stopped(ap->r.rid)) return;
+            std::vector<char> busy((size_t) extra, 0);
+            size_t longs = 0;
+            for (const auto& ap : acts) {
+                if (ap->seq >= nseq) {
+                    busy[(size_t) (ap->seq - nseq)] = 1;
+                    continue;
+                }
+                ++longs;
+                if (ap->reading || ap->done || !ap->got.empty() || ap->limit - ap->produced < 64 ||
+                    in.stopped(ap->r.rid)) return;
+            }
+            if (longs != (size_t) nseq) return;
             const int home = m.seq_bound();
-            for (int i = 0; i < extra && !waiting.empty() && short_line(waiting.front()); ++i) {
+            while (short_granted < extra && !waiting.empty() && short_line(waiting.front())) {
+                const int i = (int) (std::find(busy.begin(), busy.end(), 0) - busy.begin());
+                if (i >= extra) break;
                 auto a = std::make_unique<Act>();
                 Req& r = a->r;
+                // pin below Req::kPinShared is a hint the ordinary read ignores
+                // as well (the server's automatic system-prompt pin).
                 if (!parse_gen(waiting.front(), r, false) || r.rid < 0 || in.stopped(r.rid) ||
                     r.ids.size() >= (size_t) std::min(batch_min, strata::ds4::kPromptFlowMin) ||
                     r.max_new <= 0 || r.max_new > std::min(32, short_rounds) || r.spec > 0 ||
-                    r.pin > 0 || r.shared > 0 || !r.marks.empty() || r.tail > 0 ||
+                    r.pin >= Req::kPinShared || r.shared > 0 || !r.marks.empty() || r.tail > 0 ||
                     r.ids.size() + (size_t) r.max_new > (size_t) m.short_seq_capacity() ||
                     std::any_of(r.ids.begin(), r.ids.end(), [&](int id) { return id < 0 || id >= m.vocab(); }) ||
                     std::any_of(acts.begin(), acts.end(), [&](const auto& p) { return p->r.rid == r.rid; })) break;
@@ -3084,8 +3116,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 a->tok = r.ids.front();
                 waiting.pop_front();
                 acts.push_back(std::move(a));
+                busy[(size_t) i] = 1;
                 ++short_live;
-                short_used = true;
+                ++short_granted;
             }
         };
         // the next prompt in line reads a piece (its first token picked once it is all read), then goes to the back.
