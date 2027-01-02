@@ -172,12 +172,13 @@ class Late17(unittest.TestCase):
         subprocess.run([s17.CXX, *flags, '-I', str(s17.SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0, age=0):
+    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0, age=0, split=False):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_', 'LATE_'))}
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS='32', DS4_MI50_SIDE17='1',
                    DS4_CPIPE_K='auto', DS4_PIPE_SAMPLE_BATCH='1', DS4_MI50_PAIR17=str(int(pair)),
                    DS4_MI50_SHORT17=str(int(short)), DS4_MI50_LATE17=str(int(late)), LATE_LONG=str(long))
         env['LATE_AGE'] = str(age)
+        env['DS4_MI50_PREFIX_SPLIT17'] = str(int(split))
         if limits:
             env['LATE_LIMITS'] = limits
         env['DS4_MI50_PREFIX17'] = str(width)
@@ -359,6 +360,58 @@ class Late17(unittest.TestCase):
                 groups = [tuple(map(int, x.split()[1:])) for x in self.lines if x.startswith('GROUP ')]
                 if pair:
                     self.assertTrue(all(n <= 2 for _, n in groups))
+
+    def test_split_pair_after_early_release(self):
+        for x, y in ((84, 83), (35, 3), (83, 95)):
+            ids = list(range(10, 10+x))
+            more = list(range(120, 120+y))
+            self.assertEqual(self.simulate(gen(9, ids, 12, 8), B, "@10 STOP 1", "@10 "+gen(11, more, 9, 9),
+                                           pair=True, width=2, long=160, split=True), [])
+            self.assertIn("PREFIX 7 1 2", self.lines)
+            self.assertIn("PREFIX 9 1 2", self.lines)
+            drain = self.lines.index("LEAVE", self.lines.index("PREFIX 9 1 2"))
+            # After a drain restore the usual row map, so a still-reading
+            # second prompt can use both physical rows while the first samples.
+            self.assertIn("GROUP 6 2", self.lines[drain+1:])
+            if (x, y) == (83, 95):
+                self.assertIn("PREFIX 8 1 2", self.lines[drain+1:self.at("DONE 9 ")])
+            self.compact(9, 8, 0, ids, 12)
+            self.compact(10, 9, 0, [5], 2)
+            self.compact(11, 9, 1, more, 9)
+            for i in range(2, 9):
+                self.full(i, 160, "length")
+
+    def test_split_skew_keeps_prefix_progress(self):
+        # The second suffix must not regress to one token/turn behind
+        # a fully-read first request. Verify both LATE17 modes.
+        for mode in (1, 2):
+            x, y = list(range(5, 40)), list(range(101, 196))
+            for split in (False, True):
+                self.assertEqual(self.simulate(gen(9, x, 32, 8), B, "@10 STOP 1", "@10 "+gen(11, y, 9, 9),
+                                               pair=True, width=2, long=200, late=mode, split=split), [])
+                self.compact(9, 8, 0, x, 32)
+                self.compact(11, 9, 1, y, 9)
+                if split: self.assertIn("PREFIX 8 1 2", self.lines[:self.at("DONE 9 ")])
+                before = self.lines[:self.at("PP 11 ")]
+                effort = sum(line.startswith("T 2 ") for line in before)
+                if not split:
+                    baseline = effort
+                else:
+                    self.assertLess(effort, baseline)
+
+    def test_follow_release_96_split_unchanged(self):
+        a,b=list(range(5,89)),list(range(101,184))
+        for split in (False, True):
+            self.follow(gen(9,a,32,8), "@1 "+gen(11,b,32,8), limits="1:84", long=372, split=split)
+            self.assertEqual(self.ordinary(), [])
+            self.assertLess(self.at("DONE 9 "),self.at("DONE 1 "))
+            self.assertIn("PREFIX 7 1 2",self.lines[self.at("DONE 1 "):])
+            self.compact(9,8,0,a,32)
+            self.compact(11,8,1,b,32)
+            if not split:
+                reference = self.lines
+            else:
+                self.assertEqual(reference,self.lines)
 
     def test_prefix_rows_after_early_release(self):
         x, y = list(range(4, 88)), list(range(97, 180))

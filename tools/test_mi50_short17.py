@@ -101,7 +101,7 @@ struct Model {
     // MOCK_SPEC: the engine drafts. A window large enough that nine or ten
     // rows still have room to draft, so only the scheduler can prevent it.
     bool spec_on = std::getenv("MOCK_SPEC") != nullptr;
-    int verify_max() const { return spec_on ? 64 : 16; }
+    int verify_max() const { return spec_on ? 64 : (mode == "narrow" ? 11 : 16); }
     int draft_block() const { return spec_on ? 4 : 0; }
     bool spec_together() const { return spec_on; }
     // The driver's view of acts: a compact or prompt-feeding row can join this step.
@@ -134,6 +134,8 @@ struct Model {
         if (s >= 8) assert(position[s] <= short_seq_capacity());
         std::printf("FEED %d %d\n", s, t);
         if (mode == "early" && s == 0 && position[s] == 1) interrupt();
+        if (mode == "stop-first" && s == 0 && position[s] == 1) interrupt();
+        if (mode == "stop-second" && s == 2 && position[s] == 1) interrupt();
         if (mode == "restart" && s == 0 && position[s] == 4) interrupt();
         if (s == (mode == "initial" ? 0 : 8) && position[s] == (mode == "third" ? 6 : 2)) interrupt();
     }
@@ -162,7 +164,7 @@ struct Model {
         return true;
     }
     bool step_multi_begin(int c, int first, int* ss, int* ts, int n, std::string&) {
-        assert(c >= 0 && c < 4 && first >= 0 && n > 0 && first + n <= 16);
+        assert(c >= 0 && c < 4 && first >= 0 && n > 0 && first + n <= verify_max());
         assert(entered && live[c].seq.empty());
         for (auto& a : live) {
             if (a.seq.empty()) continue;
@@ -189,6 +191,10 @@ struct Model {
                 ids[i*width+j] = ts[i*width+j];
             }
         }
+        if ((mode == "fail-first" && first == 8) || (mode == "fail-second" && first == 10)) {
+            err = "injected prefix launch failure";
+            return false;
+        }
         std::printf("PREFIX %d %d %d\n", first, n, width);
         if (!step_multi_begin(c, first, rows, ids, n*width, err)) return false;
         live[c].prefix = true;
@@ -197,6 +203,7 @@ struct Model {
     bool step_multi_finish(int c, std::string&) {
         auto& a = live[c];
         assert(entered && !a.seq.empty() && !a.finished);
+        if (mode == "fail-finish" && a.prefix && a.first == 10) return false;
         a.finished = true;
         for (size_t i=0; i<a.seq.size(); ++i) feed(a.seq[i], a.tok[i]);
         return true;
@@ -219,6 +226,11 @@ struct Model {
     }
     bool pipe_multi_leave(std::string&) {
         assert(entered);
+        if (mode.rfind("fail-", 0) == 0) {
+            // An enqueue/finish error takes the emergency leave path.
+            for (auto& a : live) a = {};
+            std::puts("CLEANUP");
+        }
         for (auto& a : live) assert(a.seq.empty());
         entered = false;
         std::puts("LEAVE");
@@ -290,8 +302,8 @@ DRIVER = r"""
     if (m.mode == "plain") m.pipe = false;
     if (m.mode == "solo") for (int rid=1; rid<=8; ++rid) in.stop_rids.push_back(rid);
     m.interrupt = [&] {
-        if (m.mode == "stop") {
-            in.stop_rids.push_back(9);
+        if (m.mode == "stop" || m.mode == "stop-first" || m.mode == "stop-second") {
+            in.stop_rids.push_back(m.mode == "stop-second" ? 10 : 9);
             ++in.stop_epoch;
         } else if (m.mode == "arrival" || m.mode == "initial" || m.mode == "early" || m.mode == "restart" ||
                    m.mode == "second" || m.mode == "third") {
@@ -343,9 +355,11 @@ class Short17(unittest.TestCase):
                        input=harness(), text=True, check=True, timeout=120)
 
     def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False, spec=False,
-                 width=None):
+                 width=None, split=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_'))}
         env['DS4_MI50_PAIR17'] = str(int(pair))
+        if split is not None:
+            env.update(DS4_MI50_PREFIX_SPLIT17=str(split), DS4_MI50_SHORT17="1")
         if width is not None:
             env['DS4_MI50_PREFIX17'] = str(width)
         if spec:
@@ -359,6 +373,13 @@ class Short17(unittest.TestCase):
         self.lines = result.stdout.splitlines()
         self.assertNotIn('ERR', result.stdout)
         self.assertEqual(self.values('BUSY'), [sum(x.startswith('T ') for x in self.lines)])
+        if mode.startswith("fail-"):
+            self.assertEqual(self.lines.count("CLEANUP"), 1)
+            self.assertEqual(self.lines.count("ENTER"), self.lines.count("LEAVE"))
+            for rid in range(1, 11):
+                self.assertEqual(len([s for s in self.lines if s.startswith(f"DONE {rid} ")]), 1)
+                self.assertTrue(any(s.startswith(f"DONE {rid} ") and " cancel " in s for s in self.lines))
+            return []
         for rid in range(1, 9):
             count = 0 if mode == 'solo' else 63 if mode == 'near' and rid == 1 else 70
             self.assertEqual(self.values('T', rid), list(range(100 * rid, 100 * rid + count)))
@@ -420,6 +441,59 @@ class Short17(unittest.TestCase):
                     self.compact(9, ids, list(range(900, 912)))
                     if two:
                         self.compact(10, [5, 6], list(range(1000, 1004)))
+
+    def test_split_pair_rotation(self):
+        for batch in (False, True):
+            for x, y in ((2, 2), (2, 95), (3, 4), (5, 6), (84, 83), (83, 84), (95, 92), (95, 95)):
+                with self.subTest(x=x, y=y, batch=batch):
+                    a, b = list(range(5, 5+x)), list(range(120, 120+y))
+                    requests = (gen(9, a, 1), gen(10, b, 3))
+                    self.assertEqual(self.simulate(*requests, batch=batch, pair=True, width=2, split=1), [])
+                    self.compact(9, a, [900])
+                    self.compact(10, b, [1000, 1001, 1002])
+                    self.assertEqual(self.lines.count("ENTER"), self.lines.count("LEAVE"))
+                    part = self.lines[:self.lines.index("LEAVE")]
+                    prefix = [tuple(map(int, s.split()[1:])) for s in part if s.startswith("PREFIX ")]
+                    self.assertEqual([p[0] for p in prefix], [8, 10] * (min(x, y)//2))
+                    self.assertTrue(all(n == 1 and w in (1, 2) for _, n, w in prefix))
+                    for row, size in ((8, x), (10, y)):
+                        self.assertEqual(sum(w for r, _, w in prefix if r == row),
+                                         min(size-1, 2*(min(x, y)//2)))
+                    self.assertFalse(any(s.startswith(("PP ", "T 9 ", "T 10 ")) for s in part))
+                    self.assertIn("GROUP 8 2", self.lines[self.lines.index("LEAVE")+1:])
+
+    def test_split_first_drain(self):
+        ids = list(range(20, 41))
+        for mode in ("early", "stop-first", "stop-second", "stop", "arrival", "restart"):
+            with self.subTest(mode=mode):
+                self.simulate(gen(9, ids, 4), gen(10, ids, 3), mode=mode, pair=True, width=2, split=1)
+                self.assertEqual(self.lines.count("ENTER"), self.lines.count("LEAVE"))
+                if mode in ("early", "stop-first", "stop-second"):
+                    part = self.lines[:self.lines.index("LEAVE")]
+                    self.assertEqual([s for s in part if s.startswith("PREFIX ")],
+                                     ["PREFIX 8 1 2", "PREFIX 10 1 2"])
+                for rid in (9, 10):
+                    cancelled = mode == "stop-second" if rid == 10 else mode in ("stop", "stop-first")
+                    if cancelled:
+                        self.assertEqual(self.values("FEED", rid-1), ids[:2])
+                        self.assertFalse(self.values("T", rid))
+                        self.assertFalse(self.values("PICK", rid-1))
+                        self.done(rid, 0, len(ids), "cancel")
+                    else:
+                        self.compact(rid, ids, list(range(rid*100, rid*100+(4 if rid == 9 else 3))))
+
+    def test_split_fallback_and_errors(self):
+        ids = list(range(9, 23))
+        for mode in ("fail-first", "fail-second", "fail-finish"):
+            self.simulate(gen(9, ids, 3), gen(10, ids, 4), mode=mode, pair=True, width=2, split=1)
+            self.assertFalse(any(s.startswith(("T 9 ", "T 10 ", "PP ")) for s in self.lines))
+        for flag, width, mode in ((None, 2, "pipe"), ("01", 2, "pipe"), (1, 4, "pipe"), (1, 2, "narrow")):
+            self.simulate(gen(9, ids, 3), gen(10, ids, 4), mode=mode, pair=True, width=width, split=flag)
+            self.compact(9, ids, [900, 901, 902])
+            self.compact(10, ids, [1000, 1001, 1002, 1003])
+            self.assertFalse(any(s.startswith("PREFIX 10 ") for s in self.lines))
+            if mode != "narrow":
+                self.assertIn(f"PREFIX 8 2 {width}", self.lines)
 
     def test_compact_prefix_progress(self):
         for w in (2, 4):

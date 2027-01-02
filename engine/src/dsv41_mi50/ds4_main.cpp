@@ -2395,6 +2395,8 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             const char* v = std::getenv(name);
             return v && !std::strcmp(v, value);
         };
+        const bool prefix_split17 = pair17 && prefix17 == 2 && exact17("DS4_MI50_SHORT17", "1") &&
+                                    exact17("DS4_MI50_PAIR17", "1") && exact17("DS4_MI50_PREFIX_SPLIT17", "1");
         const bool follow17 = pair17 && (prefix17 == 2 || prefix17 == 4) &&
                               exact17("DS4_MI50_SHORT17", "1") && exact17("DS4_MI50_PAIR17", "1") &&
                               exact17("DS4_MI50_LATE17", "2");
@@ -2768,15 +2770,23 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // Parked prefill owns slots 0 and 1. Split up to three
                     // answering streams across the remaining slots 2 and 3.
                     const int pipe_base = during_prefill ? 2 : 0;
-                    // Keep the original eight streams in pairs. A fifth group waits in host
-                    // memory only. Reuse one of the four physical slots after every release.
+                    // Four live slots. Up to two more groups wait in a host FIFO,
+                    // taking a physical slot only after its previous owner releases it.
                     const bool solo = follow17 && !during_prefill && !remaining && K == 4 && nn == 8 &&
                         need[7]->seq >= nseq && need[7]->input_left > 1 &&
                         std::all_of(need.begin(), need.begin() + 7, [&](const Act* a) { return a->seq < nseq; });
                     const bool rotate = solo || (pair17 && !during_prefill && !remaining && K == 4 && (nn == 9 || nn == 10));
-                    const int groups = K + (rotate ? 1 : 0);
-                    // Seven full rows and two compact arrivals. Leave the seventh full row
-                    // on its own while both suffixes can advance together in the last group.
+                    // Split only two compact suffixes. Logical rows remain dense in
+                    // need/picks. Each suffix reserves two physical rows, including
+                    // a possibly unused row when only one prefix token remains.
+                    const bool pair_tail = prefix_split17 && rotate && (nn == 9 || nn == 10) &&
+                        nn + 2 <= m.verify_max() && need[nn - 2]->seq >= nseq && need[nn - 1]->seq >= nseq &&
+                        std::all_of(need.begin(), need.end() - 2, [&](const Act* a) { return a->seq < nseq; });
+                    const bool split = pair_tail && need[nn - 2]->input_left > 1 && need[nn - 1]->input_left > 1;
+                    const int groups = K + (split ? 2 : (rotate ? 1 : 0));
+                    // After either prefix ends revert to the original row map.
+                    // Pairing a decoding row with a reading row would disable
+                    // width-two prefix progress for the latter.
                     const bool pack_tail = rotate && prefix17 && nn == 9 &&
                         need[7]->seq >= nseq && need[8]->seq >= nseq &&
                         need[7]->input_left > 1 && need[8]->input_left > 1;
@@ -2786,7 +2796,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         r0[(size_t) c] = rotate ? 2 * c : (nn * c) / K;
                         n_c[(size_t) c] = (rotate ? std::min(nn, 2 * (c + 1)) : (nn * (c + 1)) / K) - r0[(size_t) c];
                         if ((pack_tail || solo) && c == 3) n_c[3] = 1;
-                        if ((pack_tail || solo) && c == 4) { r0[4] = 7; n_c[4] = nn - 7; }
+                        if (split && c >= K) {
+                            r0[c] = nn - 2 + (c - K);
+                            n_c[c] = 1;
+                        } else if ((pack_tail || solo) && c == 4) { r0[4] = 7; n_c[4] = nn - 7; }
                         sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                         tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                     }
@@ -2799,17 +2812,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     bool live[4] = {};
                     bool draining = false, fatal_err = false;
                     const bool batch_on = pipe_sample_batch_enabled();
-                    bool batch[5] = {};
+                    bool batch[6] = {};
                     std::vector<strata::ds4::Model::PipeSample> picks(batch_on ? (size_t) nn : 0);
-                    bool unprimed = rotate;
+                    int unprimed = groups - K;
+                    int parked = K;
                     // A known prefix can occupy unused rows at the end of the window.
                     // Keep the last prompt token on the normal logits and sampling path.
                     // Width belongs to the physical in-flight slot, never the parked group.
                     int prefix_rows[4] = {};
                     const auto launch_group = [&](int slot) {
                         const int first = r0[slot], count = n_c[slot];
+                        const int physical = first + (split && first == nn - 1 ? 1 : 0);
                         prefix_rows[slot] = 0;
-                        if (rotate && prefix17 && !batch[slot] && first + count == nn) {
+                        if (rotate && prefix17 && !batch[slot] &&
+                            (first + count == nn || (split && first == nn - 2))) {
                             int width = prefix17 == 4 ? 4 : 2;
                             for (int i = 0; i < count; ++i) {
                                 const Act& a = *need[first + i];
@@ -2819,7 +2835,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 }
                                 while ((size_t) width >= a.input_left) width /= 2;
                             }
-                            if (width && count <= 2 && first + count * width <= m.verify_max()) {
+                            if (width && count <= 2 && physical + count * width <= m.verify_max()) {
                                 int tokens[8];
                                 for (int i = 0; i < count; ++i) {
                                     const Act& a = *need[first + i];
@@ -2827,11 +2843,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                     for (int j = 0; j < width; ++j) tokens[i * width + j] = a.r.ids[at + j];
                                 }
                                 prefix_rows[slot] = width;
-                                return m.step_prefix17_begin(pipe_base + slot, first, sv[slot].data(),
+                                return m.step_prefix17_begin(pipe_base + slot, physical, sv[slot].data(),
                                                              tokens, count, width, err);
                             }
                         }
-                        return m.step_multi_begin(pipe_base + slot, first, sv[slot].data(), tv[slot].data(), count, err);
+                        return m.step_multi_begin(pipe_base + slot, physical, sv[slot].data(), tv[slot].data(), count, err);
                     };
                     for (int c = 0; c < groups; ++c) {
                         batch[c] = batch_on && n_c[(size_t) c] > 1;
@@ -2846,7 +2862,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             if (batch[c]) picks[(size_t) (r0[(size_t) c] + i)] = {
                                 a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
                         }
-                        if (c == K) break;   // the waiting group has no slot until the first release
+                        if (c >= K) continue;   // prepare every parked group, launch none of them yet
                         if (!launch_group(c)) {
                             fatal_err = true;
                             break;
@@ -2911,6 +2927,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         // The last prompt step has sampled but has not emitted.
                         // Drain all four slots, then decode in ordinary pairs.
                         if (solo && !need[7]->input_left) cont = false;
+                        // Neither singleton may sample in the split run. Drain
+                        // before the final prompt token and resume as one pair.
+                        if (split && (need[nn - 2]->input_left <= 1 || need[nn - 1]->input_left <= 1)) cont = false;
                         if (!cont) draining = true;
                         // The caller already emitted each continuing stream's first token.
                         // Even a drain must finish that step exactly once. Later predictions
@@ -2918,11 +2937,12 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         if (cont || unprimed) {
                             if (remaining && c == 0) --*remaining;
                             if (rotate) {
-                                std::swap(r0[c], r0[K]);
-                                std::swap(n_c[c], n_c[K]);
-                                sv[c].swap(sv[K]);
-                                tv[c].swap(tv[K]);
-                                std::swap(batch[c], batch[K]);
+                                std::swap(r0[c], r0[parked]);
+                                std::swap(n_c[c], n_c[parked]);
+                                sv[c].swap(sv[parked]);
+                                tv[c].swap(tv[parked]);
+                                std::swap(batch[c], batch[parked]);
+                                if (++parked == groups) parked = K;
                             }
                             for (int i = 0; !unprimed && i < n_c[(size_t) c]; ++i) {
                                 Act& a = *need[(size_t) (r0[(size_t) c] + i)];
@@ -2934,7 +2954,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 tv[(size_t) c][(size_t) i] = a.tok;   // (the next step feeds the token just written)
                             }
                             if (!unprimed) std::fflush(stdout);
-                            unprimed = false;
+                            if (unprimed) --unprimed;
                             if (!launch_group(c)) {
                                 fatal_err = true;
                                 break;

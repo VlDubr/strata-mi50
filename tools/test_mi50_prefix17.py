@@ -269,6 +269,30 @@ int main() {
     m.setpos(8,283);assert(begin(2,4) && m.step_multi_finish(1,err));
     assert(m.pipe_multi_release(1,err) && m.step_multi_begin(1,8,sv,tk,2,err));
     assert(m.pipe_multi_leave(err) && m.sqs[8].pos==288 && m.settled==10);
+    // Two adjacent prefix reservations in the four real pipeline slots.
+    // The second logical row skips the first suffix's continuation row.
+    mode("2");
+    for(int first:{7,8})for(int w1:{1,2})for(int w2:{1,2}){
+        M x;
+        int other[]={2,3};
+        x.setpos(8,126);x.setpos(9,255);
+        assert(x.pipe_multi_enter(err));
+        assert(x.step_multi_begin(0,0,a,tk,2,err));
+        assert(x.step_multi_begin(1,first-2,other,tk,2,err));
+        assert(x.step_prefix17_begin(2,first,sv,tk,1,w1,err));
+        if(w1==2)assert(!x.step_prefix17_begin(3,first+1,sv+1,tk+2,1,w2,err));
+        assert(!x.step_prefix17_begin(3,first+2,sv,tk+2,1,w2,err));
+        assert(x.step_prefix17_begin(3,first+2,sv+1,tk+2,1,w2,err));
+        assert(x.pipe_r0[2]==first && x.pipe_r0[3]==first+2 && x.head_count==4);
+        assert(x.h_emb[4*first]==100+4*tk[0] && x.h_emb[4*(first+2)]==100+4*tk[2]);
+        assert(x.h_eg[first*99]==x.sqs[9].ctoks[255] && x.h_eg[(first+2)*99]==x.sqs[8].ctoks[126]);
+        assert(x.step_multi_finish(2,err) && x.step_multi_finish(3,err));
+        assert(x.sqs[9].pos==255+w1 && x.sqs[8].pos==126+w2);
+        assert(x.pipe_multi_release(2,err) && x.pipe_multi_release(3,err));
+        assert(x.step_multi_begin(2,first,sv,tk+4,2,err));
+        assert(x.pipe_multi_leave(err) && x.head_count==6 && x.settled==6+w1+w2);
+        assert(x.sqs[9].pos==256+w1 && x.sqs[8].pos==127+w2);
+    }
     for(int width:{1,2,4})for(int n:{1,2})for(int start:{0,126,255}){
         mode(width==4?"4":"2");
         M x;
