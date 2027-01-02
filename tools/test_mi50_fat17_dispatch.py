@@ -153,6 +153,131 @@ struct Chunk {
 static Chunk c;
 """
 
+DENSE = r"""
+#include "ds4_fat17.hpp"
+using strata::ds4::Fat17Gemm;
+enum { CUBLAS_STATUS_SUCCESS, CUBLAS_OP_T, CUBLAS_OP_N, CUDA_R_16F, CUDA_R_32F,
+       CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP };
+using cublasStatus_t = int;
+namespace strata::ds4 { bool dense_pfgemm_default(int,bool) { return false; } }
+int env_tri(const char*) { return 0; }
+bool defaults_026() { return false; }
+bool strata_pf_gemm_f16_ld(...) { assert(false); return false; }
+
+struct Dev { hipStream_t st = &stream1; };
+struct Chunk {
+    Fat17Gemm fat17;
+    int blas = 37;
+    size_t w16_elems = 8u<<20;
+    alignas(16) uint16_t w16[8<<20], x16[16];
+    alignas(16) float o[768*32768], qr[16], kvr[16], compressor[16];
+};
+static Chunk c;
+static Dev dev;
+static auto* x = reinterpret_cast<uint16_t*>(c.o);
+static float* y = c.o + 768*6144/2;
+int reconstructed, groups, fused;
+bool reject;
+namespace x3 {
+struct Mat { int n,k,fmt=1; };
+Mat view(Mat m,int off,int n) {
+    assert(m.n==25600 && off==reconstructed*1280 && n==1280);
+    return {n,m.k,m.fmt};
+}
+void reconstruct_rows(Mat,uint16_t*,bool,hipStream_t) { assert(false); }
+}
+namespace gg {
+using x3::view;
+void rows(x3::Mat m,uint16_t* w,bool,hipStream_t st) {
+    assert(w==c.w16 && st==dev.st && (m.n==1280 || m.n==512)); ++reconstructed;
+}
+}
+int cublasGemmEx(int blas, int ta, int tb, int m, int n, int k, const float* alpha,
+                 const void* a, int at, int lda, const void* b, int bt, int ldb,
+                 const float* beta, void* dst, int ct, int ldc, int compute, int algo) {
+    assert(blas==37 && ta==CUBLAS_OP_T && tb==CUBLAS_OP_N && at==CUDA_R_16F && bt==at && ct==CUDA_R_32F);
+    assert(compute==CUBLAS_COMPUTE_32F && algo==CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    if(k==5120) {
+        product(m,n,k,alpha,a,lda,b,ldb,beta,dst,ldc);
+        ++mock.fallbacks;
+        return mock.fallback_error;
+    }
+    assert(m==1280 && k==6144 && lda==k && ldb==k && ldc==25600 && *alpha==1 && *beta==0);
+    int r=int((static_cast<const uint16_t*>(b)-x)/6144);
+    assert(a==c.w16 && b==x+r*k && dst==y+r*ldc+(reconstructed-1)*1280);
+    if (n==768) { assert(!r); ++fused; return reject; }
+    assert(n==256 && r%256==0 && r<768);
+    ++groups;
+    return mock.fallback_error;
+}
+
+struct Engine {
+@GEMM@
+} engine;
+int main() {
+    std::string err;
+    auto& g=c.fat17;
+    auto setup=[&](const char* q) {
+        g.release(); g=Fat17Gemm{}; mock=Mock{};
+        g.prepare(3,&stream1,D,FF,"1",q);
+    };
+    auto project=[&](int n,int f,int old) {
+        reconstructed=groups=fused=0;
+        assert(engine.gemm(dev,c,{25600,6144},x,6144,n,y,25600,0.f,err,256));
+        assert(reconstructed==20 && groups==old && fused==f);
+    };
+    project(768,0,60);  // first layer before lazy FAT17 initialization
+    setup("1");
+    project(768,0,60);
+    setup("2");
+    auto ok=[&](int off=0,int width=1280,int rows=768,int k=6144,int group=256,
+                int ldx=6144,int ldy=25600,float beta=0.f) {
+        return g.fuse_engram(&stream1,25600,off,width,rows,k,group,ldx,ldy,beta,c.w16,x,y,c.o);
+    };
+    for(int i=0;i<20;++i) assert(ok(1280*i));
+    for(int off:{INT_MIN,-1280,1,128,25599,25600,INT_MAX}) assert(!ok(off));
+    assert(!ok(0,1152) && !ok(0,1408) && !ok(0,1280,767) && !ok(0,1280,769));
+    assert(!ok(0,1280,768,6143) && !ok(0,1280,768,6144,0));
+    assert(!ok(0,1280,768,6144,256,6145) && !ok(0,1280,768,6144,256,6144,25599));
+    assert(!ok(0,1280,768,6144,256,6144,25600,1));
+    auto ptr=[&](hipStream_t st,int full,const uint16_t* w,const uint16_t* in,float* out) {
+        return g.fuse_engram(st,full,0,1280,768,6144,256,6144,25600,0.f,w,in,out,c.o);
+    };
+    assert(!ptr(&stream2,25600,c.w16,x,y) && !ptr(&stream1,25599,c.w16,x,y));
+    assert(!ptr(&stream1,25600,c.w16+1,x,y) && !ptr(&stream1,25600,c.w16,x+8,y));
+    assert(!ptr(&stream1,25600,c.w16,x,y+4) && !ptr(&stream1,25600,nullptr,x,y));
+    project(256,0,20);
+    project(512,0,40);
+    project(768,20,0);
+    reject=true;
+    project(768,1,60);
+    project(768,0,60);
+    assert(g.engram==20 && g.engram_refused==1 && g.enabled);
+    mock.fallback_error=true;
+    reconstructed=0;
+    assert(!engine.gemm(dev,c,{25600,6144},x,6144,768,y,25600,0.f,err,256));
+    assert(reconstructed==1 && !err.empty());
+    mock.fallback_error=false;
+    auto latent=[&](int m,int n,float* dst) {
+        want={m,n,5120,m==1280?-605559663:-605559679,c.w16,c.x16,dst};
+        return engine.gemm(dev,c,{m,5120},c.x16,5120,n,dst,m,0.f,err);
+    };
+    assert(latent(1280,3049,c.qr) && latent(512,3049,c.kvr) && latent(512,3072,c.compressor));
+    assert(mock.fallbacks==3 && !mock.launches);
+    assert(latent(1280,3072,c.qr) && latent(512,3072,c.kvr));
+    assert(mock.launches==2 && g.wqa==1 && g.wkv==1);
+    mock.fail=gemm;
+    assert(latent(512,3072,c.kvr) && !g.enabled && g.refused==1);
+    assert(latent(1280,3072,c.qr) && mock.launches==3 && mock.fallbacks==5);
+    g.report(3);
+    setup("1");
+    assert(latent(1280,3072,c.qr) && latent(512,3072,c.kvr) && mock.fallbacks==2 && !mock.launches);
+    g.release();
+    assert(!g.dense2);
+}
+"""
+
+
 TEST = r"""
 void prepare(Fat17Gemm& g) { g.prepare(3, &stream1, D, FF, "1"); }
 
@@ -202,12 +327,12 @@ void dense_query(const char* mode) {
     auto query = [&](int off, int m=6528, int n=768, int k=1280, int ldx=1280, int ldy=32768, float beta=0.f) {
         return g.query(&stream1,32768,off,m,n,k,ldx,ldy,beta,c.fat_w,c.fat_x,c.y);
     };
-    for (auto v : {"", "0", "11", " 1", "2"}) {
+    for (auto v : {"", "0", "11", " 1", "02", "2 ", "3"}) {
         g.prepare(3,&stream1,D,FF,mode,v);
         assert(!query(0));
         g.release();
     }
-    g.prepare(3,&stream1,D,FF,mode,"1");
+    g.prepare(3,&stream1,D,FF,mode, mode);
     want = {6528,768,1280,-605559663,c.fat_w,c.fat_x,c.y};
     for (int off : {-6528, 1, 128, 32640, INT_MIN, INT_MAX}) assert(!query(off));
     assert(!query(32640,128));
@@ -333,6 +458,17 @@ class Fat17Dispatch(unittest.TestCase):
             result = subprocess.run([exe], capture_output=True, text=True, timeout=15)
             self.assertEqual(result.returncode, 0, result.stderr)
             return result.stderr
+
+    def test_dense_tiles(self):
+        model = (SRC / "ds4_model.cu").read_text(encoding="utf-8")
+        start = model.index("    bool gemm(Dev& d, Chunk& c,")
+        code = model[start:model.index("    // ---- the busy experts", start)]
+        stderr = self.compile_run(DENSE.replace("@GEMM@", code), ROCBLAS, FLAGS)
+        self.assertEqual(stderr.splitlines(), [
+            "ds4 dense17 gpu=3 engram_tiles=20 engram_refused=1 wqa=1 wkv=1",
+            "ds4 dense17 gpu=3 query=0",
+            "ds4 fat_blas17 gpu=3 gate=0 down=0 refused=1",
+        ])
 
     def test_stub(self):
         for absent in FLAGS:

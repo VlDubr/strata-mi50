@@ -5095,6 +5095,28 @@ struct Model::Impl {
             const int nc = std::min(cols, m.n - c0);
             if (m.fmt != 0) gg::rows(nc == m.n ? m : gg::view(m, c0, nc), c.w16, false, d.st);   // (a GGUF's)
             else x3::reconstruct_rows(nc == m.n ? m : x3::view(m, c0, nc), c.w16, false, d.st);
+            auto blas = [&](int nr, const uint16_t* input, float* output) {
+                const float one = 1.0f;
+                return cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, nc, nr, m.k, &one, c.w16, CUDA_R_16F,
+                                    m.k, input, CUDA_R_16F, ldx, &beta, output, CUDA_R_32F, ldy,
+                                    CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+            };
+#if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (group == 256 && cols == 1280 && c.fat17.fuse_engram(d.st, m.n, c0, nc, rows, m.k, group, ldx, ldy,
+                                                   beta, c.w16, x16, y, c.o)) {
+                if (blas(rows, x16, y + c0) == CUBLAS_STATUS_SUCCESS) {
+                    ++c.fat17.engram;
+                    continue;
+                }
+                // Retry the same tile in the original groups with beta=0.
+                ++c.fat17.engram_refused;
+            }
+            // The compressor can have WKV's dimensions but uses a different output.
+            if (rows == 3072 && !group && x16 == c.x16 &&
+                ((m.n == 1280 && y == c.qr) || (m.n == 512 && y == c.kvr)) &&
+                c.fat17.latent(d.st, m.n, c0, nc, rows, m.k, ldx, ldy, beta, c.w16, x16, y))
+                continue;
+#endif
             // The index can score several original slabs together. Decode
             // this weight tile once, preserving each GEMM's shape and order.
             for (int r = 0; r < rows; r += step) {
@@ -5108,10 +5130,7 @@ struct Model::Impl {
                 if (c.fat17.query(d.st, m.n, c0, nc, nr, m.k, ldx, ldy, beta, c.w16, input, output))
                     continue;
 #endif
-                const float one = 1.0f;
-                const cublasStatus_t st = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, nc, nr, m.k, &one, c.w16, CUDA_R_16F,
-                                                       m.k, input, CUDA_R_16F, ldx, &beta, output, CUDA_R_32F, ldy,
-                                                       CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                const cublasStatus_t st = blas(nr, input, output);
                 if (st != CUBLAS_STATUS_SUCCESS) {
                     err = "cublasGemmEx: status " + std::to_string((int) st);
                     return false;

@@ -20,7 +20,8 @@ struct Fat17Gemm {
     rocblas_handle handle = nullptr;
     hipStream_t stream = nullptr;
     unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
-    bool enabled = false, dense = false, extended = false;
+    unsigned long long engram = 0, engram_refused = 0, wqa = 0, wkv = 0;
+    bool enabled = false, dense = false, extended = false, dense2 = false;
 
     void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
         const bool extra = mode && !std::strcmp(mode, "2");
@@ -42,7 +43,8 @@ struct Fat17Gemm {
         handle = h;
         enabled = true;
         extended = extra;
-        dense = query && !std::strcmp(query, "1");
+        dense2 = query && !std::strcmp(query, "2");
+        dense = dense2 || (query && !std::strcmp(query, "1"));
     }
 
     static int solution(int m, int n, int k, bool extra = false) {
@@ -95,7 +97,33 @@ public:
         return true;
     }
 
+    // EGEMM17 places x16 and kv consecutively in c.o. Only coalesce
+    // complete 768-row slabs, with all 20 packed tiles at their exact offsets.
+    bool fuse_engram(hipStream_t s, int full, int offset, int m, int rows, int k, int group,
+                     int ldx, int ldy, float beta, const uint16_t* w, const uint16_t* x,
+                     const float* y, const float* slab) const {
+        return dense2 && enabled && stream == s && !engram_refused && group == 256 && rows == 768 &&
+               full == 25600 && m == 1280 && k == 6144 && ldx == k && ldy == full && beta == 0.f &&
+               offset >= 0 && offset <= full - m && offset % m == 0 && w && x && y &&
+               x == reinterpret_cast<const uint16_t*>(slab) &&
+               uintptr_t(y) - uintptr_t(x) == 768u * 6144 * sizeof(uint16_t) &&
+               !((uintptr_t(w) | uintptr_t(x) | uintptr_t(y)) & 15u);
+    }
+
+    bool latent(hipStream_t s, int full, int offset, int m, int rows, int k, int ldx, int ldy,
+                float beta, const uint16_t* w, const uint16_t* x, float* y) {
+        if (!dense2 || !enabled || stream != s || rows != 3072 || k != 5120 || ldx != k ||
+            offset || full != m || ldy != m || (m != 1280 && m != 512) || beta != 0.f) return false;
+        if (!product(m == 1280 ? -605559663 : -605559679, m, rows, k, w, x, y, ldy)) return false;
+        if (m == 1280) ++wqa;
+        else ++wkv;
+        return true;
+    }
+
     void report(int device) const {
+        if (handle && dense2)
+            std::fprintf(stderr, "ds4 dense17 gpu=%d engram_tiles=%llu engram_refused=%llu wqa=%llu wkv=%llu\n",
+                         device, engram, engram_refused, wqa, wkv);
         if (handle && dense) std::fprintf(stderr, "ds4 dense17 gpu=%d query=%llu\n", device, queries);
         if (handle) std::fprintf(stderr, "ds4 fat_blas17 gpu=%d gate=%llu down=%llu refused=%llu\n",
                                 device, gate, down, refused);
@@ -105,7 +133,7 @@ public:
         if (handle) (void) rocblas_destroy_handle(handle);
         handle = nullptr;
         enabled = false;
-        dense = false;
+        dense = dense2 = false;
         extended = false;
     }
 #else
