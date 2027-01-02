@@ -151,6 +151,13 @@ struct FakeModel {
         cur_pos = n_pos;
         return true;
     }
+    bool slot_load_at(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err,
+                      int64_t target, bool& restore_failed) {
+        restore_failed = false;
+        if (!slot_load(data, bytes, n_pos, err, device_err)) return false;
+        restore_failed = target < n_pos && !restore(target);
+        return !restore_failed;
+    }
     bool restore(int64_t p) {
         ++restore_calls;
         if (fail_restore) return false;

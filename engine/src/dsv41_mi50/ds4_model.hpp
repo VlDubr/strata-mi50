@@ -327,6 +327,9 @@ public:
     /// `data` (a slot's bytes) back into the model: the state at the slot's position n_pos, as slot_save took it -
     /// what a prompt that continues the slot's tokens reads on from (the caller checked the tokens are a prefix).
     bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr);
+    // As slot_load, then exact restore when target < n_pos. A missing mark keeps the slot.
+    bool slot_load_at(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err,
+                      int64_t target, bool& restore_failed);
     /// What a saved conversation must match: this engine's version, this model's geometry and files and the drafter's
     /// blocks - a slot naming anything else is not this model's state (a file's .meta says so; slot_load refuses).
     std::string slot_identity() const;

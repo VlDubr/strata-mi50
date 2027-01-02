@@ -9552,7 +9552,10 @@ struct Model::Impl {
         return (uint64_t) off;
     }
 
-    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr) {
+    bool slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err = nullptr,
+                   int64_t target = -1, bool* restore_failed = nullptr) {
+        if (restore_failed) *restore_failed = false;
+        const bool partial = target > 0 && target < n_pos;
         if (device_err) *device_err = false;
         if (!gpu_reset_err_.empty()) {
             if (device_err) *device_err = true;
@@ -9635,7 +9638,15 @@ struct Model::Impl {
                 return false;
             }
             wrote = true;
-            for (int m = 0; m < l.nm; ++m) {
+            // Exact restore below writes every ring and compressor on all members.
+            // Still consume and check the complete image, including source rows.
+            bool defer = partial;
+            for (int m = 0; defer && m < l.nm; ++m) {
+                Layer& lm = member(l, m);
+                defer = lm.win != nullptr && (lm.c_kv != nullptr) == (l.c_kv != nullptr) &&
+                        (!lm.c_kv || lm.c_score != nullptr);
+            }
+            for (int m = 0; !defer && m < l.nm; ++m) {
                 Layer& lm = member(l, m);
                 cudaError_t ce = cudaSetDevice(devs[(size_t) lm.dev].id);   // (a tensor-parallel group's members sit on different GPUs: #4350)
                 if (ce != cudaSuccess) return dev_fail(l.name + "device select", ce);
@@ -9655,7 +9666,7 @@ struct Model::Impl {
                     err = "the slot is cut short";
                     return false;
                 }
-                for (int m = 0; m < l.nm; ++m) {
+                for (int m = 0; !defer && m < l.nm; ++m) {
                     Layer& lm = member(l, m);
                     cudaError_t ce = cudaSetDevice(devs[(size_t) lm.dev].id);
                     if (ce != cudaSuccess) return dev_fail(l.name + "device select", ce);
@@ -9783,6 +9794,15 @@ struct Model::Impl {
             mk.erase(mk.begin() + mark_victim(u));
         }
         slot_held = false;
+        if (partial) {
+            if (restore_failed) *restore_failed = true;
+            if (restorable(target) != target) return false;  // FailClosed resets the incomplete state
+            // restore owns error recovery from here. A poisoned GPU drain must
+            // leave host checkpoint storage intact until check_gpu_clean exits.
+            ok = true;
+            if (!restore(target)) return false;
+            if (restore_failed) *restore_failed = false;
+        }
         ok = true;
         return true;
     }
@@ -20269,6 +20289,24 @@ bool Model::slot_load(const uint8_t* data, size_t bytes, int64_t n_pos, std::str
     if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
     if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
     return p_->slot_load(data, bytes, n_pos, err, device_err);
+}
+bool Model::slot_load_at(const uint8_t* data, size_t bytes, int64_t n_pos, std::string& err, bool* device_err,
+                      int64_t target, bool& restore_failed) {
+    restore_failed = false;
+    if (device_err) *device_err = false;
+    if (target <= 0 || target > n_pos) { err = "invalid restore position"; return false; }
+    if (p_->short_seq(p_->sq_bound)) { err = "short conversations are window-only"; return false; }
+    if (p_->pipe_active) { err = "continuous pipeline is active"; return false; }
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if (target < n_pos) {
+        const char* v = std::getenv("DS4_MI50_RESTORE17");
+        if (v && !std::strcmp(v, "1"))
+            return p_->slot_load(data, bytes, n_pos, err, device_err, target, &restore_failed);
+    }
+#endif
+    if (!p_->slot_load(data, bytes, n_pos, err, device_err)) return false;
+    restore_failed = target < n_pos && (!p_->restore(target) || p_->pos != target);
+    return !restore_failed;
 }
 std::string Model::slot_identity() const { return p_->slot_identity(); }
 void Model::settle_idle(const std::atomic<bool>& cancel) { p_->cache_settle_idle(cancel); }

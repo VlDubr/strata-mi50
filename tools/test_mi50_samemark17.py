@@ -17,7 +17,8 @@ def harness():
         return s[start:s.index(b, start)]
 
     return TEST.replace("@CHECK@", between("    struct Check {", "    Check ck[3];")).replace(
-        "@METHODS@", between("    const Check& check_at(", "    std::string cached_slot_identity_;"))
+        "@METHODS@", between("    const Check& check_at(", "    std::string cached_slot_identity_;")).replace(
+        "@WRAPPER@", between("bool Model::slot_load_at(", "std::string Model::slot_identity()"))
 
 
 TEST = r"""
@@ -35,7 +36,11 @@ int cudaGetLastError(){return 0;}
 int cudaSetDevice(int){return 0;}
 int cudaStreamSynchronize(int){return 0;}
 const char* cudaGetErrorString(int){return "error";}
-int cudaMemcpy(void* dst,const void* src,size_t n,int){std::memcpy(dst,src,n);return 0;}
+int h2d=0, fail_at=-1;
+int cudaMemcpy(void* dst,const void* src,size_t n,int dir){
+    if(dir==cudaMemcpyHostToDevice && ++h2d==fail_at) return 1;
+    std::memcpy(dst,src,n);return 0;
+}
 int cudaMemcpyAsync(void* dst,const void* src,size_t n,int d,int){return cudaMemcpy(dst,src,n,d);}
 namespace glm5 { constexpr int kKgRing=8; }
 
@@ -46,7 +51,9 @@ struct Impl {
     int64_t pos=12,mtp_fill=0;
     int long_resume16=0;
     uint64_t mark_clock=0;
-    bool slot_held=false;
+    bool slot_held=false,pipe_active=false;
+    int sq_bound=0;
+    bool short_seq(int s) const {return s!=0;}
     std::string gpu_reset_err_;
     struct { bool glm5=false; int hd=2,win=2,ix_hd=2; } g;
     struct { int eg_vocab=0; std::vector<int> eg_map; } pk;
@@ -110,6 +117,11 @@ struct Impl {
         return slot_load(buf.data(),buf.size(),n,err);
     }
 };
+struct Model {
+    Impl* p_;
+    bool slot_load_at(const uint8_t*,size_t,int64_t,std::string&,bool*,int64_t,bool&);
+};
+@WRAPPER@
 int main(){
     unsetenv("DS4_MI50_MARK17");
     setenv("DS4_FLOW_STATS","1",1);
@@ -119,6 +131,57 @@ int main(){
     assert(old==x.save());
     setenv("DS4_MI50_MARK17","1",1);
     auto small=x.save();
+    for(const auto* blob:{&old,&small}){
+        for(int p: {5,9,10,12}){
+            Impl prev,fast;
+            h2d=0;
+            assert(prev.load(*blob) && (p==12 || prev.restore(p)));
+            int calls=h2d;
+            h2d=0;
+            std::string err;
+            bool failed=true,dev=true;
+            assert(fast.slot_load(blob->data(),blob->size(),12,err,&dev,p,&failed));
+            assert(!failed && !dev && fast.pos==p && fast.toks==prev.toks && fast.ctoks==prev.ctoks);
+            assert(h2d==calls-(p==12?0:4));
+            assert(fast.check_positions()==prev.check_positions() && fast.save()==prev.save());
+            for (const char* value : {"0","1","01","1 "}) {
+                Impl actual;
+                Model m{&actual};
+                setenv("DS4_MI50_RESTORE17",value,1);
+                int expect=calls;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                if(!std::strcmp(value,"1") && p!=12) expect-=4;
+#endif
+                h2d=0;
+                assert(m.slot_load_at(blob->data(),blob->size(),12,err,&dev,p,failed));
+                assert(!dev && !failed && actual.pos==p && h2d==expect && actual.save()==prev.save());
+                assert(!m.slot_load_at(blob->data(),blob->size(),12,err,&dev,0,failed));
+                assert(!m.slot_load_at(blob->data(),blob->size(),12,err,&dev,13,failed));
+                actual.pipe_active=true;
+                assert(!m.slot_load_at(blob->data(),blob->size(),12,err,&dev,9,failed));
+                actual.pipe_active=false;actual.sq_bound=1;
+                assert(!m.slot_load_at(blob->data(),blob->size(),12,err,&dev,9,failed));
+                assert(!failed && !dev);
+            }
+        }
+        Impl bad;
+        bool failed=false,dev=false;
+        std::string err;
+        assert(!bad.slot_load(blob->data(),blob->size(),12,err,&dev,8,&failed));
+        assert(failed && !dev && bad.pos==0);
+        for(size_t n=0;n<blob->size();++n){
+            Impl cut;
+            assert(!cut.slot_load(blob->data(),n,12,err,&dev,9,&failed));
+            assert(!dev && !failed);
+        }
+        for(int k=1;k<=6;++k){
+            Impl faulty;
+            h2d=0;fail_at=k;
+            assert(!faulty.slot_load(blob->data(),blob->size(),12,err,&dev,9,&failed));
+            assert(failed==(k>2) && dev==(k<=2) && faulty.pos==0);
+        }
+        fail_at=-1;
+    }
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     assert(small.size()+x.check_bytes()==old.size());
     assert(x.mark17.saves==1 && x.mark17.same_pos==1 && x.mark17.count==1 && x.mark17.bytes==x.check_bytes());

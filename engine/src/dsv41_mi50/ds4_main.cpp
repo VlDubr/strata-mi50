@@ -1216,12 +1216,13 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         bool back = false;
         bool keep_slot = false;
         bool dev_err = false;
+        bool restore_failed = false;
         bool from_read_cache = false;
         bool can_cache = false;
         strata::ds4::slot_ram17::Key cache_key;
         std::shared_ptr<std::vector<uint8_t>> validated_buf;
         if (ram) {
-            back = m.slot_load(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e, &dev_err);
+            back = m.slot_load_at(slots[best].data->data(), slots[best].data->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
             if (!back && dev_err) keep_slot = true;
         }
 #ifdef STRATA_ENABLE_MFLASHKV
@@ -1237,7 +1238,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     can_cache = true;
                     if (auto hit = slot_read_cache.find(cache_key)) {
                         from_read_cache = true;
-                        back = m.slot_load(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err);
+                        back = m.slot_load_at(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                         if (!back && dev_err) keep_slot = true;
                     }
                 }
@@ -1253,7 +1254,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
                         e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
                     } else {
-                        back = m.slot_load(blob->data(), blob->size(), (int64_t) whole_len, e, &dev_err);
+                        back = m.slot_load_at(blob->data(), blob->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                         if (back) validated_buf = std::move(blob);
                         else if (dev_err) keep_slot = true;
                     }
@@ -1272,7 +1273,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 cache_key.tokens_hash = strata::ds4::slot_ram17::token_hash(slots[best].tokens);
                 if (auto hit = slot_read_cache.find(cache_key)) {
                     from_read_cache = true;
-                    back = m.slot_load(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err);
+                    back = m.slot_load_at(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                     if (!back && dev_err) keep_slot = true;
                 }
             }
@@ -1286,7 +1287,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     if (n > 0) {
                         file->resize((size_t) n);
                         if (f.read((char*) file->data(), n)) {
-                            back = m.slot_load(file->data(), file->size(), (int64_t) whole_len, e, &dev_err);
+                            back = m.slot_load_at(file->data(), file->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                             if (!back) {
                                 if (dev_err) keep_slot = true;
                             } else if (slot_read_cache.enabled() && sig_before.valid) {
@@ -1301,7 +1302,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 } else e = "cannot read " + slots[best].path;
             }
         }
-        if (!back) {
+        if (!back && !restore_failed) {
             if (!ram) {
                 if (ssd_slot)
                     slot_read_cache.invalidate_ssd(slots[best].path, slots[best].ssd.first_page, slots[best].ssd.page_count);
@@ -1319,7 +1320,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             slot_drop(best);
             return 0;
         }
-        if (len < whole_len && !(m.restore((int64_t) len) && (size_t) m.pos() == len)) {
+        if (restore_failed) {
             if (!ram) {
                 if (ssd_slot)
                     slot_read_cache.invalidate_ssd(slots[best].path, slots[best].ssd.first_page, slots[best].ssd.page_count);
