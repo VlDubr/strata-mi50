@@ -40,7 +40,7 @@ using namespace strata::ds4;
 struct Dev { int st = 37; };
 struct Chunk {
     Fat17Gemm fat17;
-    int A = 768, AI = 32, HQ = 32768, blas = 13;
+    int C = 3072, A = 768, AI = 32, HQ = 32768, blas = 13;
     float *q, *o, *iq, *scores, *bm;
     uint16_t *qr16, *w16;
     size_t w16_elems = 8u << 20;

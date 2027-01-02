@@ -26,7 +26,8 @@ def section(first, after):
 def harness():
     # Use the actual production gemm() and the actual layer_chunk Engram loop.
     fat = (SRC / "ds4_fat17.hpp").read_text(encoding="utf-8")
-    fuse = fat[fat.index("    bool fuse_engram("):fat.index("    bool latent(")]
+    fuse = (fat[fat.index("    static bool measured_tail("):fat.index("    bool query(")] +
+            fat[fat.index("    bool fuse_engram("):fat.index("    bool latent(")])
     return (TEST.replace("@FUSE@", fuse).replace("@GEMM@", section("    bool gemm(Dev& d, Chunk& c,", "    // ---- the busy experts"))
             .replace("@BLOCK@", section("        // Engram, in slabs of 256 tokens", "        prof_mark(d, 4);")))
 
@@ -47,15 +48,16 @@ TEST = r"""
 #include <string>
 #include <vector>
 using std::size_t;
-// Exercise gemm()'s actual 768-row coalescing branch without linking ROCm.
+// Exercise gemm()'s actual full and partial slab dispatch without linking ROCm.
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #define STRATA_ROCBLAS_AVAILABLE 1
 #endif
 using hipStream_t = int;
-bool coalesce = false;
+bool coalesce = false, dense_tails = false;
 struct FatMock : strata::ds4::Fat17Gemm {
-    int stream = 0, engram = 0, engram_refused = 0;
-    bool enabled = true, dense2 = false;
+    int stream = 0, engram = 0, engram_refused = 0, eg_tail = 0;
+    bool enabled = true, dense2 = false, dense3 = false;
+    bool product(int id, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y, int ldy);
 @FUSE@
     template<class... A> bool latent(A...) { assert(false); return false; }
 };
@@ -124,7 +126,7 @@ int index17(const uint8_t* src, int t, int which) {
 }
 
 struct Ev {
-    char op;   // 'r' reconstruct, 'g' cublas
+    char op;   // 'r' reconstruct, 'g' default BLAS, 'i' indexed BLAS
     int kind;  // 0 old buffers, 1 c.o views, -1 reconstruct
     int col, nc, nr, k, ldx, ldy, in_row, out_row;
     float beta;
@@ -210,7 +212,8 @@ int cublasGemmEx(int handle, int ta, int tb, int nc, int nr, int k, const float*
     assert(w == trace.w16 && wt == CUDA_R_16F && xt == CUDA_R_16F && yt == CUDA_R_32F);
     assert(ldw == k && k == trace.last_k && k == kWidth);
     assert(nc == trace.last_nc && nc > 0 && nc % 128 == 0 && trace.last_col + nc <= kOut);
-    assert(ldx == kWidth && ldy == kOut && nr > 0 && (nr <= 256 || (coalesce && nr == 768)));
+    assert(ldx == kWidth && ldy == kOut && nr > 0 && (nr <= 256 || (coalesce && nr == 768) ||
+                                                   (dense_tails && nr < 768)));
     assert(compute == CUBLAS_COMPUTE_32F && algo == CUBLAS_GEMM_DEFAULT_TENSOR_OP);
     assert(trace.st == 0 && *beta == 0.0f);
     const uint64_t op = (uint64_t) (uintptr_t) output;
@@ -253,6 +256,16 @@ int cublasGemmEx(int handle, int ta, int tb, int nc, int nr, int k, const float*
             }
     }
     return CUBLAS_STATUS_SUCCESS;
+}
+
+bool FatMock::product(int id, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y, int ldy) {
+    assert(dense3 && id == -605559679 && m == 1280 && n == 256 && k == kWidth && ldy == kOut);
+    const float one = 1.f, zero = 0.f;
+    const int rc = cublasGemmEx(13, CUBLAS_OP_T, CUBLAS_OP_N, m, n, k, &one, w, CUDA_R_16F, k,
+                                x, CUDA_R_16F, k, &zero, y, CUDA_R_32F, ldy, CUBLAS_COMPUTE_32F,
+                                CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    trace.evs.back().op = 'i';
+    return rc == CUBLAS_STATUS_SUCCESS;
 }
 
 namespace strata::ds4 {
@@ -345,8 +358,8 @@ struct Dev {
 };
 struct Chunk {
     FatMock fat17;
-    uint16_t* x16 = nullptr;
-    float *qr = nullptr, *kvr = nullptr;
+    uint16_t *x16 = nullptr, *qr16 = nullptr;
+    float *qr = nullptr, *kvr = nullptr, *q = nullptr;
     int C = kMaxC;
     int A = 768;
     int HQ = 32768;
@@ -484,6 +497,7 @@ struct Model {
                                                    (size_t) 768 * kWidth * sizeof(uint16_t));
         gate_sizes.clear();
         c.fat17.dense2 = coalesce;
+        c.fat17.dense3 = dense_tails;
         const int H = kH;
         const int D = kD;
         Wp wp;
@@ -515,9 +529,16 @@ std::vector<Ev> expected_events(int T, bool batched) {
             for (int tile = 0; tile < kOut / 1280; ++tile) {
                 const int col = tile * 1280;
                 out.push_back(Ev{'r', -1, col, 1280, 0, kWidth, 0, 0, 0, 0, 0.0f});
-                const int step = coalesce && ns == 768 ? 768 : 256;
+                int step = coalesce && ns == 768 ? 768 : 256;
+                if (dense_tails) {
+                    switch (ns) {
+                        case 512: case 673: case 675: step = 512; break;
+                        case 706: case 710: case 731: case 741: case 743: case 745: step = ns; break;
+                    }
+                }
+                const char op = dense_tails && ns == 256 ? 'i' : 'g';
                 for (int r = 0; r < ns; r += step)
-                    out.push_back(Ev{'g', 1, col, 1280, std::min(step, ns - r), kWidth, kWidth, kOut, r, r, 0.0f});
+                    out.push_back(Ev{op, 1, col, 1280, std::min(step, ns - r), kWidth, kWidth, kOut, r, r, 0.0f});
             }
         }
     }
@@ -673,6 +694,17 @@ void projected_parity() {
     m.o.expert_cache = true;
     test(2304,700,"2",true,2,true,0);
     m.o.expert_cache = false;
+    if (kGfx906) {
+        dense_tails = true;
+        // Both the full and compacted prefixes retain the original tail.
+        // In particular, 673/675 must end with an unchanged 161/163-row GEMM.
+        for (int tail : {256,512,673,674,675,706,710,731,741,743,745}) {
+            const int before = m.c.fat17.eg_tail;
+            test(2304+tail,769,"2",true,2,true,1536);
+            assert(m.c.fat17.eg_tail-before == (tail==674 ? 0 : 2*20));
+        }
+        dense_tails = false;
+    }
     coalesce = false;
     test(3049,769,"2",true,2,true,1536);
     for (auto error : {Projection::Copy,Projection::Event,Projection::Gemm})
