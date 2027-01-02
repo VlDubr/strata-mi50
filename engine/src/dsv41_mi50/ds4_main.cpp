@@ -66,6 +66,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <system_error>
 #include <vector>
 #if defined(_WIN32)
 #include <io.h>
@@ -539,7 +540,7 @@ bool parse_gen(const std::string& line, Req& r, bool geni) {
 
 #ifdef STRATA_ENABLE_MFLASHKV
 // The startup scan's proof of a DS4META3 record's payload, given before the run reserves the pages it names or frees
-// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks, reusing one scratch buffer
+// the record: reads the extent with the store's own page reads in bounded 4 MiB chunks, reusing one or two scratch buffers
 // across all slots. Only explicitly selected cache entries get a separate bounded copy in RAM. The checksum uses
 // incremental FNV-1a-64 - the same function
 // MFlashKvStore::fnv1a64 computes: offset basis 14695981039346656037ull, prime 1099511628211ull - and trims the
@@ -547,24 +548,93 @@ bool parse_gen(const std::string& line, Req& r, bool geni) {
 // record says (`why` tells which).
 enum class SsdVerify { Ok, Corrupt, IoError };
 
+static constexpr uint64_t kScanBytes17 = uint64_t(4) << 20;
+static constexpr uint64_t kBasis17 = 14695981039346656037ull;
+static uint64_t ssd_fold17(uint64_t h, const uint8_t* p, uint64_t n) {
+    for (uint64_t k = 0; k < n; ++k) { h ^= p[k]; h *= 1099511628211ull; }
+    return h;
+}
+
+// The scan thread still owns the store and warm buffers. Only the ordered
+// FNV fold runs on this worker. Submit waits for the previous fold before
+// returning its buffer to the reader. No IO can run past a failed read.
+class SsdPipe17 {
+    std::mutex mu;
+    std::condition_variable cv;
+    const uint8_t* data = nullptr;
+    uint64_t bytes = 0, hash = kBasis17;
+    bool stop = false;
+    void run() {
+        std::unique_lock<std::mutex> lk(mu);
+        for (;;) {
+            cv.wait(lk, [&] { return data || stop; });
+            if (!data) return;
+            const auto* p = data;
+            const uint64_t n = bytes, h = hash;
+            lk.unlock();
+            const uint64_t result = ssd_fold17(h, p, n);
+            lk.lock();
+            hash = result;
+            data = nullptr;
+            cv.notify_one();
+        }
+    }
+public:
+    std::vector<uint8_t> second;
+    std::thread worker;
+    SsdPipe17() : second(kScanBytes17 + strata::core::kMFlashPageBytes), worker([this] { run(); }) {}
+    ~SsdPipe17() {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            stop = true;
+        }
+        cv.notify_one();
+        worker.join();
+    }
+    void submit(const uint8_t* p, uint64_t n, bool first) {
+        std::unique_lock<std::mutex> lk(mu);
+        cv.wait(lk, [&] { return !data; });
+        if (first) hash = kBasis17;
+        data = p;
+        bytes = n;
+        cv.notify_one();
+    }
+    uint64_t finish() {
+        std::unique_lock<std::mutex> lk(mu);
+        cv.wait(lk, [&] { return !data; });
+        return hash;
+    }
+};
+
 static SsdVerify ssd_slot_checksum(strata::core::MFlashKvStore& store, const strata::core::MFlashExtent& ext,
                                    uint64_t blob_bytes, uint64_t expect, std::string& why,
-                                   std::vector<uint8_t>& raw, std::vector<uint8_t>* warm) {
+                                   std::vector<uint8_t>& raw, std::vector<uint8_t>* warm, SsdPipe17* pipe = nullptr) {
     constexpr uint64_t kPage = strata::core::kMFlashPageBytes;
-    constexpr uint64_t kChunkPages = ((uint64_t) 4 << 20) / kPage;   // (4 MiB of pages per read: bounded, whatever the slot's size)
+    constexpr uint64_t kChunkPages = kScanBytes17 / kPage;   // (4 MiB of pages per read: bounded, whatever the slot's size)
     raw.resize((size_t) (kChunkPages + 1) * (size_t) kPage);
-    void* buf = (void*) (((uintptr_t) raw.data() + (kPage - 1)) & ~(uintptr_t) (kPage - 1));   // (read_pages takes a page-aligned buffer)
-    uint64_t h = 14695981039346656037ull;
+    if (blob_bytes <= kScanBytes17) pipe = nullptr;
+    const auto aligned = [](std::vector<uint8_t>& v) {
+        return (uint8_t*) (((uintptr_t) v.data() + kPage - 1) & ~(uintptr_t) (kPage - 1));
+    };
+    uint8_t* buf = aligned(raw);
+    uint8_t* other = pipe ? aligned(pipe->second) : nullptr;
+    uint64_t h = kBasis17;
     for (uint64_t done = 0; done < blob_bytes;) {
         const uint64_t pages = std::min(kChunkPages, (blob_bytes - done + kPage - 1) / kPage);
         std::string e;
-        if (!store.read_pages(ext, done / kPage, pages, buf, e)) { why = e; return SsdVerify::IoError; }
+        if (!store.read_pages(ext, done / kPage, pages, buf, e)) {
+            if (pipe) pipe->finish();
+            why = e;
+            return SsdVerify::IoError;
+        }
         const uint64_t take = std::min(pages * kPage, blob_bytes - done);   // (the last page trims to the blob)
-        const uint8_t* p = (const uint8_t*) buf;
-        for (uint64_t k = 0; k < take; ++k) { h ^= p[k]; h *= 1099511628211ull; }
-        if (warm) warm->insert(warm->end(), p, p + take);
+        if (pipe) pipe->submit(buf, take, done == 0);
+        else h = ssd_fold17(h, buf, take);
+        if (warm) warm->insert(warm->end(), buf, buf + take);
+        if (pipe) std::swap(buf, other);
         done += take;
     }
+    if (pipe) h = pipe->finish();
     if (h != expect) { why = "its bytes do not match the checksum the record keeps"; return SsdVerify::Corrupt; }
     return SsdVerify::Ok;
 }
@@ -1359,6 +1429,21 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
 #ifdef STRATA_ENABLE_MFLASHKV
             strata::ds4::slot_ram17::WarmPlan warm_plan;
             std::vector<uint8_t> scan_scratch;
+            // Destroy the worker before its borrowed scan_scratch on every exit.
+            std::unique_ptr<SsdPipe17> scan_pipe;
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+            const char* pipe_flag = std::getenv("DS4_MI50_SLOT_PIPE17");
+            if (pipe_flag && !std::strcmp(pipe_flag, "1") && ssd_store_open &&
+                kv_store->transport() == strata::core::MFlashTransport::FileDirect) {
+                try {
+                    scan_scratch.resize(kScanBytes17 + strata::core::kMFlashPageBytes);
+                    scan_pipe = std::make_unique<SsdPipe17>();
+                } catch (const std::bad_alloc&) {
+                } catch (const std::system_error&) {
+                }
+                std::fprintf(stderr, "ds4 slots: startup checksum pipe17 %s\n", scan_pipe ? "enabled" : "serial fallback");
+            }
+#endif
             if (ssd_store_open)
                 warm_plan.select(slot_dir, slot_read_cache, kv_store_uuid, (uint8_t) kv_store->transport(),
                                  std::getenv("DS4_MI50_SLOT_WARM17"));
@@ -1464,7 +1549,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         if (!mtime_ec && slot_age_days(fd.t) <= slot_days) fd.warm = warm_plan.start(p, fd.ssd);
                         const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
                                                                fd.ssd.blob_bytes, fd.ssd.checksum, why,
-                                                               scan_scratch, fd.warm.get());
+                                                               scan_scratch, fd.warm.get(), scan_pipe.get());
                         if (vr == SsdVerify::IoError) {
                             // I/O failure is distinct from verified corruption: keep metadata and pin extent.
                             pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);

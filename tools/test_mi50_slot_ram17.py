@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -704,18 +705,28 @@ int main() {
 
 @unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
 class SlotRam17Test(unittest.TestCase):
-    def _run_variant(self, enable_mflashkv):
+    def _run_variant(self, enable_mflashkv, pipe=False):
         flags = ['-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror', '-pthread', '-I', str(SRC)]
         if os.environ.get('UBSAN') == '1':
             flags += ['-fsanitize=undefined', '-fno-sanitize-recover=all']
         with tempfile.TemporaryDirectory(prefix='strata-ram17-') as tmp:
             binary = Path(tmp) / ('slot_ram17_ssd' if enable_mflashkv else 'slot_ram17_file')
+            program = harness(enable_mflashkv)
+            if pipe:
+                flags += ['-DSTRATA_USE_HIP', '-DSTRATA_EXPERIMENTAL_GFX906']
+                program = 'namespace strata::core {enum MFlashTransport { FileDirect=1 };}\n' + program
             subprocess.run([CXX, *flags, '-x', 'c++', '-', '-o', str(binary)],
-                           input=harness(enable_mflashkv), text=True, check=True)
-            subprocess.run([str(binary)], cwd=tmp, timeout=15, check=True)
+                           input=program, text=True, check=True)
+            result = subprocess.run([str(binary)], cwd=tmp, timeout=20, check=True, capture_output=True,
+                                    env=dict(os.environ, DS4_MI50_SLOT_PIPE17='1'), text=True)
+            self.assertEqual('pipe17 enabled' in result.stderr, pipe)
 
     def test_clean_read_cache_ssd(self):
         self._run_variant(True)
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux gfx906 gate')
+    def test_clean_read_cache_ssd_pipe(self):
+        self._run_variant(True, pipe=True)
 
     def test_clean_read_cache_no_mflashkv(self):
         self._run_variant(False)
