@@ -11,6 +11,9 @@ namespace strata::ds4 {
 struct EgBurst17 {
     static constexpr size_t base = (2ull << 30) / 144;
     static constexpr size_t limit = (4ull << 30) / 144;
+    // Payload only. All modes keep the initial bucket mask and 2 GiB import.
+    static constexpr size_t extended = (6400ull << 20) / 144;
+    static_assert(extended > limit && extended <= EgRowCache::kMaxCompactSlots);
     static constexpr uint64_t grow_at = 16ull << 30;
     static constexpr uint64_t shrink_below = 14ull << 30;
     static constexpr size_t block = EgRowCache::kBlock;
@@ -77,9 +80,10 @@ struct EgBurst17 {
 
     // Called with the cache lock. Allocate everything before publishing a
     // grant. Never reinterpret the short final block as a full one.
-    static bool grow(EgRowCache& c, bool ahead = false) noexcept try {
+    static bool grow(EgRowCache& c, bool ahead = false, size_t ceiling = limit) noexcept try {
+        if (ceiling != limit && !(ahead && ceiling == extended)) return false;
         if (!c.compact_ || c.cbytes_ != 144 || c.ccap_ < base ||
-            !needs(c, ahead) || c.ccap_ >= limit) return false;
+            !needs(c, ahead) || c.ccap_ >= ceiling) return false;
         // Base storage is lazy. Materialize missing blocks one per turn
         // before granting any extension. Once above base, every block
         // through ccap_ exists, including unused blocks retired by trim.
@@ -87,7 +91,7 @@ struct EgBurst17 {
         if (count != c.cpay_blocks_.size() || count != c.cref_blocks_.size() ||
             count < (c.csize_ + block - 1) / block || count > (c.ccap_ + block - 1) / block ||
             (c.ccap_ > base && count * block != c.ccap_)) return false;
-        const size_t max_blocks = (limit + block - 1) / block;
+        const size_t max_blocks = (ceiling + block - 1) / block;
         c.cslot_blocks_.reserve(max_blocks);
         c.cpay_blocks_.reserve(max_blocks);
         c.cref_blocks_.reserve(max_blocks);
@@ -110,13 +114,14 @@ struct EgBurst17 {
             c.cpay_blocks_.push_back(std::move(pay));
             c.cref_blocks_.push_back(std::move(refs));
         }
-        c.ccap_ = std::min(limit, std::max(c.ccap_, c.cslot_blocks_.size() * block));
+        c.ccap_ = std::min(ceiling, std::max(c.ccap_, c.cslot_blocks_.size() * block));
         return true;
     } catch (...) { return false; }
 
     // Retire one tail block. The old bucket mask stays valid for every key.
-    static size_t trim(EgRowCache& c) noexcept {
-        if (!c.compact_ || c.cbytes_ != 144 || c.ccap_ <= base || c.ccap_ > limit) return 0;
+    static size_t trim(EgRowCache& c, size_t ceiling = limit) noexcept {
+        if (ceiling != limit && ceiling != extended) return 0;
+        if (!c.compact_ || c.cbytes_ != 144 || c.ccap_ <= base || c.ccap_ > ceiling) return 0;
         const size_t next = std::max(base, ((c.ccap_ - 1) / block) * block);
         c.recent_restore17();   // before dropping or reusing the tail block
         const size_t before = c.csize_;
@@ -135,12 +140,14 @@ struct EgBurst17 {
     static std::unique_ptr<EgBurst17> start(EgRowCache& cache, std::mutex& mu,
                                             bool model_ok, Probe probe) noexcept try {
         const char* flag = std::getenv("DS4_MI50_EGBURST17");
-        const bool ahead = flag && !std::strcmp(flag, "2");
+        const bool wide = flag && !std::strcmp(flag, "3");
+        const bool ahead = wide || (flag && !std::strcmp(flag, "2"));
+        const size_t ceiling = wide ? extended : limit;
         if ((!ahead && (!flag || std::strcmp(flag, "1"))) || sizeof(void*) != 8 || !model_ok || !cache.compact() ||
             cache.bytes() != 144 || cache.capacity() != base) return {};
         auto owner = std::make_unique<EgBurst17>();
-        owner->worker = std::thread([self = owner.get(), &cache, &mu, probe, ahead] {
-            self->run(cache, mu, probe, ahead);
+        owner->worker = std::thread([self = owner.get(), &cache, &mu, probe, ahead, ceiling] {
+            self->run(cache, mu, probe, ahead, ceiling);
         });
         return owner;
     } catch (...) { return {}; }
@@ -170,7 +177,7 @@ private:
     }
 
     template<class Probe>
-    void run(EgRowCache& c, std::mutex& mu, Probe probe, bool ahead) noexcept try {
+    void run(EgRowCache& c, std::mutex& mu, Probe probe, bool ahead, size_t ceiling) noexcept try {
         using Clock = std::chrono::steady_clock;
         auto next = Clock::time_point::min();
         unsigned delay = 500;
@@ -195,18 +202,18 @@ private:
             delay = 500;
             std::lock_guard<std::mutex> lock(mu);
             if (available < shrink_below && c.ccap_ > base) {
-                evicted += trim(c);
+                evicted += trim(c, ceiling);
                 ++trims;
                 // Release the cache lock between blocks. Under acute pressure
                 // skip the usual inter-block sleep, still checking for Stop.
                 delay = available < (8ull << 30) ? 0 : 1;
-            } else if (available >= grow_at && c.ccap_ < limit) {
+            } else if (available >= grow_at && c.ccap_ < ceiling) {
                 delay = 100;
                 if (!needs(c, ahead)) continue;
                 // Discard a sample that expired while waiting for the cache.
                 if (Clock::now() >= next) continue;
                 const size_t before = c.ccap_;
-                if (grow(c, ahead)) {
+                if (grow(c, ahead, ceiling)) {
                     // One block per lock. Sample expiry and Stop are checked
                     // between steps, including initial base materialization.
                     if (ahead) delay = 1;

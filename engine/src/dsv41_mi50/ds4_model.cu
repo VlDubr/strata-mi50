@@ -15167,8 +15167,9 @@ struct Model::Impl {
         }
         // Never knowingly change CLOCK victim selection on a full cache.
         // Leave another 262144 keys for side traffic. No reservation/growth.
-        // An active burst can only have <=4096 free rows at a time, so it
-        // never qualifies and a concurrent trim cannot revoke this grant.
+        // Above base the largest ahead grant leaves at most 294912 + 4095
+        // free rows, below the minimum need (32768 * 48 + 262144). A burst
+        // trim cannot revoke the base capacity used for admission.
         const size_t need = size_t(rows) * 48 + 262144;
         size_t free_rows;
         {

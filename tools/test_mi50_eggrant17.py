@@ -109,7 +109,7 @@ static void controller2() {
     };
     c.init(E::base,144,true);
     append(c,E::base-8192);
-    for (auto v: {"02","2x","3"}) {
+    for (auto v: {"02","2x","03","3x","4"}) {
         assert(!setenv("DS4_MI50_EGBURST17",v,1));
         assert(!E::start(c,mu,true,probe));
     }

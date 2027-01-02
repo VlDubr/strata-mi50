@@ -310,11 +310,104 @@ static void controller() {
     verify(c);
 }
 
+// The synthetic base, 4 GiB boundary and 6400 MiB ceiling retain their
+// real partial block lengths. History is armed while still at the base.
+static void extended() {
+    static_assert(E::extended % E::block == 3185 && E::extended > E::limit);
+    EgRowCache c;
+    c.init(E::base, 144, true);
+    assert(c.recent_start17());
+    auto append = [&](size_t end) {
+        while (c.size() < end) put(c, c.size());
+    };
+    append(E::base - 17);
+    check_row(c.find(c.size()-2), c.size()-2);
+    c.recent_batch17(131072);
+    c.recent_batch17(1);
+    auto selected = c.warm_slots17(1);
+    assert(selected.size() == 1 && selected.front() == c.size()-2);
+    assert(!E::grow(c, false, E::extended) && !E::grow(c, true, E::extended+1));
+    fail_at = 2;
+    assert(!E::grow(c, true, E::extended) && !live);
+    assert(E::grow(c, true, E::extended) && c.capacity() == E::base+456);
+    assert(c.warm_slots17(1) == selected);
+    while (c.capacity() < E::extended) {
+        append(c.capacity());
+        assert(E::grow(c, true, E::extended));
+    }
+    append(E::extended);
+    assert(c.capacity() == E::extended && !E::grow(c, true, E::extended));
+    // The guard rejects a new history at this size. Existing history
+    // must continue rotating, including hits beyond the old ceiling.
+    EgRowCache late;
+    late.init(E::extended, 144, true);
+    assert(!late.recent_start17());
+    for (size_t i = 0; i < 6; ++i) {
+        size_t key = E::limit + 1 + i;
+        check_row(c.find(key), key);
+        c.recent_batch17(131072);
+        c.recent_batch17(1);
+        auto top = c.warm_slots17(1);
+        assert(top.size() == 1 && top.front() == key);
+    }
+    for (size_t i = 0; i < c.size(); ++i) check_row(c.find(i), i);
+    // Merging past bits on trim must not leave references to removed slots.
+    assert(!E::trim(c) && c.capacity() == E::extended);
+    assert(E::trim(c, E::extended) == E::extended % E::block && !c.find(E::extended-1));
+    assert(E::grow(c, true, E::extended));
+    append(E::extended);
+    c.recent_batch17(131072);
+    c.recent_batch17(1);
+    put(c, UINT64_MAX);
+    check_row(c.find(UINT64_MAX), UINT64_MAX);
+    verify(c);
+    size_t lost = 0;
+    while (c.capacity() > E::base) lost += E::trim(c, E::extended);
+    assert(lost == E::extended-E::base && c.capacity() == E::base && live == 2);
+    verify(c);
+}
+
+static void controller3() {
+    EgRowCache c;
+    std::mutex mu;
+    std::atomic<uint64_t> room{E::grow_at};
+    auto probe = [&] { return room.load(); };
+    auto capacity = [&] { std::lock_guard<std::mutex> g(mu); return c.capacity(); };
+    assert(!setenv("DS4_MI50_EGBURST17", "3", 1));
+    c.init(E::base+1, 144, true);
+    assert(!E::start(c, mu, true, probe));
+    c.init(E::base, 144, true);
+    assert(!E::start(c, mu, false, probe));
+    for (size_t i = 0; i < E::base-17; ++i) put(c, i);
+    auto owner = E::start(c, mu, true, probe);
+    assert(owner);
+    // Scaled cache fits within the unchanged look-ahead window.
+    eventually([&]{ return capacity() == E::extended; });
+    room = 0;
+    eventually([&]{ return capacity() == E::base; });
+    owner.reset();
+    assert(c.size() == E::base-17);
+    verify(c);
+    // Fail the payload allocation for the final block, above the old cap.
+    room = E::grow_at;
+    fail_at = 10;
+    owner = E::start(c, mu, true, probe);
+    assert(owner);
+    eventually([&]{ return !fail_at && capacity() == E::base; });
+    owner.reset();
+    assert(c.size() == E::base-17 && live == 2);
+    verify(c);
+}
+
 int main() {
     startup();
     pressure();
     boundaries();
     controller();
+    assert(!live);
+    extended();
+    assert(!live);
+    controller3();
     assert(!live);
 }
 """
@@ -334,17 +427,24 @@ class Burst(unittest.TestCase):
         self.assertLess(model.index("if (!load_experts(err)) return false;"), at)
         self.assertIn("eg_cache.capacity() > (2ull << 30) / 144", model)
         self.assertIn("eg_cache_mu", start)
+        self.assertLess(model.index("eg_cache.recent_start17()"), at)
         self.assertLess(model.index("eg_burst17.reset();", model.index("~Impl()")), model.index("eg_warm17.store("))
         source = (SRC / "ds4_egburst17.hpp").read_text(encoding="utf-8")
         # Preserve the production tail lengths, cut only whole blocks and
         # intercept mmap/munmap in the private test copy for failure injection.
         for old, new in (("(2ull << 30) / 144", "4096 + 3640"), ("(4ull << 30) / 144", "3*4096 + 3185"),
+                         ("(6400ull << 20) / 144", "5*4096 + 3185"),
                          ("::mmap(", "::fake_map("), ("::munmap(", "::fake_release(")):
             self.assertEqual(source.count(old), 1)
             source = source.replace(old, new)
         with tempfile.TemporaryDirectory() as folder:
             temp = Path(folder)
             (temp / "ds4_egburst17.hpp").write_text(source, encoding="utf-8")
+            cache = (SRC / "ds4_engram_io.hpp").read_text(encoding="utf-8")
+            guard = "ccap_ > (4ull << 30) / 144"
+            self.assertEqual(cache.count(guard), 1)
+            (temp / "ds4_engram_io.hpp").write_text(
+                cache.replace(guard, "ccap_ > 3*4096 + 3185"), encoding="utf-8")
             flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-O1", "-pthread", "-I", str(temp),
                      "-I", str(SRC), "-DSTRATA_USE_HIP", "-DSTRATA_EXPERIMENTAL_GFX906"]
             if os.environ.get("UBSAN") == "1":
