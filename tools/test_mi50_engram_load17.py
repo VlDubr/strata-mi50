@@ -60,6 +60,13 @@ class EngramTest(unittest.TestCase):
             starts.update(item.split()[0] for item in docs)
         self.assertEqual(len(starts), 24)
 
+    def test_merged_empty_padding_line(self):
+        def merged(text):
+            return count(text) - int("Marks:\n" in text)
+
+        prompts, _, _ = e.documents(merged, 1024, 41, "engram17")
+        self.assertEqual(list(map(merged, prompts)), [1024] * 4)
+
     def test_pairs(self):
         for size in e.SIZES:
             prompts, code, blocks = e.documents(count, size, 13, "audit")

@@ -101,6 +101,10 @@ def documents(count, size, seed, salt, prefix_set=0):
         else:
             high = mid
     pad = size - length(low)
+    # The tokenizer can merge the colon and newline of an empty Marks
+    # line. Measure the nonempty form once before padding all four inputs.
+    if pad:
+        pad += size - count(render(0, low, pad))
     require(low >= 4 and 0 <= pad <= 160, "Unexpected block length")
     prompts = [render(i, low, pad) for i in range(4)]
     require(all(count(text) == size for text in prompts), "Unequal tokenization")
