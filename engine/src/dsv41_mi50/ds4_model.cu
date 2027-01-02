@@ -8726,7 +8726,7 @@ struct Model::Impl {
         }
         char line[200];
         if (filepin17)
-            std::snprintf(line, sizeof line, "ds4 filepin17 CPU experts=%d in-place bytes=%.0f threads=%d\n",
+            std::snprintf(line, sizeof line, "ds4 filepin17 CPU experts=%d in-place bytes=%zu threads=%d\n",
                           ram_held, hb_, cpu_threads());
         else if (copy_mode)
             std::snprintf(line, sizeof line, "ds4: %d routed experts on the CPU lane (%.1f GB): %d copied into RAM (%d NUMA "

@@ -25,6 +25,8 @@ def host_source(model):
     cpu = between(model, "    bool copy_experts(", "        // Every CPU-lane expert is in RAM")
     worker = between(cpu[cpu.index("ji.fetch_add(1)"):], "                    for (int r = 0; r < 3; ++r)", "#if")
     commit = between(cpu, "        if (use_file17) {", "#endif")
+    report = between(model[model.index("    if (std::getenv(\"DS4_PLACE_HASH\"))"):],
+                     "        if (filepin17)\n", "        else if (copy_mode)")
     return r"""
 #include <algorithm>
 #include <array>
@@ -198,7 +200,17 @@ void unions() {
         for(auto& row:seen) for(bool used:row) assert(!used);
     }
 }
+static void check_report() {
+    const bool filepin17 = true;
+    const int ram_held = 4719;
+    const size_t hb_ = 53867059200ull;
+    const auto cpu_threads = [] { return 16; };
+    char line[200]{};
+""" + report + r"""
+    assert(std::string(line) == "ds4 filepin17 CPU experts=4719 in-place bytes=53867059200 threads=16\n");
+}
 int main() {
+    check_report();
     unions();
     int fd=memfd_create("filepin17",MFD_CLOEXEC);
     assert(fd>=0);
@@ -232,7 +244,7 @@ class FilePin17(unittest.TestCase):
         source = host_source(MODEL.read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / "filepin17"
-            subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-x", "c++", "-", "-o", str(exe)],
+            subprocess.run([compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror=format", "-x", "c++", "-", "-o", str(exe)],
                            input=source, text=True, check=True, timeout=90)
             run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=30)
         if run.returncode == 77:
