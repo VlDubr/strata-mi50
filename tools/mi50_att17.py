@@ -5,6 +5,7 @@ Usage:
   python3 tools/mi50_att17.py --emit build/att17.cu
   python3 tools/mi50_att17.py --emit build/att17.cu --large --sweep
   python3 tools/mi50_att17.py --emit build/att17next.cu --next
+  python3 tools/mi50_att17.py --emit build/att17planes.cu --planes
   hipcc -O3 -std=c++17 --offload-arch=gfx906 -x hip \\
       -DSTRATA_USE_HIP=1 -DSTRATA_EXPERIMENTAL_GFX906=1 \\
       -Iengine/include/strata/hip_compat -Iengine/include \\
@@ -37,7 +38,9 @@ def function_body(text, start):
     return text[a:text.index("\n}", a) + 2] + "\n"
 
 
-def source(large=False, sweep=False, next_mode=False):
+def source(large=False, sweep=False, next_mode=False, planes=False):
+    if planes:
+        next_mode = True
     if next_mode:
         large = True
     kernels = (SRC / "ds4_kernels.cu").read_text(encoding="utf-8")
@@ -66,7 +69,7 @@ def source(large=False, sweep=False, next_mode=False):
         + part(kernels, "static void mi50_prompt_attn_launch(", "\n#endif")
         + "\n"
         + part(kernels, "static void mi50_prompt_attn17_launch(", "\n#endif")
-        + f"\n#define CHECK_NEXT {int(next_mode)}"
+        + f"\n#define CHECK_NEXT {int(next_mode)}\n#define CHECK_PLANES {int(planes)}"
         + f"\n#define LARGE_SLAB {1 if large else 0}\n#define SWEEP_VARIANTS {1 if sweep else 0}\n"
         + RUN
     )
@@ -120,7 +123,7 @@ void launch_prod(Data* d, AttnRows ar, int T, int first, int cap) {
                                 Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch);
     } else {
         mi50_prompt_attn17_launch(d->q, d->w, ar.R ? d->packed : nullptr, ar.R ? ids : nullptr,
-                                  Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch, ModeKind == 3);
+                                  Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch, ModeKind - 1);
     }
 }
 
@@ -182,11 +185,12 @@ int main(int argc, char** argv) {
     std::mt19937 rng(1214);
     auto val = [&]() { return std::uniform_real_distribution<float>(-1.f, 1.f)(rng); };
     auto bf = [&]() { float x = val(); uint32_t u; memcpy(&u, &x, 4); return (uint16_t) (u >> 16); };
-    for (float& x : h->q) x = val();
+    for (float& x : h->q) x = val() * (CHECK_PLANES ? 0.02f : 1.f);
     for (float& x : h->sink) x = val() * 4.f;
     for (auto& x : h->w) x = bf();
     for (size_t i = 0; i < sizeof(h->packed); ++i)
-        h->packed[i] = (i % 288) < 256 ? (uint8_t) (rng() & 255u) : (uint8_t) (rng() % 57u);
+        h->packed[i] = (i % 288) < 256 ? (uint8_t) (rng() & 255u) :
+                       (uint8_t) (CHECK_PLANES ? 1 + rng() % 3u : rng() % 57u);
     OK(hipMemcpy(d, h, sizeof(Data), hipMemcpyHostToDevice));
 
     std::vector<float> ref(sizeof(h->y) / 4), got(ref.size());
@@ -195,6 +199,9 @@ int main(int argc, char** argv) {
 #if CHECK_NEXT
         {"att17_1", launch_prod<2>, {}},
         {"att17_2", launch_prod<3>, {}},
+#if CHECK_PLANES
+        {"att17_3", launch_prod<4>, {}},
+#endif
 #else
         {"att14",   launch_prod<1>, {}},
         {"att17",   launch_prod<2>, {}},
@@ -232,6 +239,17 @@ int main(int argc, char** argv) {
         {131072, 0, 768, 1, 512, true},
         {258968, 0, 768, 2, 512, true},
         {258968, 2304, 753, 2, 512, true},
+#if CHECK_PLANES
+        // Full selections with one to fifteen live queries in the last
+        // launch, on both 15- and 16-query stepping devices.
+        {131072, 0, 17, 1, 512, false},
+        {131072, 0, 29, 1, 512, false},
+        {131072, 0, 30, 1, 512, false},
+        {131072, 0, 31, 1, 512, false},
+        {131072, 0, 32, 1, 512, false},
+        {131072, 0, 33, 1, 512, false},
+        {258968, 2304, 768, 2, 512, true},
+#endif
 #else
         // Guarded correctness & transition boundary cases (checked against independent packed8)
         {0, 0, 1, 1, 512, false},
@@ -293,7 +311,9 @@ int main(int argc, char** argv) {
                 OK(hipMemset(d->y + Pad, 0xff, (size_t)n * H * D * sizeof(float)));
                 OK(hipMemset(d->kv, 0xff, sizeof(h->kv)));
                 OK(hipMemset(d->before_kv, 0xa5, sizeof(h->before_kv)));
-                uint16_t* end_kv = cap == ExtraCap ? d->after_kv : d->kv + (size_t) kWin * cap * D;
+                const int live = CHECK_PLANES ? mi50_att17::batch_step(n, sm_count(), kWin) : kWin;
+                uint16_t* end_kv = cap == ExtraCap && live == kWin ?
+                    d->after_kv : d->kv + (size_t) live * cap * D;
                 OK(hipMemset(end_kv, 0xa5, sizeof(h->after_kv)));
                 c.f(d, ar, n, first, cap);
                 OK(hipGetLastError());
@@ -328,7 +348,7 @@ int main(int argc, char** argv) {
         for (int j = start_idx; j < (int) trials.size(); ++j) trials[j].us.clear();
         for (int r = 0; r < 5; ++r) {
             for (int j = 0; j < count; ++j) {
-                auto& c = trials[start_idx + (j + 3 * r) % count];
+                auto& c = trials[start_idx + (j + (CHECK_PLANES ? r : 3 * r)) % count];
                 OK(hipEventRecord(ev_a));
                 for (int z = 0; z < 2; ++z)
                     for (int first = 0; first < T; first += B)
@@ -411,7 +431,7 @@ static uint16_t g_win[1537 * 512], g_storage;
 static uint8_t g_ckv;
 static int g_ids[768 * 512];
 static int g_first, g_cap, g_step, g_T;
-static bool g_unpacked;
+static bool g_unpacked, g_planes;
 static AttnRows g_input;
 
 static void unpack_sel_kernel(dim3 grid, int block, int sh, int stream, const uint8_t* keys,
@@ -425,7 +445,16 @@ static void unpack_sel_kernel(dim3 grid, int block, int sh, int stream, const ui
 }
 
 namespace mi50_att17 {
-template<int Mode, int G, int Threads, int BK, int PvGroup, bool Fast = false>
+static void unpack_planes(dim3 grid, int block, int sh, int stream, const uint8_t* keys,
+                          const int* sel, uint16_t* dst) {
+    assert(!g_unpacked && !g_planes && g_cap == 512 && grid.x == 32);
+    assert(grid.y == std::min(g_T - g_first, g_step));
+    assert(block == 256 && sh == 0 && stream == 7 && keys == &g_ckv);
+    assert(sel == g_ids + (size_t) g_first * 512 && dst == &g_storage);
+    g_planes = g_unpacked = true;
+}
+
+template<int Mode, int G, int Threads, int BK, int PvGroup, bool Fast = false, bool Planes = false>
 static void prompt(dim3 grid, int block, int sh, int stream, const float* query, const uint16_t* window,
                    const uint16_t* kv, int pitch, AttnRows part, const float* bias, float scale, float* dst) {
     const int n = std::min(g_T - g_first, g_step);
@@ -436,8 +465,11 @@ static void prompt(dim3 grid, int block, int sh, int stream, const float* query,
         (end0 >= 128 && g_input.R && end0 / g_input.R >= 512 && g_cap == 512) ? 2 :
         (end0 >= 128 && most_sel == 0) ? 1 : 0;
     assert(Mode == expected_mode);
-    assert(Fast == (mi50_attn17_mode() == 2 && expected_mode == 2));
-    assert(G == 4 && Threads == 256 && BK == 2 && PvGroup == (Fast ? 8 : 4));
+    assert(Fast == (mi50_attn17_mode() >= 2 && expected_mode == 2));
+    const bool full = g_input.R && g_input.p0 + g_input.t0 + 1 >= 512 * g_input.R;
+    assert(Planes == (mi50_attn17_mode() == 3 && full && g_cap == 512 && g_T > kWin));
+    assert(g_planes == Planes);
+    assert(G == 4 && Threads == 256 && BK == 2 && PvGroup == (Planes ? 16 : Fast ? 8 : 4));
     assert(block == 256 && sh == 0 && stream == 7);
     assert(grid.x == 16 && grid.y == n);
     assert(window == g_win + (Mode != 0 ? (size_t) (g_input.t0 + g_first + 1) * 512 : 0));
@@ -445,7 +477,7 @@ static void prompt(dim3 grid, int block, int sh, int stream, const float* query,
     assert(bias == g_sink && scale == 0.5f && pitch == g_cap && !part.gen);
     assert(g_unpacked == (most_sel > 0));
     assert(kv == (most_sel > 0 ? &g_storage : nullptr));
-    g_unpacked = false;
+    g_planes = g_unpacked = false;
     g_first += n;
 }
 }  // namespace mi50_att17
@@ -667,7 +699,7 @@ int main(int argc, char** argv) {
 
     // Exhaustive launch-loop & Mode dispatch check across SM counts, ratios, transitions, and chunk sizes
     for (int sm : {60, 64})
-    for (int T : {16, 17, 30, 31, 32, 79, 753, 768})
+    for (int T : {16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 79, 753, 768})
     for (int ratio : {0, 1, 2})
     for (int pos : {0, 120, 126, 127, 495, 510, 511, 1007, 1022, 1023, 131072, 258968})
     for (int start : {0, 7, 768})
@@ -678,7 +710,7 @@ int main(int argc, char** argv) {
         g_first = 0; g_unpacked = false;
         AttnScratch scr{&g_storage, kWin, pitch};
         mi50_prompt_attn17_launch(g_q, g_win, ratio ? &g_ckv : nullptr, ratio ? g_ids : nullptr, 512,
-                                  g_input, g_sink, T, 0.5f, g_out, 7, &scr, mi50_attn17_mode() == 2);
+                                  g_input, g_sink, T, 0.5f, g_out, 7, &scr, mi50_attn17_mode());
         assert(!g_unpacked && g_first == T);
     }
 
@@ -742,9 +774,9 @@ def run_host_test():
                 encoding="utf-8",
             )
             subprocess.run(["cmd.exe", "/c", str(bat)], cwd=tmp, check=True)
-        for mode in ("", "0", "3", "10", "02", "2 ", "1", "2"):
+        for mode in ("", "0", "4", "10", "02", "2 ", "03", "3 ", "1", "2", "3"):
             env = dict(os.environ, DS4_MI50_ATTN17=mode)
-            args = [str(exe_path), mode] if mode in ("1", "2") else [str(exe_path)]
+            args = [str(exe_path), mode] if mode in ("1", "2", "3") else [str(exe_path)]
             res = subprocess.run(args, env=env, check=True, capture_output=True, text=True)
             print(f"[DS4_MI50_ATTN17={mode!r}] {res.stdout.strip()}")
     print("mi50_att17 host-test PASS (att14 emitter intact, dispatch guards + CU stepping + bit-exact order verified)")
@@ -756,14 +788,16 @@ if __name__ == "__main__":
     parser.add_argument("--large", action="store_true", help="use full 768-row slab (requires ~232 MiB free)")
     parser.add_argument("--sweep", action="store_true", help="also benchmark G/Threads/BK/Step variants")
     parser.add_argument("--next", action="store_true", help="compare att17=1 vs =2 on 768-row slabs with packed8 parity")
+    parser.add_argument("--planes", action="store_true", help="compare production att17=1/2/3 with packed8 parity")
     parser.add_argument("--host-test", action="store_true", help="run host C++ dispatch and bit-exact order tests")
     args = parser.parse_args()
     if not args.emit and not args.host_test:
         parser.error("specify --emit FILE.cu and/or --host-test")
-    if args.next and args.sweep:
-        parser.error("--next and --sweep are separate benchmarks")
+    if (args.next or args.planes) and args.sweep:
+        parser.error("--next/--planes and --sweep are separate benchmarks")
     if args.emit:
         args.emit.parent.mkdir(parents=True, exist_ok=True)
-        args.emit.write_text(source(large=args.large, sweep=args.sweep, next_mode=args.next), encoding="utf-8")
+        args.emit.write_text(source(large=args.large, sweep=args.sweep, next_mode=args.next, planes=args.planes),
+                             encoding="utf-8")
     if args.host_test:
         run_host_test()

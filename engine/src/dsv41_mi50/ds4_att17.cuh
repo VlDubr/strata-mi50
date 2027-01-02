@@ -30,7 +30,25 @@ __device__ __forceinline__ float max32(float v) {
     return fmaxf(v, hc_xor<1, true>(v));
 }
 
-template<int Mode, int G = 4, int Threads = 256, int BK = 2, int PvGroup = 4, bool Fast = false>
+// In each selected row put the first eight BF16s of every 16-column
+// QK lane together, then the second eight. Index in pairs of BF16s.
+__device__ __forceinline__ int plane_pair(int e) {
+    return ((e >> 2) & 1) * 128 + (e >> 3) * 4 + (e & 3);
+}
+
+// Exactly 32 blocks of 16 rows per query. Never use on a partial selection.
+__global__ void __launch_bounds__(256) unpack_planes(const uint8_t* __restrict__ ckv,
+        const int* __restrict__ sel, uint16_t* __restrict__ dst) {
+    const int part = threadIdx.x & 15;
+    const int row = blockIdx.y * 512 + blockIdx.x * 16 + (threadIdx.x >> 4);
+    uint4 data[4];
+    unpack32(ckv + (size_t) sel[row] * kv_row_bytes(kKvFp4, 512), part, data);
+#pragma unroll
+    for (int i = 0; i < 4; ++i)
+        __builtin_memcpy(dst + (size_t) row * 512 + 2 * plane_pair(part * 16 + i * 4), data + i, 16);
+}
+
+template<int Mode, int G = 4, int Threads = 256, int BK = 2, int PvGroup = 4, bool Fast = false, bool Planes = false>
 __global__ void __launch_bounds__(Threads) prompt(
         const float* __restrict__ q, const uint16_t* __restrict__ window,
         const uint16_t* __restrict__ selected, int stride, AttnRows ar,
@@ -40,7 +58,8 @@ __global__ void __launch_bounds__(Threads) prompt(
     constexpr int V = D / Threads;
     constexpr int HeadsPerPass = Threads / 128;
     static_assert(Mode == 0 || Mode == 1 || Mode == 2);
-    static_assert(!Fast || (Mode == 2 && G == 4 && Threads == 256 && BK == 2 && PvGroup == 8));
+    static_assert(!Planes || Fast);
+    static_assert(!Fast || (Mode == 2 && G == 4 && Threads == 256 && BK == 2 && PvGroup == (Planes ? 16 : 8)));
     static_assert(H % G == 0 && G >= 4 && (G % 4 == 0));
     static_assert(Threads == 256 || Threads == 512);
     static_assert(G <= W && G % HeadsPerPass == 0);
@@ -80,8 +99,9 @@ __global__ void __launch_bounds__(Threads) prompt(
 
 #pragma unroll 1
     for (int tile = 0; tile < total; tile += 64) {
-        auto compute = [&](auto whole) {
+        auto compute = [&](auto whole, auto permuted) {
             constexpr bool complete = decltype(whole)::value;
+            constexpr bool split = decltype(permuted)::value;
             constexpr int VL = 512 / Threads;
             const int nt = complete ? 64 : min(64, total - tile);
             const uint16_t* base = (Mode == 1 || tile < nw)
@@ -96,9 +116,10 @@ __global__ void __launch_bounds__(Threads) prompt(
                     uint32_t raw[BK][4];
 #pragma unroll
                     for (int k = 0; k < BK; ++k) {
-                        const int pos = r + k * W + wp;
+                        const int pos = r + (Planes ? wp * BK + k : k * W + wp);
                         if constexpr (complete) {
-                            __builtin_memcpy(raw[k], base + (size_t) pos * D + lane * 16 + half * 8, 16);
+                            const int col = split ? half * 256 + lane * 8 : lane * 16 + half * 8;
+                            __builtin_memcpy(raw[k], base + (size_t) pos * D + col, 16);
                         } else if (pos < nt) {
                             const int ix = tile + pos;
                             const uint16_t* row = ix < nw ? w + (size_t) ix * D : kv + (size_t) (ix - nw) * D;
@@ -135,7 +156,7 @@ __global__ void __launch_bounds__(Threads) prompt(
                 }
 #pragma unroll
                 for (int k = 0; k < BK; ++k) {
-                    const int pos = r + k * W + wp;
+                    const int pos = r + (Planes ? wp * BK + k : k * W + wp);
                     if (complete || pos < nt) {
 #pragma unroll
                         for (int h = 0; h < G; ++h) {
@@ -205,7 +226,8 @@ __global__ void __launch_bounds__(Threads) prompt(
                     for (int j = 0; j < PvGroup; ++j) {
                         const int ix = tile + r + j;
                         if constexpr (complete) {
-                            __builtin_memcpy(raw + j, base + (size_t) (r + j) * D + 2 * tid, sizeof(uint32_t));
+                            const int col = split ? plane_pair(tid) : tid;
+                            __builtin_memcpy(raw + j, base + (size_t) (r + j) * D + 2 * col, sizeof(uint32_t));
                         } else if (ix < total) {
                             const uint16_t* row = ix < nw ? w + (size_t) ix * D : kv + (size_t) (ix - nw) * D;
                             __builtin_memcpy(raw + j, row + 2 * tid, sizeof(uint32_t));
@@ -235,12 +257,15 @@ __global__ void __launch_bounds__(Threads) prompt(
             }
         };
 
-        if constexpr (Mode != 0) {
-            compute(std::true_type{});
+        if constexpr (Planes) {
+            if (tile < 128) compute(std::true_type{}, std::false_type{});
+            else compute(std::true_type{}, std::true_type{});
+        } else if constexpr (Mode != 0) {
+            compute(std::true_type{}, std::false_type{});
         } else if (tile + 64 <= nw || (tile >= nw && tile + 64 <= total)) {
-            compute(std::true_type{});
+            compute(std::true_type{}, std::false_type{});
         } else {
-            compute(std::false_type{});
+            compute(std::false_type{}, std::false_type{});
         }
     }
 

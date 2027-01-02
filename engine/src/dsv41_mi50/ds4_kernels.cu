@@ -3220,6 +3220,7 @@ static void mi50_prompt_attn_launch(const float* q, const uint16_t* win, const v
 static int mi50_attn17_mode() {
     static const int mode = [] {
         const char* v = std::getenv("DS4_MI50_ATTN17");
+        if (v && !std::strcmp(v, "3")) return 3;
         if (v && !std::strcmp(v, "2")) return 2;
         return v && !std::strcmp(v, "1") ? 1 : 0;
     }();
@@ -3241,21 +3242,35 @@ static bool mi50_prompt_attention17(const AttnRows& a, int heads, int d, int T, 
 
 static void mi50_prompt_attn17_launch(const float* q, const uint16_t* win, const void* ckv, const int* sel,
                                       int sel_stride, const AttnRows& a, const float* sink, int T, float scale,
-                                      float* out, cudaStream_t s, const AttnScratch* scr, bool fast = false) {
+                                      float* out, cudaStream_t s, const AttnScratch* scr, int mode) {
     constexpr int heads = 64, d = 512, G = 4, NT = 256;
     const int step = mi50_att17::batch_step(T, sm_count(), scr->max_t);
+    // The full-window gate checks the first query. With generated rows
+    // the counts are monotone, including a final batch of just one query.
+    const bool planes = mode == 3 && a.gen == 1 && (a.R == 1 || a.R == 2) &&
+                        a.win == 128 && a.kcap == 512 && sel_stride == 512 && scr->cap == 512 &&
+                        T > kWin && T <= 4096 && (long long) a.p0 + a.t0 + 1 >= 512 * a.R;
     for (int first = 0; first < T; first += step) {
         const int n = std::min(T - first, step);
         AttnRows part{};
         const int most = mi50_att14::rows(part, a, first, n);
+        const size_t offset = (size_t) first * heads * d;
+        if (planes && part.nwin[0] == 128 && part.nsel[0] == 512 && most == 512) {
+            // This scratch layout is private to the paired launches. Both
+            // use the actual query count, never the capacity of the slab.
+            strata_ds4_launch(mi50_att17::unpack_planes, dim3(32, n), NT, 0, s, (const uint8_t*) ckv,
+                              sel + (size_t) first * sel_stride, scr->rows);
+            strata_ds4_launch((mi50_att17::prompt<2, G, NT, 2, 16, true, true>), dim3(heads / G, n), NT, 0, s,
+                              q + offset, win + (size_t) part.win0[0] * d, scr->rows, scr->cap, part, sink, scale, out + offset);
+            continue;
+        }
         if (most > 0)
             strata_ds4_launch(unpack_sel_kernel, dim3(cdiv(most, kStage), n), kThreads, 0, s, (const uint8_t*) ckv,
                               sel + (size_t) first * sel_stride, sel_stride, part, scr->cap, scr->rows);
-        const size_t offset = (size_t) first * heads * d;
         if (part.nwin[0] == 128 && part.nsel[0] == 512 && scr->cap == 512) {
             // Generated counts never decrease. Mode 2 requires all 640 rows
             // in every query and exactly 512 rows of selected KV per query.
-            if (fast)
+            if (mode == 2 || mode == 3)
                 strata_ds4_launch((mi50_att17::prompt<2, G, NT, 2, 8, true>), dim3(heads / G, n), NT, 0, s,
                                   q + offset, win + (size_t) part.win0[0] * d, scr->rows, scr->cap, part, sink, scale, out + offset);
             else
@@ -3342,7 +3357,7 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 #endif
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     if (win && mi50_prompt_attention17(a, heads, d, T, sel_stride, scr, ckv, sel, heads_per_block)) {
-        mi50_prompt_attn17_launch(q, win, ckv, sel, sel_stride, a, sink, T, scale, out, s, scr, mi50_attn17_mode() == 2);
+        mi50_prompt_attn17_launch(q, win, ckv, sel, sel_stride, a, sink, T, scale, out, s, scr, mi50_attn17_mode());
         return;
     }
     if (win && mi50_prompt_attention(a, heads, d, T, sel_stride, scr, ckv, sel, heads_per_block)) {
