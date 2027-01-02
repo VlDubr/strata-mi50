@@ -5822,7 +5822,17 @@ struct Model::Impl {
         int plan[4] = {};
         bool planned = false;
 #if defined(__linux__) && defined(STRATA_USE_HIP)
-        const auto try_plan = [&](const char* spec) {
+        // Stay within each card's group slot and byte budgets (48/64/64/48).
+        // I cold, mix and stress: minimize H2D per chunk plus one extra
+        // charge for each restore byte. No permanent placement changes.
+        static constexpr int layer_slots17[40] = {
+            48, 64, 56, 32, 40, 40, 64, 64, 32, 40,
+            64, 72, 80, 48, 56, 64, 48, 64, 72, 64,
+            72, 48, 64, 80, 48, 64, 72, 56, 72, 64,
+            40, 48, 64, 40, 56, 64, 32, 32, 56, 48,
+        };
+        bool layered17 = false;
+        const auto try_plan = [&](const char* spec, bool layered) {
             const char* evict = std::getenv("DS4_MI50_EVICT17");
             if (!value || std::strcmp(value, "48") || !evict || std::strcmp(evict, "1") ||
                 env_tri("DS4_MI50_FLOW15") != 1 || !parse_reuse17(spec, plan) ||
@@ -5835,13 +5845,23 @@ struct Model::Impl {
                     std::strncmp(prop.gcnArchName, "gfx906", 6) ||
                     (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return false;
             }
-            size_t need = 0;
+            size_t need = 0, group_need = 0, group_limit = 0;
             for (int i = 0; i < 40; ++i) {
                 const Layer& l = L[i];
-                const int n = plan[i / 10];
+                const int n = layered ? layer_slots17[i] : plan[i / 10];
                 if (l.mtp || l.il != i || l.grp != i / 10 || l.dev != l.grp || l.n_exp != 384 ||
                     l.pv_n != l.n_main || l.n_main < n || l.blob > (SIZE_MAX - 64 - need) / n) return false;
                 need += n * l.blob;
+                if (layered) {
+                    if (l.n_main < plan[i / 10]) return false;
+                    if (l.blob > (SIZE_MAX - group_limit) / plan[i / 10]) return false;
+                    group_limit += plan[i / 10] * l.blob;
+                    group_need += n * l.blob;
+                    if (i % 10 == 9) {
+                        if (group_need > group_limit) return false;
+                        group_limit = group_need = 0;
+                    }
+                }
             }
             const uint64_t free = ram_avail(true);
             if (need / 64 + (need % 64 != 0) > bytes / 48 || free == ~uint64_t{0} ||
@@ -5855,7 +5875,12 @@ struct Model::Impl {
             return true;
         };
         if (const char* spec = std::getenv("DS4_MI50_REUSE_PLAN17")) {
-            planned = try_plan(spec);
+            const char* layers = std::getenv("DS4_MI50_SHADOW_LAYERS17");
+            if (layers && !std::strcmp(layers, "1") && !std::strcmp(spec, "48,64,64,48")) {
+                layered17 = try_plan(spec, true);
+                if (!layered17) std::fprintf(stderr, "ds4: layer shadow17 unavailable, trying group plan\n");
+            }
+            planned = layered17 || try_plan(spec, false);
             if (!planned) std::fprintf(stderr, "ds4: reuse plan17 unavailable, trying original pool\n");
         }
 #endif
@@ -5873,7 +5898,10 @@ struct Model::Impl {
         for (Layer& l : L) {
             if (l.mtp) continue;
             CK(cudaSetDevice(devs[l.dev].id));
-            const int n = planned ? plan[l.grp] : slots;
+            int n = planned ? plan[l.grp] : slots;
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+            if (layered17) n = layer_slots17[l.il];
+#endif
             l.prompt_shadow = shadow;
             l.prompt_slots = n;
             l.planned17 = planned;
@@ -5895,6 +5923,19 @@ struct Model::Impl {
             }
         }
 #endif
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+        if (layered17) {
+            for (int group = 0; group < 4; ++group) {
+                const int* p = layer_slots17 + group * 10;
+                size_t used = 0;
+                for (int i = 0; i < 10; ++i) used += p[i] * L[group * 10 + i].blob;
+                std::fprintf(stderr, "ds4 shadow_layers17 gpu=%d slots=%d,%d,%d,%d,%d,%d,%d,%d,%d,%d bytes=%zu\n",
+                             group, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], used);
+            }
+        }
+#endif
+        // groups describes the requested group plan. The optional
+        // shadow_layers17 lines give actual per-layer slots, bytes is actual.
         if (planned)
             std::fprintf(stderr, "ds4: reuse plan17 groups=%d,%d,%d,%d bytes=%zu\n",
                          plan[0], plan[1], plan[2], plan[3], bytes);

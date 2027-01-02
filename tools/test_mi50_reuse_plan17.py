@@ -110,6 +110,8 @@ CHECK = r"""
 };
 int main(){
     const char* key="DS4_MI50_REUSE_PLAN17";
+    const char* layered="DS4_MI50_SHADOW_LAYERS17";
+    unsetenv(layered);
     const char* value="24,80,56,48";
     setenv("DS4_PROMPT_REUSE","48",1);
     setenv("DS4_MI50_EVICT17","1",1);
@@ -141,6 +143,38 @@ int main(){
     setenv(key,value,1);
 #if defined(STRATA_USE_HIP)
     {Model m;m.check(true);assert(m.attempts.size()==1);for(auto p:m.chunks)assert(p->evict17);}
+    setenv(key,"48,64,64,48",1);
+    const int expected[40]={
+            48, 64, 56, 32, 40, 40, 64, 64, 32, 40,
+            64, 72, 80, 48, 56, 64, 48, 64, 72, 64,
+            72, 48, 64, 80, 48, 64, 72, 56, 72, 64,
+            40, 48, 64, 40, 56, 64, 32, 32, 56, 48,
+    };
+    for(int scenario=0;scenario<8;++scenario){
+        setenv(layered,scenario==0?"0":scenario==1?"01":scenario==2?"1 ":"1",1);
+        Model m;
+        for(auto& l:m.L)l.blob=1;
+        if(scenario==3)m.L[12].pv_n=m.L[12].n_slots=m.L[12].n_main=72;
+        if(scenario==4)m.L[1].blob=4; // larger than the first card's group budget
+        if(scenario==5)m.failed=1;
+        if(scenario==6)m.failed=2;
+        assert(m.init_prompt_shadow(m.err) && m.err.empty());
+        const int group[4]={48,64,64,48};
+        size_t used=0;
+        for(auto& l:m.L){
+            int n=scenario==7?expected[l.il]:scenario==6?48:group[l.grp];
+            assert(l.prompt_slots==n && l.planned17==(scenario!=6));
+            assert(l.prompt_shadow==m.shadow.data()+used);
+            assert(!memcmp(l.prompt_shadow,l.raw+(l.n_main-n)*l.blob,n*l.blob));
+            used+=n*l.blob;
+        }
+        assert(dma==40 && used==m.attempts.back() && m.shadow.size()==used+64);
+        assert(m.attempts.size()==(scenario==6?3u:scenario==5?2u:1u));
+        for(size_t j=used;j<m.shadow.size();++j)assert(m.shadow[j]==0xa5);
+    }
+    setenv(key,value,1);
+    Model().check(true);
+    unsetenv(layered);
     {Model m;m.failed=1;m.check(false);assert(m.attempts.size()==2 && m.attempts[0]>m.attempts[1]);}
     {Model m;m.failed=2;m.check(false,0);assert(m.attempts.size()==2);}
     {Model m;wrong=true;m.check(false);}
