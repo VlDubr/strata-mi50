@@ -106,6 +106,30 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(e.sat.Failure, "reference_incomplete"):
             e.run(a, Mock(), lambda x:None)
 
+    def test_gap_trace(self):
+        a = args()
+        a.repeat = 1
+        plain = []
+        e.run(a, Mock(), plain.append)
+        a.reference = SimpleNamespace(stat=lambda: SimpleNamespace(st_size=1),
+                                      read_text=lambda **kw: "\n".join(map(json.dumps, plain)))
+        a.gap_trace = True
+        out = []
+        e.run(a, Mock(), out.append)
+        for ref, wave in zip(plain[:-1], out[:-1]):
+            self.assertNotIn("monotonic_start", ref)
+            self.assertTrue(wave["reference_match"])
+            self.assertGreater(wave["monotonic_start"], 0)
+            for original, row in zip(ref["rows"], wave["rows"]):
+                self.assertNotIn("chunks_us", original)
+                times = row["chunks_us"]
+                self.assertEqual(len(times), row["chunks"])
+                self.assertEqual(times, sorted(times))
+                self.assertAlmostEqual(times[0] / 1e6, row["first"], delta=0.51e-6)
+                self.assertAlmostEqual(times[-1] / 1e6, row["last"], delta=0.51e-6)
+                self.assertAlmostEqual(max(b-a for a,b in zip(times,times[1:])) / 1e6,
+                                       row["gaps"]["max"], delta=1.01e-6)
+
     def test_failures(self):
         for fault, msg in [("prompt","expected"),("cache","tail_cached"),("window","missed_window"),
                            ("initial","cache_"),("cut","answer_cut_mismatch")]:

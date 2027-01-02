@@ -194,9 +194,16 @@ def wave(client, args, case, rep, base, captures):
             row["at_gate"] = stamps[args.after-1]-start
         for key in ("start", "end", "first", "last"):
             row[key] -= start
-    return dict(model=sat.MODEL, case=list(case), repeat=rep, tokens=args.tokens, after=args.after,
-                rows=rows, trigger=trigger-start, overlap=earliest_end-start-max(r["first"] for r in rows[8:]),
-                tail_ttft=[r["ttft"] for r in rows[8:]], submit_skew=abs(rows[-1]["start"]-rows[8]["start"]))
+    result = dict(model=sat.MODEL, case=list(case), repeat=rep, tokens=args.tokens, after=args.after,
+                  rows=rows, trigger=trigger-start, overlap=earliest_end-start-max(r["first"] for r in rows[8:]),
+                  tail_ttft=[r["ttft"] for r in rows[8:]], submit_skew=abs(rows[-1]["start"]-rows[8]["start"]))
+    if getattr(args, "gap_trace", False):
+        # Record times only after all streams finish. The receive loop and the
+        # exact reply signature stay the same as in an untraced reference.
+        result["monotonic_start"] = start
+        for row, stamps, _ in pairs:
+            row["chunks_us"] = [round((t - start) * 1_000_000) for t in stamps]
+    return result
 
 
 def signature(w):
@@ -279,6 +286,8 @@ def parse():
     p.add_argument("--budget", type=int, default=900)
     p.add_argument("--reference", type=Path)
     p.add_argument("--skip-cuts", dest="cuts", action="store_false")
+    p.add_argument("--gap-trace", action="store_true",
+                   help="Record each content chunk arrival in microseconds since the wave started")
     a = p.parse_args()
     if not (1 <= a.port <= 65535 and 8 <= a.after <= 16 and 1 <= a.timeout <= 300 and 1 <= a.budget <= 1800):
         p.error("invalid limits")
