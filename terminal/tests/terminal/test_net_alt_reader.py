@@ -42,7 +42,8 @@ class Base(unittest.TestCase):
         self.mod = self.cat.strata.setup_module()               # the module the plan asks too
         self.pinned = self.mod.MMPROJ
         for p in (mock.patch.dict(self.mod.ALT_READERS, {self.pinned: (ALT, len(GOOD), hashlib.sha256(GOOD).hexdigest())}),
-                  mock.patch.object(self.mod, "ROOT", self.base / "strata-root")):
+                  mock.patch.object(self.mod, "ROOT", self.base / "strata-root"),
+                  mock.patch("strata_control.paths.state_base", return_value=self.base / "state")):
             p.start()
             self.addCleanup(p.stop)
         self.own = self.base / "mine" / "IQ3_XXS"               # a person's own folder of shards
@@ -66,7 +67,7 @@ class Base(unittest.TestCase):
         return present, out.getvalue()
 
     def marks(self):
-        d = self.mod.ROOT / "marks"
+        d = self.base / "state" / "marks"
         return sorted(d.iterdir()) if d.is_dir() else []
 
     def hashes(self):

@@ -86,12 +86,13 @@ class FinishMarks(Base):
         root = self.base / "strata"
         root.mkdir()
         shard = own / IQ3XXS[0]
-        with mock.patch.object(setup, "ROOT", root), mock.patch.object(setup, "_OWN_DIRS", []):
+        with mock.patch.object(setup, "ROOT", root), mock.patch.object(setup, "_OWN_DIRS", []), \
+                mock.patch("strata_control.paths.state_base", return_value=self.base / "state"):
             setup.own_files_in(own)
             setup.mark(shard, "whole")
             self.assertFalse(shard.with_name(shard.name + ".done").exists(), "nothing is written beside the person's files")
             self.assertTrue(setup.done(shard))
-            self.assertEqual(len(list((root / "marks").glob("*.done"))), 1)
+            self.assertEqual(len(list((self.base / "state" / "marks").glob("*.done"))), 1)
             other = self.base / "data" / "x.gguf"
             other.parent.mkdir()
             other.write_bytes(b"x")

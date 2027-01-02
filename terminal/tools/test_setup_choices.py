@@ -248,7 +248,8 @@ class ReadOnlyModelFolderMark(unittest.TestCase):
                 hashed.append(path)
                 return sha
 
-            with mock.patch.object(setup, "ROOT", root), mock.patch.object(Path, "write_text", write),                     mock.patch.object(setup, "_hash_file", fake_hash):
+            with mock.patch("strata_control.paths.state_base", return_value=root), mock.patch.object(Path, "write_text", write), \
+                    mock.patch.object(setup, "_hash_file", fake_hash):
                 setup.verify_sha256(f, 30, sha)
                 self.assertEqual(len(hashed), 1)
                 self.assertFalse((share / "engram.gguf.done").exists())
