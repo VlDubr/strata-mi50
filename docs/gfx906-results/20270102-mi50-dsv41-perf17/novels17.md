@@ -46,7 +46,8 @@ can change routing. Even the repeat took 46.49 s longer than the ordinary
 
 The [first 256K worker records](p17jnovel-262040-egcounts.jsonl)
 cover 456,602,256 logical bytes. Kernel storage accounting was 26.47
-times as large. On the [repeat](p17jrnovel-262040-egcounts.jsonl) the
+times as large. The [direct read trial](egio17.md) measured the cost
+of bypassing the file cache. On the [repeat](p17jrnovel-262040-egcounts.jsonl) the
 readers requested 13,392 bytes. They reported zero storage writes in
 all four windows. These counters do not measure physical NAND wear.
 No trial moved the complete Engram table into host memory.
@@ -138,6 +139,20 @@ Pause totals cover the harness and remain in the measured timings.
   read range of those observations. Missing coverage stays unavailable.
   The two workloads have different observation boundaries. Avoid comparing
   their raw read totals as if the windows were identical.
+
+The [J monitor](p17j-egio.jsonl) retains 742 samples. We excluded 66
+observations during overlapping activity from 11:44:55 through 11:51:09
+UTC and the final sample after the reader threads exited. Do not use
+differences across that gap to attribute reads to a benchmark. The
+ordinary 262,040-token window spans 535.20 seconds of interior samples
+with 1,917 worker reads and 0.32 MiB charged to those threads. The
+ordinary 131,072-token run lacks sufficient interior coverage. The
+dedicated retrievals above have their own before and after counters.
+
+```sh
+python3 -B novels17.py --event-midnight 2027-01-02T00:00:00+03:00 p17j p17jr
+python3 -B engram17.py --tag p17j --prefix-set 0 --event-midnight 2027-01-02T00:00:00+03:00
+```
 
 One run per workload cannot identify an independent effect of storage,
 snapshot import, prompt composition, power or scheduling. The measured

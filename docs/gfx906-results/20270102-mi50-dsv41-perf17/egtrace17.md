@@ -75,6 +75,15 @@ occupy 3,398.54 MiB together in the 4 GiB cache. On the last restart both
 larger caches again restore the same number of rows. Most of the second
 stream no longer fits in the saved subset.
 
+## Favouring recent rows
+
+In the [recent-row trial](p17trace17-recent.jsonl), frame 10 missed
+812,548 times at both 2 and 4 GiB. The corresponding original counts
+were 852,172 and 2,591,006. Frame 17 stayed unchanged. The optional
+selector tracks recent references until CLOCK starts recycling slots.
+An alternative [trial](p17trace17-keep.jsonl) kept tracking through
+eviction. Its results on a [broader corpus](corpora17.md) were mixed.
+
 ## Recheck
 
 Run the [validator](egtrace17.py) from this directory.
@@ -83,6 +92,8 @@ Run the [validator](egtrace17.py) from this directory.
 python3 -B engram17.py --tag p17j --prefix-set 0
 python3 -B egtrace17_test.py
 python3 -B egtrace17.py
+python3 -B egtrace17.py --compare p17trace17-recent.jsonl
+python3 -B egtrace17.py --compare p17trace17-keep.jsonl
 ```
 
 With `--compare FILE` the validator requires the same counters on frames
