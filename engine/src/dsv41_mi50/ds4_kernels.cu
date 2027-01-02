@@ -532,6 +532,22 @@ __global__ void __launch_bounds__(kThreads) gemv_f32_kernel(const float* __restr
 
 #include "ds4_route13.inc"
 
+// RTQ17 mode 2 only. The extra blocks cover complete 32-element groups.
+// Match q8_quant_multi_kernel, including the 16-element signed sums.
+__device__ __forceinline__ void rtq17_pack(int i, float v, int8_t* q, float* scales, int16_t* sums) {
+    float am = fabsf(v);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
+    const float sc = am / 127.0f;
+    const int8_t qv = (int8_t) (am > 0.0f ? __float2int_rn(v / sc) : 0);
+    q[i] = qv;
+    if (!(i & 31)) scales[i / 32] = sc;
+    int hs = qv;
+#pragma unroll
+    for (int o = 8; o > 0; o >>= 1) hs += __shfl_xor_sync(0xffffffffu, hs, o);
+    if (!(i & 15)) sums[i / 16] = (int16_t) hs;
+}
+
 // The previous launch produced all 24 mixes and the gate input on this stream.
 // Block zero owns the split. Other blocks read x independently of that split.
 template<int T, int NT, int Unroll>
@@ -545,6 +561,28 @@ __global__ void __launch_bounds__(NT) rt17_gate(
         const int tid = threadIdx.x, t = tid / 32, lane = tid % 32;
         if (t >= T) return;
         hc_split_body<true>(mixes + t * 32, t, lane, scale, base, 4, iters, hc_eps, pre, post, comb);
+        return;
+    }
+    mi50_gate_rows<T, NT, Unroll>(blockIdx.x - 1, W, x, y);
+}
+
+template<int T, int NT, int Unroll>
+__global__ void __launch_bounds__(NT) rtq17_gate(
+        const float* __restrict__ W, const float* __restrict__ x, float* __restrict__ y,
+        const float* __restrict__ mixes, const float* __restrict__ scale,
+        const float* __restrict__ base, int iters, float hc_eps,
+        float* pre, float* post, float* comb, int8_t* q, float* scales, int16_t* sums) {
+    static_assert(NT >= 32 * T);
+    if (blockIdx.x == 0) {
+        const int tid = threadIdx.x, t = tid / 32, lane = tid % 32;
+        if (t >= T) return;
+        hc_split_body<true>(mixes + t * 32, t, lane, scale, base, 4, iters, hc_eps, pre, post, comb);
+        return;
+    }
+    constexpr int first = 1 + 384 / (NT / 32);
+    if (int(blockIdx.x) >= first) {
+        const int i = (int(blockIdx.x) - first) * NT + threadIdx.x;
+        rtq17_pack(i, x[i], q, scales, sums);
         return;
     }
     mi50_gate_rows<T, NT, Unroll>(blockIdx.x - 1, W, x, y);
@@ -2869,7 +2907,8 @@ void hc_decode(const float* h, const float* fn, int T, float eps, float* mixes, 
 bool try_rt17(const float* h, const float* fn, int T, float eps, float* mixes, unsigned* cnt,
               const float* scale, const float* base, int iters, float hc_eps, float* pre, float* post,
               float* comb, const float* prev, const float* norm, float* x,
-              const float* W, int n, float* y, cudaStream_t s) {
+              const float* W, int n, float* y, cudaStream_t s,
+              int8_t* q, float* scales, int16_t* sums) {
     static const bool enabled = [] {
         const char* v = std::getenv("DS4_MI50_RT17");
         return v && !std::strcmp(v, "1");
@@ -2898,10 +2937,21 @@ bool try_rt17(const float* h, const float* fn, int T, float eps, float* mixes, u
         }
     }
 
+    // Per-stream GGUF scratch comes from independent cudaMallocs.
+    if ((q || scales || sums) && !(q && scales && sums)) return false;
     // No counter increments in this specialization. cnt stays zero. As in
     // hc_decode, launch errors propagate through the normal stream checks.
     strata_ds4_launch(hc_decode_kernel<false>, dim3(25, T), 1024, 0, s, h, fn, eps, mixes, cnt, scale,
                       base, iters, hc_eps, pre, post, comb, prev, norm, x);
+    if (q) {
+        if (T == 1)
+            strata_ds4_launch((rtq17_gate<1, 128, 2>), 97 + 5120 / 128, 128, 0, s, W, x, y, mixes, scale, base,
+                              iters, hc_eps, pre, post, comb, q, scales, sums);
+        else
+            strata_ds4_launch((rtq17_gate<2, 64, 20>), 193 + 10240 / 64, 64, 0, s, W, x, y, mixes, scale, base,
+                              iters, hc_eps, pre, post, comb, q, scales, sums);
+        return true;
+    }
     if (T == 1)
         strata_ds4_launch((rt17_gate<1, 128, 2>), 97, 128, 0, s, W, x, y, mixes, scale, base, iters, hc_eps,
                           pre, post, comb);

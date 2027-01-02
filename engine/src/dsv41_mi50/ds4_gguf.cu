@@ -1393,6 +1393,50 @@ static void iq_job(iq::MvJob& b, const x3::MvJob& q, const int8_t* xq, const flo
 }
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+int rtq17_mode() {
+    static const int mode = [] {
+        const char* v = std::getenv("DS4_MI50_RTQ17");
+        if (!v || std::getenv("DS4_QUANT_SINGLE") || iq_q8k()) return 0;
+        return !std::strcmp(v, "1") ? 1 : !std::strcmp(v, "2") ? 2 : 0;
+    }();
+    return mode;
+}
+
+RTQ17 prepare_rtq17(const x3::MvJob& gate, const x3::MvJob& up, const x3::ExpertLayout& lay, cudaStream_t s) {
+    const int tg = expert_type(lay, 0);
+    if (!s || lay.fmt != kFmtMXFP4 || (tg != iq::kIQ2_XS && tg != iq::kIQ2_XXS) ||
+        tg != expert_type(lay, 1) || !iq::supported(expert_type(lay, 2)) ||
+        (gate.ncol != 1 && gate.ncol != 2) || gate.y == up.y) return {};
+    for (const auto* j : {&gate, &up}) {
+        if (!j->m || j->m->fmt != kFmtGG || j->m->K != iq::kQ5_K || !j->m->raw ||
+            j->m->k != 5120 || j->m->n != 2304 || !j->xf || j->xf != gate.xf ||
+            j->xf_cs != 5120 || !j->y || j->y_cs != 2304 || j->ncol != gate.ncol ||
+            j->bias || j->alpha != 1.f || j->y == j->xf) return {};
+    }
+    // Same per-stream allocations used by iq_act_quant. The adjacent
+    // activation slots mq/md/ms remain available to swig17 or ordinary w2.
+    Scratch* sc = scratch(s);
+    if (!sc || !sc->xq || !sc->xd || !sc->ms) return {};
+    return {gate.xf, s, gate.ncol, sc->xq, sc->xd, sc->ms};
+}
+
+bool shared_rtq17(const x3::MvJob& gate, const x3::MvJob& up, const RTQ17& r, bool packed) {
+    if (!packed) {
+        QuantItems it{};
+        quant_add(it, r.x, 5120, r.rows, 5120, r.q, r.d, r.sums);
+        quant_flush(it, r.stream);
+    }
+    iq::MvJob b[2];
+    iq_job(b[0], gate, r.q, r.d, r.sums);
+    iq_job(b[1], up, r.q, r.d, r.sums);
+    if (!iq::mv(b, 2, r.stream)) {
+        fail("rtq17: shared gate/up not covered");
+        return false;
+    }
+    check("mv");
+    return true;
+}
+
 bool try_wob17(const x3::MvJob& q, cudaStream_t s, const float* res, const float* post, const float* comb,
                float* out) {
     static const bool enabled = [] {
@@ -1721,7 +1765,13 @@ void act_q8k(const float* x, int rows, int k, int8_t* q, float* d, cudaStream_t 
     check("act_q8k");
 }
 
-void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s) {
+static bool matches_rtq17(const RTQ17* r, const Scratch* sc, const float* x, size_t stride,
+                          int rows, int dim, cudaStream_t s) {
+    return r && r->x && r->x == x && r->stream == s && r->rows == rows && (rows == 1 || rows == 2) &&
+           stride == 5120 && dim == 5120 && r->q == sc->xq && r->d == sc->xd && !iq_q8k();
+}
+
+void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s, const RTQ17* ready) {
     if (!mx_geometry("moe_gate_up", a.k, a.n_embd, a.n_ff) || h == nullptr) return;
     Scratch* sc = scratch(s);
     if (sc == nullptr) return;
@@ -1732,7 +1782,8 @@ void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s)
         ia.h = h;
         ia.xq = sc->xq;
         ia.xd = sc->xd;
-        iq_act_quant(x, (size_t) a.n_embd, 1, a.n_embd, sc->xq, sc->xd, s);
+        if (!matches_rtq17(ready, sc, x, a.n_embd, 1, a.n_embd, s))
+            iq_act_quant(x, (size_t) a.n_embd, 1, a.n_embd, sc->xq, sc->xd, s);
         iq::gate_up(ia, a.k, 1, s);
         check("moe_gate_up");
         return;
@@ -1810,7 +1861,7 @@ void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* 
 }
 
 bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post,
-                 const strata::dsv41k::glmf::MoeWin* pending) {
+                 const strata::dsv41k::glmf::MoeWin* pending, const RTQ17* ready) {
     if (post) post->applied = false;
     if (a.T < 1 || a.T > kMaxEnt || !mx_geometry("win_experts", a.k, a.n_embd, a.n_ff) || a.h == nullptr ||
         a.part == nullptr || a.out == nullptr) {
@@ -1856,7 +1907,8 @@ bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post,
 #endif
     if (pending && !direct) strata::dsv41k::glmf::moe_win_group(*pending, s);
     if (mx) q8_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
-    else iq_act_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
+    else if (!matches_rtq17(ready, sc, a.x, a.x_stride, a.T, a.n_embd, s))
+        iq_act_quant(a.x, a.x_stride, a.T, a.n_embd, sc->xq, sc->xd, s);
     if (mx) {
 #if defined(STRATA_METAL)
         // mx_gate_up_kernel on the Metal dispatch; the launch below is the fallback

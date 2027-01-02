@@ -84,7 +84,8 @@ void hc_decode(const float* h, const float* fn, int T, float eps, float* mixes, 
 bool try_rt17(const float* h, const float* fn, int T, float eps, float* mixes, unsigned* cnt,
               const float* scale, const float* base, int iters, float hc_eps, float* pre, float* post,
               float* comb, const float* prev, const float* norm, float* x,
-              const float* W, int n, float* y, cudaStream_t s);
+              const float* W, int n, float* y, cudaStream_t s,
+              int8_t* q = nullptr, float* scales = nullptr, int16_t* sums = nullptr);
 #endif
 void hc_split(const float* mixes, const float* scale, const float* base, int hc, int iters, float hc_eps, int T,
               float* pre, float* post, float* comb, cudaStream_t s);

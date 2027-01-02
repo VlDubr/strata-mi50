@@ -174,6 +174,7 @@ struct Trial {
             if (!g.glm5) { @ATTN@ else hc_pre_norm(d.h, d.pre, l.attn_norm, D, H, T, 0, 0, s); }
             const int nm = 1;
             const struct { bool async; } wp{async};
+            struct { int8_t* q; float* d; int16_t* sums; } pending_q{};
             auto try_rt17 = [](auto...) { return false; };
             @FFN@
             assert(fused == (hc_pair ? 2 : 0));

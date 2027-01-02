@@ -87,6 +87,14 @@ template<int T,int NT,int U> void mi50_gate_rows(int block,const float* w,const 
     assert(block==blockIdx.x-1 && block>=0 && block*NT+threadIdx.x==gate_calls);
     ++gate_calls;
 }
+int8_t q[2*width];
+float scales[2*width/32];
+int16_t sums[2*width/16];
+struct { int8_t* q; float* d; int16_t* sums; } pending_q{};
+int packed=0;
+void rtq17_pack(int i,float v,int8_t* a,float* b,int16_t* c){
+    assert(i==packed++ && v==d.x[i] && a==q && b==scales && c==sums);
+}
 @KERNEL@
 template<bool Last>void hc_decode_kernel(const float*h,const float*fn,float eps,float*mx,unsigned*cnt,
     const float*sc,const float*b,int it,float heps,float*pre,float*post,float*comb,const float*prev,const float*n,float*x){
@@ -101,7 +109,7 @@ template<class F, class... A>void strata_ds4_launch(F f,dim3 grid,int nt,int sha
         assert(grid.x==25 && grid.y==rows && nt==1024);
         f(a...);
     }else{
-        assert(launches==2 && grid.y==1 && grid.x==(rows==1?97:193) && nt==(rows==1?128:64));
+        assert(launches==2 && grid.y==1 && grid.x==(rows==1?97:193)+(pending_q.q?(rows==1?40:160):0) && nt==(rows==1?128:64));
         for(blockIdx.x=0;blockIdx.x<grid.x;++blockIdx.x)
             for(threadIdx.x=0;threadIdx.x<nt;++threadIdx.x)f(a...);
         assert(split_calls==32*rows && gate_calls==384*32);
@@ -111,7 +119,7 @@ template<class F, class... A>void strata_ds4_launch(F f,dim3 grid,int nt,int sha
 @CORE@
 void run(int T,bool expect) {
     int s=stream,p0=0;
-    rows=T;
+    rows=T;packed=0;
     dec=mix=pre_norm=gemv=glm=launches=split_calls=gate_calls=0;
     auto hc_decode=[](auto...){++dec;};
     auto hc_mix_split=[](auto...){++mix;};
@@ -122,6 +130,7 @@ void run(int T,bool expect) {
     @PAIR@
     @SITE@
     }
+    assert(packed==(expect && pending_q.q ? width*T : 0));
     assert(gate_ready17==expect && launches==2*expect);
     assert(dec==(hc_pair && !expect) && mix==!hc_pair && pre_norm==!hc_pair);
     assert(glm==(wp.async && g.glm5) && gemv==(wp.async && !g.glm5 && !expect));
@@ -134,6 +143,9 @@ int main(int argc,char** argv){
         d.direct_pre=direct;
         for(int t:{1,2}){
             run(t,active);
+            pending_q={q,scales,nullptr}; run(t,false);
+            pending_q={q,scales,sums}; run(t,active);
+            pending_q={};
 #define REJECT(field,bad) do{auto saved=field;field=bad;run(t,false);field=saved;}while(false)
             REJECT(wp.async,false); REJECT(pk.gguf,false);REJECT(g.glm5,true);REJECT(nm,2);
             REJECT(dump_s,true);REJECT(l.mtp,true);REJECT(l.n_exp,383); REJECT(d.hc_decode,false);

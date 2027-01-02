@@ -18693,6 +18693,16 @@ struct Model::Impl {
         // Attention has consumed the previous layer's pre on this stream.
         // DeepSeek's FFN reads a_pre. Publish its new pre directly where
         // the next attention, stage transfer or output head will read it.
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const int rtq_mode = hc_pair && wp.async && nm == 1 && pk.gguf && !l.mtp && !g.glm5 &&
+            !dump_s && !dump_l && !dump_h && !dump_r && !dump_y && l.n_exp == 384 && l.k_exp == 5 &&
+            FF == 2304 && (T == 2 || moe_token_path) ? gg::rtq17_mode() : 0;
+        // Only mode 2 schedules additional work before mailbox publication.
+        const auto prepare_q = [&] {
+            return gg::prepare_rtq17(job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF), l.lay, s);
+        };
+        const gg::RTQ17 pending_q = rtq_mode == 2 ? prepare_q() : gg::RTQ17{};
+#endif
         bool gate_ready17 = false;
         float* const next_pre = d.direct_pre && !g.glm5 && !l.mtp ? d.pre : d.f_pre;
 #if defined(STRATA_METAL)
@@ -18704,7 +18714,7 @@ struct Model::Impl {
             if (wp.async && nm == 1 && pk.gguf && !dump_s && l.n_exp == 384)
                 gate_ready17 = try_rt17(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base,
                                         g.sinkhorn, g.hc_eps, next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm,
-                                        d.x, l.gate_w, l.n_exp, d.glog, s);
+                                        d.x, l.gate_w, l.n_exp, d.glog, s, pending_q.q, pending_q.d, pending_q.sums);
             if (!gate_ready17)
                 hc_decode(d.h, l.hcf_fn, T, g.eps, d.mix, d.hccnt, l.hcf_scale, l.hcf_base, g.sinkhorn, g.hc_eps,
                           next_pre, d.f_post, d.f_comb, d.a_pre, l.ffn_norm, d.x, s);
@@ -18751,7 +18761,18 @@ struct Model::Impl {
                           d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, b_vl, l.mtp ? 0u : wp.vl, na[0],
                           na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u,
                           T == 1 || d.fuse_publish >= 2 ? d.fuse_publish : 0);
-            if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
+            gg::RTQ17 rtq17{};
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (gate_ready17 && rtq_mode) {
+                rtq17 = rtq_mode == 2 ? pending_q : prepare_q();
+                if (rtq17.x && !gg::shared_rtq17(job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF),
+                                                 rtq17, rtq_mode == 2)) {
+                    err = "rtq17 shared gate/up failed";
+                    return false;
+                }
+            }
+#endif
+            if (!rtq17.x && !mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
             bool shared_ready17 = false;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
             if ((T == 1 || T == 2) && pk.gguf && !g.glm5 && !dump_s && !l.mtp && nm == 1 &&
@@ -18801,7 +18822,7 @@ struct Model::Impl {
                     });
                 }
                 const double m0 = tlog2 ? now_ms() : 0.0;
-                if (mx) gg::moe_gate_up(ma, d.x, d.xg, s);
+                if (mx) gg::moe_gate_up(ma, d.x, d.xg, s, rtq17.x ? &rtq17 : nullptr);
                 else x3::moe_gate_up(ma, d.x, d.xg, s);
                 const double m1 = tlog2 ? now_ms() : 0.0;
                 prof_mark(d, 3);
@@ -18872,7 +18893,7 @@ struct Model::Impl {
                 wa.n_embd = D;
                 wa.n_ff = FF;
                 wa.limit = g.lim;
-                if (!(lay.fmt == gg::kFmtMXFP4 ? gg::win_experts(wa, s, combine_post ? &post : nullptr, &mw)
+                if (!(lay.fmt == gg::kFmtMXFP4 ? gg::win_experts(wa, s, combine_post ? &post : nullptr, &mw, rtq17.x ? &rtq17 : nullptr)
                                                 : x3::win_experts(wa, s))) {
                     err = "exl3 win_experts failed";
                     return false;

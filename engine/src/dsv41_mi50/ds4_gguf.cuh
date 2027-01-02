@@ -65,6 +65,22 @@ bool type_on_chunk(int type);
 /// The per-stream scratch of the MXFP4 experts on the current device (once per stream, as x3::prepare).
 bool prepare(cudaStream_t s);
 
+// Stack-local handoff within one async FFN. No validity across layers,
+// streams or token positions. Only q and d survive shared down projection.
+struct RTQ17 {
+    const float* x = nullptr;
+    cudaStream_t stream{};
+    int rows = 0;
+    int8_t* q = nullptr;
+    float* d = nullptr;
+    int16_t* sums = nullptr;
+};
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+int rtq17_mode();
+RTQ17 prepare_rtq17(const x3::MvJob& gate, const x3::MvJob& up, const x3::ExpertLayout& lay, cudaStream_t s);
+bool shared_rtq17(const x3::MvJob& gate, const x3::MvJob& up, const RTQ17& r, bool packed);
+#endif
+
 /// x3::mv's contract for GGUF matrices (F32 activations): each job's m->fmt kFmtBF16 (raw = BF16 [n][ld], ld values a
 /// row), kFmtMXFP4 (raw = MXFP4 [n][k / 32] blocks, ld bytes a row; 0: mx_row_bytes(k)) - an expert's matrix in VRAM -
 /// or kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k)).
@@ -108,13 +124,13 @@ inline int hc_reply_word(unsigned seq, int T, const int* cpu) {
 
 /// x3::moe_gate_up / moe_down / win_experts / set_gate_up / set_down for a GGUF's experts (lay.fmt == kFmtMXFP4; the
 /// roles' types in lay.K, see expert_type).
-void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s);
+void moe_gate_up(const x3::MoeArgs& a, const float* x, float* h, cudaStream_t s, const RTQ17* ready = nullptr);
 void moe_down(const x3::MoeArgs& a, const float* h, const float* sh_out, float* out, cudaStream_t s,
               const unsigned* wait_ptr = nullptr, unsigned wait_val = 0, HCPost* post = nullptr);
 // With a pending plan, defer grouping until the expert types are known.
 // Callers that already grouped the window leave pending null.
 bool win_experts(const x3::WinArgs& a, cudaStream_t s, HCPost* post = nullptr,
-                 const strata::dsv41k::glmf::MoeWin* pending = nullptr);
+                 const strata::dsv41k::glmf::MoeWin* pending = nullptr, const RTQ17* ready = nullptr);
 void set_gate_up(const x3::SetArgs& a, const float* x, int ldx, const int* row_idx, uint16_t* h16, int ldh,
                  cudaStream_t s, const uint8_t* const* blobs = nullptr, prompt::Light16View light = {});
 void set_down(const x3::SetArgs& a, const uint16_t* h16, int ldh, float* y, int ldy, cudaStream_t s,

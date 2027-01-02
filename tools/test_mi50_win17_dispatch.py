@@ -47,6 +47,7 @@ def probe():
         MOCK,
         extract(gg, "bool mx_geometry("), extract(gg, "bool iq_args("),
         extract(gg, "bool iq_q8k("), extract(gg, "void iq_act_quant("),
+        struct("ds4_gguf.cuh", "RTQ17"), extract(gg, "static bool matches_rtq17("),
         extract(gg, "bool win_experts("), MAIN,
     ])
 
@@ -156,10 +157,10 @@ void check(const char* label) { assert(!std::strcmp(label,"win_experts")); calls
 
 MAIN = r"""
 enum Route { Direct, Group, MX, Invalid };
-void run(Route route, bool pending=true) {
+void run(Route route, bool pending=true, const RTQ17* ready=nullptr) {
     calls.clear();
     post.applied=true;
-    bool ok=win_experts(a,stream,&post,pending ? &strata::dsv41k::glmf::pending : nullptr);
+    bool ok=win_experts(a,stream,&post,pending ? &strata::dsv41k::glmf::pending : nullptr,ready);
     assert(!post.applied && ok==(route!=Invalid));
     std::string expected;
     if (route==Direct) expected="XuHdC!";
@@ -167,6 +168,8 @@ void run(Route route, bool pending=true) {
         if (pending) expected+='G';
         expected+=route==MX ? "XMHNC!" : std::getenv("TEST_Q8K") ? "xUhDC!" : "XUHDC!";
     }
+    if (ready && ready->x==a.x && a.x_stride==5120 && !std::getenv("TEST_Q8K") && route!=MX)
+        expected.erase(expected.find('X'),1);
     assert(calls==expected);
 }
 
@@ -192,6 +195,14 @@ int main() {
                    (target==Direct || std::getenv("TEST_Q8K"))));
 #endif
     run(target);
+    RTQ17 handoff{a.x,stream,2,sc.xq,sc.xd,nullptr};
+    run(target,true,&handoff); // stride mismatch
+    a.x_stride=5120;
+    run(target,true,&handoff);
+    run(Group,false,&handoff);
+    handoff.x=f+1;
+    run(target,true,&handoff);
+    a.x_stride=5400;
     run(Group,false);
     a.cpu_stride=5600;
     a.lay.K[0]=a.lay.K[1]=iq::kIQ2_XXS;
@@ -228,7 +239,7 @@ class Win17DispatchTest(unittest.TestCase):
         caller = " ".join(source[start:end].split())
         self.assertEqual(caller.count("moe_win_group("), 1)
         self.assertIn("if (lay.fmt != gg::kFmtMXFP4) gf::moe_win_group(mw, s);", caller)
-        self.assertRegex(caller, r"lay.fmt == gg::kFmtMXFP4 \? gg::win_experts\(wa, s, [^;]*, &mw\)"
+        self.assertRegex(caller, r"lay.fmt == gg::kFmtMXFP4 \? gg::win_experts\(wa, s, [^;]*, &mw, rtq17\.x \? &rtq17 : nullptr\)"
                                  r" : x3::win_experts\(wa, s\)")
 
     def test_routes(self):
