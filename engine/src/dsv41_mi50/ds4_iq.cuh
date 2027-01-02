@@ -123,6 +123,8 @@ long long hipk_launches();
 /// apart - as FP16 rows (ldd apart), the values the tensor-core tiles multiply (their loader's, rounded to FP16 the same
 /// way), for the caller's GEMM: the tiles decode an expert's weights again for every 64 of its rows.
 bool f16_rows(int type, const uint8_t* w, int k, int n, uint16_t* dst, int ldd, cudaStream_t s);
+bool f16_rows(int type, const uint8_t* gate, const uint8_t* up, int k, int n, uint16_t* dst,
+              const uint16_t* x, const int* idx, int rows, uint16_t* gathered, bool& ready, cudaStream_t s);
 /// Whether f16_rows decodes this type (the IQ and K-quant types of the tiles; not the trellis types, not Q5_K / Q6_K).
 bool f16_rows_ok(int type);
 /// dst[r] = x[idx[r]] for r < n (FP16 rows of k values; x ldx apart, dst k apart)

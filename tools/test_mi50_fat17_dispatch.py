@@ -145,7 +145,16 @@ namespace gg {
 int expert_type(const x3::Layout&, int) { return 0; }
 namespace iq {
 bool f16_rows(int, const uint8_t*, int, int, uint16_t*, int, cudaStream_t) { return true; }
-void gather_f16(const uint16_t*, int, const int*, int, int, uint16_t*, cudaStream_t) {}
+bool fused = false;
+int gathers = 0;
+const int* last = nullptr;
+bool f16_rows(int, const uint8_t*, const uint8_t*, int, int, uint16_t*, const uint16_t*, const int*, int n,
+              uint16_t*, bool& ready, cudaStream_t) {
+    if (fused) assert(n == 24);
+    ready = fused;
+    return true;
+}
+void gather_f16(const uint16_t*, int, const int* idx, int, int, uint16_t*, cudaStream_t) { ++gathers; last = idx; }
 void swiglu_f16(const float*, int, int, int, float, uint16_t*, int, cudaStream_t) {}
 }
 }
@@ -511,7 +520,12 @@ void callers(bool gate, bool filtered) {
     const int eligible = filtered ? (gate ? 1024 : 65) : 24;
     assert(run(filtered ? (gate ? 48 : 129) : 23) && !mock.launches && mock.fallbacks == 1);
     const int count = gate && !filtered ? 2 : 1;
+    gg::iq::gathers = 0;
+    gg::iq::fused = gate && !filtered;
     assert(run(filtered ? eligible : 48) && mock.launches == count && mock.fallbacks == 1);
+    assert(gg::iq::gathers == int(gate));
+    if (gate) assert(gg::iq::last == c.row_tok + 2 + (filtered ? 0 : 24));
+    gg::iq::fused = false;
     mock.fail = gemm;
     assert(run(eligible) && mock.launches == count+1 && mock.fallbacks == 2);
     assert(!c.fat17.enabled && c.fat17.refused == 1);

@@ -5448,15 +5448,17 @@ struct Model::Impl {
     bool fat_gate_up(Chunk& c, const x3::SetArgs& sa, const uint8_t* blob, int row, int n, int a, int D, int FF,
                      cudaStream_t s, std::string& err) {
         const int tg = gg::expert_type(sa.lay, 0);
-        if (!gg::iq::f16_rows(tg, blob + sa.lay.trellis[0], D, FF, c.fat_w, D, s) ||
-            !gg::iq::f16_rows(tg, blob + sa.lay.trellis[1], D, FF, c.fat_w + (size_t) FF * D, D, s)) {
+        bool gathered17m = false;
+        if (!gg::iq::f16_rows(tg, blob + sa.lay.trellis[0], blob + sa.lay.trellis[1], D, FF, c.fat_w,
+                              c.x16, c.row_tok + row, std::min(n, c.fat_r), c.fat_x, gathered17m, s)) {
             err = "the busy experts' path: gate / up not decoded";
             return false;
         }
         const float one = 1.0f, zero = 0.0f;
         for (int p0 = 0; p0 < n; p0 += c.fat_r) {
             const int np = std::min(c.fat_r, n - p0);
-            gg::iq::gather_f16(c.x16, D, c.row_tok + row + p0, np, D, c.fat_x, s);
+            if (p0 != 0 || !gathered17m)
+                gg::iq::gather_f16(c.x16, D, c.row_tok + row + p0, np, D, c.fat_x, s);
             if (!c.fat17.run(s, 2 * FF, np, D, c.fat_w, c.fat_x, c.fat_gu) &&
                 cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 2 * FF, np, D, &one, c.fat_w, CUDA_R_16F, D, c.fat_x,
                              CUDA_R_16F, D, &zero, c.fat_gu, CUDA_R_32F, 2 * FF, CUBLAS_COMPUTE_32F,

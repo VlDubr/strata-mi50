@@ -2102,6 +2102,8 @@ void swiglu_f16(const float* gu, int ld, int n, int ff, float limit, uint16_t* h
     strata_ds4_launch(swiglu_f16_kernel, grid_for((long long) n * ff), kThreads, 0, s, gu, ld, n, ff, limit, h, ldh);
 }
 
+#include "ds4_moe17m.inc"
+
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 bool wob17_eligible(const MvJob& b) {
     if (b.k != 8192 || b.n != 5120 || b.ycs != 5120 || b.bias || b.alpha != 1.f ||
