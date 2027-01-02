@@ -687,6 +687,7 @@ constexpr int kPipeSlots = 4;
 struct Dev {
     int id = 0;
     bool direct_pre = false, direct_multi = false, hc_decode = false, hc_post_decode = false;
+    bool qkring17 = false;
     int fuse_publish = 0;  // 1: original single-row fusion, 2: vector copy + parallel winners for one or two rows
     cudaStream_t st = nullptr;
     cudaEvent_t ev = nullptr, ev2 = nullptr;   // (ev2: the lookahead's guesses are on the host)
@@ -3046,7 +3047,8 @@ struct Model::Impl {
             const char* fuse_publish = std::getenv("DS4_MI50_FUSE_PUBLISH");
             const char* hc_decode = std::getenv("DS4_MI50_HC_DECODE");
             const char* hc_post_decode = std::getenv("DS4_MI50_HC_POST");
-            if ((direct_pre || direct_multi || fuse_publish || hc_decode || hc_post_decode) && pk.gguf && !g.glm5) {
+            const char* qkring = std::getenv("DS4_MI50_QKRING17");
+            if ((direct_pre || direct_multi || fuse_publish || hc_decode || hc_post_decode || qkring) && pk.gguf && !g.glm5) {
                 cudaDeviceProp prop{};
                 if (cudaGetDeviceProperties(&prop, d.id) == cudaSuccess &&
                     std::strncmp(prop.gcnArchName, "gfx906", 6) == 0 &&
@@ -3057,6 +3059,7 @@ struct Model::Impl {
                     if (fuse_publish && !std::strcmp(fuse_publish, "2")) d.fuse_publish = 2;
                     d.hc_decode = hc_decode && !std::strcmp(hc_decode, "1") && !dump_s;
                     d.hc_post_decode = hc_post_decode && !std::strcmp(hc_post_decode, "1") && !dump_s;
+                    d.qkring17 = qkring && !std::strcmp(qkring, "1") && !dump_s;
                     const char* hc_wait = std::getenv("DS4_MI50_HC_WAIT");
                     if (d.hc_post_decode && hc_wait && !std::strcmp(hc_wait, "1")) packed_replies = true;
                 }
@@ -16517,7 +16520,7 @@ struct Model::Impl {
     // (a verify window - spec_win - keeps its backups at its rows r0 .. of the ring's and the compressor's rows, and
     //  the compressor's state in snapshot `snap`: a multi step's windows each their own)
     bool attn_core(Layer& l, int mi, Dev& d, int64_t p0, int T, int r0, const WinPlan& wp, const AttnSeq& A,
-                   std::string& err, int snap = 0) {
+                   std::string& err, bool ring_ready, int snap = 0) {
         cudaStream_t s = d.st;
         const int D = g.dim, HD = g.hd, NHL = l.ahn, HQ = NHL * HD;
         const float* freqs = l.ratio ? d.freqs_comp : d.freqs_win;
@@ -16533,19 +16536,21 @@ struct Model::Impl {
         // the window rows: the ring's (positions p0 - win ..) then this window's, each query its own 128.  A DSpark
         // block's ring holds the trunk's main KV (positions <= p0 - 1, seeded); its block of drafts attends to all of
         // that ring and to the whole block, and leaves the ring as it was
-        ring_to_ext(A.win, d.ext, l.mtp ? (int64_t) g.win : p0, g.win, HD, s);   // (a block's ring: its rows as they lie)
-        Finish fk;
-        fk.w = l.kv_norm;
-        fk.eps = g.eps;
-        fk.rd = g.rd;
-        fk.pos = (int) p0;
-        fk.freqs = freqs;
-        fk.quant = 1;
-        fk.dst = d.ext + (size_t) g.win * HD;
-        fk.dst_stride = HD;
-        finish(kvr, T, HD, HD, fk, s);
-        if (!l.mtp) ext_to_ring(d.ext, A.win, p0, g.win, T, HD, s,
-                                spec_win ? l.ring_bak + (size_t) (wp.r0 + r0) * win_rb() : nullptr);
+        if (!ring_ready) {
+            ring_to_ext(A.win, d.ext, l.mtp ? (int64_t) g.win : p0, g.win, HD, s);   // (a block's ring: its rows as they lie)
+            Finish fk;
+            fk.w = l.kv_norm;
+            fk.eps = g.eps;
+            fk.rd = g.rd;
+            fk.pos = (int) p0;
+            fk.freqs = freqs;
+            fk.quant = 1;
+            fk.dst = d.ext + (size_t) g.win * HD;
+            fk.dst_stride = HD;
+            finish(kvr, T, HD, HD, fk, s);
+            if (!l.mtp) ext_to_ring(d.ext, A.win, p0, g.win, T, HD, s,
+                                    spec_win ? l.ring_bak + (size_t) (wp.r0 + r0) * win_rb() : nullptr);
+        }
         dump_sub(d, "kv_win", l.il, p0, T, d.ext + (size_t) g.win * HD, (size_t) T * HD * 4);
         dump_sub(d, "ext", l.il, p0, T, d.ext, ((size_t) g.win + T) * HD * 2);   // (BF16 rows: the ring's, then this window's)
         AttnRows ar;
@@ -16747,32 +16752,34 @@ struct Model::Impl {
     // KV rows finished and the rings updated in one launch apiece, the compressors' completed groups pooled together,
     // the indexers' weights read once for all the rows, the attention over every row's own window and selection -
     // what the per-run attn_core loop does a run at a time, for rows that are runs of one (layer() checks)
-    bool attn_core_multi(Layer& L0, int mi, Dev& d, int T, const WinPlan& wp, std::string& err) {
+    bool attn_core_multi(Layer& L0, int mi, Dev& d, int T, const WinPlan& wp, std::string& err, bool ring_ready) {
         Layer& l = member(L0, mi);
         cudaStream_t s = d.st;
         const int D = g.dim, HD = g.hd, NHL = l.ahn;
         const float* freqs = l.ratio ? d.freqs_comp : d.freqs_win;
         AttnSeq As[kWin];
         for (int t = 0; t < T; ++t) As[t] = attn_seq(L0, mi, wp.rseq[t]);
-        // the window rows: each conversation's ring, then its own row ((g.win + 1) rows apart in d.ext)
-        RingMulti rm;
-        for (int t = 0; t < T; ++t) {
-            rm.ring[t] = As[t].win;
-            rm.pos[t] = wp.rpos[t];
+        if (!ring_ready) {
+            // the window rows: each conversation's ring, then its own row ((g.win + 1) rows apart in d.ext)
+            RingMulti rm;
+            for (int t = 0; t < T; ++t) {
+                rm.ring[t] = As[t].win;
+                rm.pos[t] = wp.rpos[t];
+            }
+            ring_to_ext_multi(rm, d.ext, g.win, T, HD, s);
+            Finish fk;
+            fk.w = l.kv_norm;
+            fk.eps = g.eps;
+            fk.rd = g.rd;
+            fk.freqs = freqs;
+            fk.quant = 1;
+            fk.dst = d.ext + (size_t) g.win * HD;
+            fk.dst_stride = (long long) (g.win + 1) * HD;
+            fk.use_pos_row = 1;
+            for (int t = 0; t < T; ++t) fk.pos_row[t] = (int) wp.rpos[t];
+            finish(d.kvr, T, HD, HD, fk, s);
+            ext_to_ring_multi(d.ext, rm, g.win, T, HD, s);
         }
-        ring_to_ext_multi(rm, d.ext, g.win, T, HD, s);
-        Finish fk;
-        fk.w = l.kv_norm;
-        fk.eps = g.eps;
-        fk.rd = g.rd;
-        fk.freqs = freqs;
-        fk.quant = 1;
-        fk.dst = d.ext + (size_t) g.win * HD;
-        fk.dst_stride = (long long) (g.win + 1) * HD;
-        fk.use_pos_row = 1;
-        for (int t = 0; t < T; ++t) fk.pos_row[t] = (int) wp.rpos[t];
-        finish(d.kvr, T, HD, HD, fk, s);
-        ext_to_ring_multi(d.ext, rm, g.win, T, HD, s);
         AttnRows ar;
         for (int t = 0; t < T; ++t) {
             const int first = (int) std::max<int64_t>(g.win - wp.rpos[t], 1);   // ext row of position max(0, p - win + 1)
@@ -17875,8 +17882,45 @@ struct Model::Impl {
         fq.eps = g.eps;
         finish(d.qr, T, g.q_lora, g.q_lora, fq, s);
         dump_sub(d, "qr", l.il, p0, T, d.qr, (size_t) T * g.q_lora * 4);
+        // the batched path: rows that are runs of one (each its own conversation), no verify backups, no block
+        // attention, the scratch taking every row's selection; a candidate source's restricted rows stay per-run
+        bool batch = wp.nrow > 0 && batch_attn_enabled() && !spec_win && !l.mtp && T > 1 && T <= d.attn_scr.max_t &&
+                     (int) topk_stride() <= d.attn_scr.cap;
+        if (batch)
+            for (int t = 0; t < T && batch; ++t)
+                for (int u = 0; u < t; ++u)
+                    if (wp.rseq[u] == wp.rseq[t]) { batch = false; break; }
+        if (batch && l.ix_src && l.cand_src && l.ratio > 0)
+            for (int t = 0; t < T && batch; ++t) {
+                const int nn = (int) ((wp.rpos[t] + 1) / l.ratio);
+                if (l.uses_cand && (nn + g.cand_blk - 1) / g.cand_blk > g.cand_topk) batch = false;
+            }
+        bool ring_ready = false;
         if (NHL > 0) {
             if (!mv(d, {job(l.wq_b, d.qr, d.q, T, g.q_lora, HQ)}, err)) return false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            // One launch must own the complete ext layout. A per-run loop
+            // reuses ext for each sequence, so only its singleton is safe.
+            if (d.qkring17 && !l.mtp && nm == 1 && D == 5120 && H == 4 && NHL == 64 && HD == 512 &&
+                g.win == 128 && (T == 1 || T == 2) && (wp.nrow == 0 || (wp.nrow == T && (T == 1 || batch))) &&
+                (!spec_win || l.ring_bak)) {
+                RingMulti rm;
+                if (wp.nrow == 0) {
+                    rm.ring[0] = l.win;
+                    rm.pos[0] = p0;
+                } else {
+                    for (int t = 0; t < T; ++t) {
+                        rm.ring[t] = attn_seq(L0, mi, wp.rseq[t]).win;
+                        rm.pos[t] = wp.rpos[t];
+                    }
+                }
+                // A fused ordinary window always starts at local row zero.
+                uint8_t* backup = spec_win ? l.ring_bak + (size_t) wp.r0 * win_rb() : nullptr;
+                ring_ready = qkring17(d.q, d.kvr, l.kv_norm, freqs, d.ext, rm, batch, backup, T, g.rd, g.eps, s);
+            }
+#endif
+        }
+        if (NHL > 0 && !ring_ready) {
             Finish fr;
             fr.rd = g.rd;
             fr.pos = (int) p0;
@@ -17895,29 +17939,16 @@ struct Model::Impl {
         }
         if (NHL > 0) dump_sub(d, "q", l.il, p0, T, d.q, (size_t) T * HQ * 4);
         if (wp.nrow == 0) {
-            if (!attn_core(l, mi, d, p0, T, 0, wp, attn_bound(l), err)) return false;
+            if (!attn_core(l, mi, d, p0, T, 0, wp, attn_bound(l), err, ring_ready)) return false;
         } else {   // (--parallel: each row its own conversation's attention, then its new rows to the other groups -
                    //  a conversation's run of rows, a verify window's, as that window: the k-th run's snapshot k)
-            // the batched path: rows that are runs of one (each its own conversation), no verify backups, no block
-            // attention, the scratch taking every row's selection; a candidate source's restricted rows stay per-run
-            bool batch = batch_attn_enabled() && !spec_win && !l.mtp && T > 1 && T <= d.attn_scr.max_t &&
-                         (int) topk_stride() <= d.attn_scr.cap;
-            if (batch)
-                for (int t = 0; t < T && batch; ++t)
-                    for (int u = 0; u < t; ++u)
-                        if (wp.rseq[u] == wp.rseq[t]) { batch = false; break; }
-            if (batch && l.ix_src && l.cand_src && l.ratio > 0)
-                for (int t = 0; t < T && batch; ++t) {
-                    const int nn = (int) ((wp.rpos[t] + 1) / l.ratio);
-                    if (l.uses_cand && (nn + g.cand_blk - 1) / g.cand_blk > g.cand_topk) batch = false;
-                }
             if (batch) {
-                if (!attn_core_multi(L0, mi, d, T, wp, err)) return false;
+                if (!attn_core_multi(L0, mi, d, T, wp, err, ring_ready)) return false;
             } else {
                 for (int t = 0, k = 0; t < T; ++k) {
                     int u = t + 1;
                     while (u < T && wp.rseq[u] == wp.rseq[t]) ++u;
-                    if (!attn_core(l, mi, d, wp.rpos[t], u - t, t, wp, attn_seq(L0, mi, wp.rseq[t]), err, k)) return false;
+                    if (!attn_core(l, mi, d, wp.rpos[t], u - t, t, wp, attn_seq(L0, mi, wp.rseq[t]), err, ring_ready, k)) return false;
                     t = u;
                 }
             }

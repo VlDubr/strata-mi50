@@ -236,6 +236,12 @@ struct RingMulti {
 };
 void ring_to_ext_multi(const RingMulti& rm, uint16_t* ext, int n, int T, int d, cudaStream_t s);
 void ext_to_ring_multi(const uint16_t* ext, const RingMulti& rm, int n, int T, int d, cudaStream_t s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+/// 64 heads x 512, 128 FP8 ring rows. Either T contiguous positions in rm.ring[0]
+/// or one per independent ring (multi). False leaves all inputs untouched.
+bool qkring17(float* q, const float* kvr, const float* norm, const float* freq, uint16_t* ext,
+              const RingMulti& rm, bool multi, uint8_t* backup, int T, int rd, float eps, cudaStream_t s);
+#endif
 /// A speculative window's rollback: ring[(p0 + t) % n] = backup[t] for keep <= t < T (the rows ext_to_ring replaced).
 void ring_restore(uint8_t* ring, const uint8_t* backup, int64_t p0, int n, int keep, int T, int d, cudaStream_t s);
 /// The same for up to kMaxRingBatch layers' rings at once (one launch).

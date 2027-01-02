@@ -3431,6 +3431,9 @@ void ext_to_ring_multi(const uint16_t* ext, const RingMulti& rm, int n, int T, i
     if (T <= 0 || n <= 0) return;
     strata_ds4_launch(ext_to_ring_multi_kernel, T, kThreads, 0, s, ext, rm, n, d);
 }
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_qkring17.inc"
+#endif
 void ring_restore(uint8_t* ring, const uint8_t* backup, int64_t p0, int n, int keep, int T, int d, cudaStream_t s) {
 #if defined(STRATA_METAL)
     {   // (row copies on the context queue: the drafter's rollback is a few rows)
