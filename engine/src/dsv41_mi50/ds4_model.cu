@@ -698,7 +698,7 @@ struct Dev {
     int id = 0;
     bool direct_pre = false, direct_multi = false, hc_decode = false, hc_post_decode = false;
     bool qkring17 = false;
-    int fuse_publish = 0;  // 1: original single-row fusion, 2: vector copy + parallel winners for one or two rows
+    int fuse_publish = 0;  // 1 single row, 2 vector copy, 3 wave64 top five
     cudaStream_t st = nullptr;
     cudaEvent_t ev = nullptr, ev2 = nullptr;   // (ev2: the lookahead's guesses are on the host)
     int* ridx_a = nullptr;                      // (Metal) the next layers' guessed picks (2 x kPicks)
@@ -3084,6 +3084,7 @@ struct Model::Impl {
                     d.direct_multi = direct_multi && !std::strcmp(direct_multi, "1");
                     if (fuse_publish && !std::strcmp(fuse_publish, "1")) d.fuse_publish = 1;
                     if (fuse_publish && !std::strcmp(fuse_publish, "2")) d.fuse_publish = 2;
+                    if (fuse_publish && !std::strcmp(fuse_publish, "3") && prop.warpSize == 64) d.fuse_publish = 3;
                     d.hc_decode = hc_decode && !std::strcmp(hc_decode, "1") && !dump_s;
                     d.hc_post_decode = hc_post_decode && !std::strcmp(hc_post_decode, "1") && !dump_s;
                     d.qkring17 = qkring && !std::strcmp(qkring, "1") && !dump_s;
@@ -18682,7 +18683,7 @@ struct Model::Impl {
             route_publish(d.glog, b_main, l.n_exp, l.k_exp, T, g.route_scale, l.vram_tab, d.x, D, d.ridx, d.rw,
                           d.plan_ptr, use_mb ? reqs + slot : nullptr, sq, s, b_vl, l.mtp ? 0u : wp.vl, na[0],
                           na[1], g.glm5 ? 1 : 0, b_bos, nb_guard ? wp.bos : 0u,
-                          T == 1 || d.fuse_publish == 2 ? d.fuse_publish : 0);
+                          T == 1 || d.fuse_publish >= 2 ? d.fuse_publish : 0);
             if (!mv(d, {job(l.s1, d.x, d.sg, T, D, FF), job(l.s3, d.x, d.su, T, D, FF)}, err)) return false;
             bool shared_ready17 = false;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)

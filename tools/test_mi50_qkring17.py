@@ -66,7 +66,7 @@ struct Dev {
     float qr[4], q[3*64*512], kvr[3*512];
     uint16_t ext[3*129*512];
 };
-struct cudaDeviceProp { const char* gcnArchName; };
+struct cudaDeviceProp { const char* gcnArchName; int warpSize = 64; };
 bool gate(const char* flag, const char* arch="gfx906", bool gguf=true, bool glm=false, bool dump_s=false) {
     if (flag) setenv("DS4_MI50_QKRING17", flag, 1);
     else unsetenv("DS4_MI50_QKRING17");

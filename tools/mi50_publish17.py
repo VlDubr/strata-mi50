@@ -65,9 +65,9 @@ def function(text, start):
 
 
 def wide_kernel(old_kernel):
-    old_head = "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("
-    new_head = "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("
-    old_nt = "constexpr int rows = InlineRows ? InlineRows : 1, nt = 512 / rows;"
+    old_head = "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(Threads) route_publish_kernel("
+    new_head = "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("
+    old_nt = "constexpr int rows = InlineRows ? InlineRows : 1, nt = Threads / rows;"
     new_nt = "constexpr int rows = InlineRows ? InlineRows : 1, nt = 512;"
     if old_kernel.count(old_head) != 1 or old_kernel.count(old_nt) != 1:
         raise SystemExit("emitter out of date: route_publish_kernel layout changed")
@@ -104,7 +104,7 @@ def extract_parts():
     publish_request = function(kernels, "__device__ __forceinline__ void publish_request")
     old_kernel = function(
         kernels,
-        "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel(",
+        "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(Threads) route_publish_kernel(",
     )
     publish_kernel = function(kernels, "__global__ void publish_kernel(")
     one(kernels, "constexpr int kSigVals = 9;")

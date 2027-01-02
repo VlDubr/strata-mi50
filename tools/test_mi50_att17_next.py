@@ -31,8 +31,6 @@ uint32_t __float_as_uint(float f) { uint32_t u; std::memcpy(&u,&f,4); return u; 
 float __uint_as_float(uint32_t u) { float f; std::memcpy(&f,&u,4); return f; }
 _Float16 __ushort_as_half(uint16_t u) { _Float16 f; std::memcpy(&f,&u,2); return f; }
 float __half2float(_Float16 f) { return f; }
-int __float_as_int(float f) { int i; std::memcpy(&i,&f,4); return i; }
-float __int_as_float(int i) { float f; std::memcpy(&f,&i,4); return f; }
 int swizzle(int v, int ctrl) {
     assert((ctrl & 1023) == 31);
     return __shfl_xor_sync(0xffffffffu, v, ctrl >> 10);
@@ -54,6 +52,7 @@ int dpp(int v, int ctrl, int row, int bank, bool bound) {
     yield_warp();
     return out;
 }
+#undef __builtin_amdgcn_mov_dpp
 #define __builtin_amdgcn_mov_dpp dpp
 #define __builtin_amdgcn_ds_swizzle swizzle
 """

@@ -27,7 +27,7 @@ def program():
         CPU, get("struct Req {", head, "\n};"),
         get("__device__ __forceinline__ int route_fallback_pick"),
         get("__device__ __forceinline__ void publish_request"),
-        get("template<int InlineRows, bool Lead = false, class Copy = float>"),
+        get("template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>"),
         get("__global__ void publish_kernel("),
         get("void route_publish("),
         CHECK,
@@ -85,13 +85,29 @@ template<class T> T __shfl_xor_sync(unsigned, T x, int offset) {
     yield_warp();
     return other;
 }
+static int __float_as_int(float x) { int i; std::memcpy(&i,&x,4); return i; }
+static float __int_as_float(int i) { float x; std::memcpy(&x,&i,4); return x; }
+static int __shfl_xor(int x, int d, int width) {
+    assert(width == 64);
+    return __shfl_xor_sync(0xffffffffu, x, d);
+}
+static int __shfl(int x, int lane, int width) {
+    assert(lane == 0 && width == 64);
+    return __shfl_xor(x,threadIdx.x % width,width);
+}
+static int cpu_dpp(int x, int op, int rows, int banks, bool bound) {
+    assert(rows == 15 && banks == 15 && !bound);
+    assert(op==0xb1 || op==0x4e || op==0x141 || op==0x140);
+    return __shfl_xor(x,op==0xb1 ? 1 : op==0x4e ? 2 : op==0x141 ? 7 : 15,64);
+}
+#define __builtin_amdgcn_mov_dpp cpu_dpp
 static void entry() {
     run();
     wait_state[threadIdx.x] = 3;
 }
 template<class F, class... A>
 void strata_ds4_launch(F kernel, int blocks, int threads, int, cudaStream_t, A... args) {
-    assert(threads == 1 || threads == 512 || threads == 1024);
+    assert(threads == 1 || threads == 512 || threads == 1024 || threads == 384 || threads == 768);
     assert(blocks >= 1 && blocks <= kWin);
     if (launches < 4) {
         launch_blocks[launches] = blocks;
@@ -131,13 +147,14 @@ void strata_ds4_launch(F kernel, int blocks, int threads, int, cudaStream_t, A..
                 break;
             }
             bool released = false;
-            for (int w = 0; w * 32 < threads; ++w) {
-                const int lanes = threads - w * 32 < 32 ? threads - w * 32 : 32;
+            const int width = threads == 384 || threads == 768 ? 64 : 32;
+            for (int w = 0; w * width < threads; ++w) {
+                const int lanes = threads - w * width < width ? threads - w * width : width;
                 int waiting = 0;
                 for (int l = 0; l < lanes; ++l)
-                    if (wait_state[w * 32 + l] == 2) ++waiting;
+                    if (wait_state[w * width + l] == 2) ++waiting;
                 if (waiting == lanes) {
-                    for (int l = 0; l < lanes; ++l) wait_state[w * 32 + l] = 0;
+                    for (int l = 0; l < lanes; ++l) wait_state[w * width + l] = 0;
                     released = true;
                 }
             }
@@ -167,33 +184,39 @@ static Output actual, reference;
 static float lg[1024*kWin], x[kWin*D], bias[1024], vl[1024], bos[1024];
 static unsigned long long resident[1024];
 
-static void trial(int T, int n, int k, int mode, bool mailbox, unsigned seq) {
+static void trial(int T, int n, int k, int mode, bool mailbox, unsigned seq, int dim=D) {
     for (int i = 0; i < n; ++i) {
         bias[i] = mode == 1 ? 0 : float(i % 5) * 0.001f;
+        if (mode == 6) bias[i] = -FLT_MAX;
+        if (mode == 7) bias[i] = -INFINITY;
+        if (mode == 8) bias[i] = i%64 == 63 ? 1.0f : -0.0f;
         vl[i] = i == 371 ? 100.f : bias[i];
         bos[i] = i == 19 ? 100.f : bias[i];
         resident[i] = mode == 2 || (mode == 3 && i % 2) || (mode == 5 && i == 19) ? 0 : i+1;
     }
     for (int t = 0; t < T; ++t) {
         for (int i = 0; i < n; ++i) {
-            lg[t*1024+i] = mode == 1 ? 0 : mode == 4 ? NAN : ((i*257 + 73*t) % 491 - 200) / 10.f;
+            lg[t*1024+i] = mode == 1 ? 0 : mode == 4 ? NAN : mode == 8 ? -0.0f : ((i*257 + 73*t) % 491 - 200) / 10.f;
         }
         for (int i = 0; i < D; ++i) x[t*D+i] = float(t*D+i+1);
     }
     const bool fused = mailbox && seq && T <= 2 && n == 384;
-    for (int want : {0, 1, 2}) {
+    for (int want : {0, 1, 2, 3}) {
+        const bool wave = fused && want == 3 && k == 5;
         Output& o = want ? actual : reference;
         std::memset(&o, 0xa5, sizeof(o));
         std::memset(fences, 0, sizeof(fences));
         launches = g_router_bad = shuffles = 0;
-        route_publish(lg,bias,n,k,T,1.25f,resident,x,D,o.ids,o.weight,o.plan,
+        route_publish(lg,bias,n,k,T,1.25f,resident,x,dim,o.ids,o.weight,o.plan,
                       mailbox? &o.request : nullptr,seq,nullptr,vl,(mode==3 || mode==5) ? 3u:0u,
                       2,1,0,bos,(mode==3 || mode==5) ? 2u:0u,want);
         assert(launches == (mailbox && !(fused && want) ? 2 : 1));
         // Five XOR rounds on value/index per pick, plus one warp per row in mode 2.
         const int lanes = fused && want ? 512 : T * 512;
-        assert(shuffles == 10 * k * (lanes + (fused && want == 2 ? T * 32 : 0)));
-        assert(bool(g_router_bad) == (mode == 4));
+        assert(launch_threads[0] == (wave ? T*384 : 512));
+        if (wave) assert(shuffles == T*64*(12*k + (mode == 4 || mode == 7)));
+        else assert(shuffles == 10 * k * (lanes + (fused && want >= 2 ? T * 32 : 0)));
+        assert(bool(g_router_bad) == (mode == 4 || mode == 7));
         if (want && fused) assert(fences[0] == 3);
         if (want) assert(std::memcmp(&actual, &reference, sizeof(Output)) == 0);
         if (!mailbox) continue;
@@ -204,6 +227,8 @@ static void trial(int T, int n, int k, int mode, bool mailbox, unsigned seq) {
                 int id = o.ids[t*kPicks+i];
                 assert(id >= 0 && id < n && o.request.ids[t][i] == id);
                 if (mode == 1) assert(id == i);
+                if (mode == 6 || mode == 7) assert(id == 0);
+                if (mode == 8) assert(id == 63 + 64*i);
                 // Non-finite rows report g_router_bad. Only valid indices
                 // and equality with the separate launch are required there.
                 if (mode == 4) assert(std::isnan(o.weight[t*kPicks+i]));
@@ -212,12 +237,12 @@ static void trial(int T, int n, int k, int mode, bool mailbox, unsigned seq) {
                 cpu |= !resident[id];
             }
             if (want && fused) {
-                const int width = 512 / T;
+                const int width = wave ? 384 : 512 / T;
                 for (int i = 0; i < width; ++i) {
                     if (i || t) assert(fences[t*width+i] == (cpu || !i));
                 }
             }
-            if (cpu) assert(!std::memcmp(o.request.x[t], x+t*D, D*sizeof(float)));
+            if (cpu) assert(!std::memcmp(o.request.x[t], x+t*dim, dim*sizeof(float)));
             else for (int i=0;i<D*4;++i) assert(((unsigned char*)o.request.x[t])[i]==0xa5);
         }
     }
@@ -225,6 +250,8 @@ static void trial(int T, int n, int k, int mode, bool mailbox, unsigned seq) {
 int main() {
     for (int t : {1,2}) {
         for (int m=0;m<5;++m) trial(t,384,m==1?8:5,m,true,31);
+        for (int m : {5,6,7,8}) trial(t,384,5,m,true,31);
+        for (int dim : {1,5118,5119}) trial(t,384,5,2,true,31,dim);
         trial(t,384,1,2,true,0xffffffffu);
         trial(t,384,5,0,false,0);
         trial(t,384,5,2,true,0);

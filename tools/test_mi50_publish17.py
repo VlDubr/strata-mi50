@@ -37,8 +37,8 @@ def host_program():
         req,
         extract(src, "__device__ __forceinline__ int route_fallback_pick"),
         extract(src, "__device__ __forceinline__ void publish_request"),
-        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
-        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(Threads) route_publish_kernel("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024("),
         extract(src, "__global__ void publish_kernel("),
         extract(src, "void route_publish(const float* logits"),
         extract(src, "void route_publish_wide(const float* logits"),
@@ -187,7 +187,7 @@ def sweep_host_program():
         req,
         extract(src, "__device__ __forceinline__ int route_fallback_pick"),
         extract(src, "__device__ __forceinline__ void publish_request"),
-        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(512) route_publish_kernel("),
+        extract(src, "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(Threads) route_publish_kernel("),
     ]
     parts.extend((
         extract(src, "__global__ void publish_kernel("),
@@ -432,7 +432,7 @@ class Publish17Test(unittest.TestCase):
         self.assertNotIn('#include "', src)
         self.assertNotIn("#include <cuda_runtime.h>", src)
         self.assertIn("#include <hip/hip_runtime.h>", src)
-        wide = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024(")
+        wide = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>\n__global__ void __launch_bounds__(1024) route_publish_kernel_1024(")
         self.assertIn("__launch_bounds__(1024)", wide)
         self.assertIn("nt = 512", wide)
         self.assertIn("if (sm.on_cpu || tid == 0) __threadfence_system();", wide)
@@ -464,8 +464,8 @@ class Publish17Test(unittest.TestCase):
         self.assertIn("__threadfence_system();\n    req->na[0] = na0;", src)
         self.assertIn("*(volatile unsigned*) &req->seq = seq;", src)
         self.assertIn("static_assert(offsetof(Req, x) % 16 == 0", src)
-        kernel = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float>")
-        self.assertIn("nt = 512 / rows;", kernel)
+        kernel = extract(src, "template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>")
+        self.assertIn("nt = Threads / rows;", kernel)
         self.assertIn("if (sm.on_cpu || tid == 0) __threadfence_system();", kernel)
         self.assertIn("__syncthreads();\n        if (threadIdx.x == 0) publish_request(req, InlineRows, seq, na0, na1);", kernel)
         self.assertIn("route_fallback_pick(pick, r, n)", kernel)

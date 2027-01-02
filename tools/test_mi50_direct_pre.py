@@ -56,7 +56,7 @@ struct Dev {
     float *pre = p, *a_pre = ap, *f_pre = fp;
     float a[cap*H*D]{}, b[cap*H*D]{}, *h = a, *h2 = b;
 };
-struct cudaDeviceProp { const char* gcnArchName; };
+struct cudaDeviceProp { const char* gcnArchName; int warpSize; };
 @XFER@
 struct Trial {
     struct { bool gguf; } pk;
@@ -71,6 +71,7 @@ struct Trial {
     int cudaGetDeviceProperties(cudaDeviceProp* prop, int id) {
         const char* names[] = {"gfx906", "gfx906:sramecc+:xnack-", "gfx9060", "gfx1100", "gfx906"};
         prop->gcnArchName = names[id];
+        prop->warpSize = id == 1 ? 32 : 64;
         return id == 4 ? -1 : cudaSuccess;
     }
 
@@ -87,7 +88,7 @@ struct Trial {
 #endif
         assert(d.direct_pre == (ok && !dump_s && (mask & 1)));
         assert(d.direct_multi == (ok && (mask & 2)));
-        assert(d.fuse_publish == (!ok ? 0 : (mask & 64) ? 2 : (mask & 4) ? 1 : 0));
+        assert(d.fuse_publish == (!ok ? 0 : (mask & 128) ? (d.id == 1 ? 0 : 3) : (mask & 64) ? 2 : (mask & 4) ? 1 : 0));
         assert(d.hc_decode == (ok && !dump_s && (mask & 8)));
         assert(d.hc_post_decode == (ok && !dump_s && (mask & 16)));
         assert(packed_replies == (had_replies || (d.hc_post_decode && (mask & 32))));
@@ -212,11 +213,13 @@ class DirectPreTest(unittest.TestCase):
             for defines in ([hip], [target], [hip, target]):
                 subprocess.run([CXX, *flags, *defines, '-x', 'c++', '-', '-o', str(binary)],
                                input=harness(), text=True, check=True)
-                for mask in [*range(1 << len(names)), 64, 127]:
+                for mask in [*range(1 << len(names)), 64, 127, 128, 191]:
                     with self.subTest(defines=defines, mask=mask):
                         env = os.environ.copy()
                         for bit, key in enumerate(names):
-                            if key == 'DS4_MI50_FUSE_PUBLISH' and mask & 64:
+                            if key == 'DS4_MI50_FUSE_PUBLISH' and mask & 128:
+                                env[key] = '3'
+                            elif key == 'DS4_MI50_FUSE_PUBLISH' and mask & 64:
                                 env[key] = '2'
                             elif not mask:
                                 env.pop(key, None)

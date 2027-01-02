@@ -1916,8 +1916,8 @@ __device__ __forceinline__ void publish_request(Req* req, int T, unsigned seq, i
 
 // InlineRows == 0 keeps the original one-block-per-token launch.
 // For one or two rows a single block can also publish the mailbox.
-template<int InlineRows, bool Lead = false, class Copy = float>
-__global__ void __launch_bounds__(512) route_publish_kernel(const float* __restrict__ logits,
+template<int InlineRows, bool Lead = false, class Copy = float, int Threads = 512>
+__global__ void __launch_bounds__(Threads) route_publish_kernel(const float* __restrict__ logits,
                                                             const float* __restrict__ bias, int n, int k,
                                                             float route_scale, const unsigned long long* __restrict__ vram,
                                                             const float* __restrict__ x, int dim, int* idx, float* w,
@@ -1926,7 +1926,7 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
                                                             const float* __restrict__ bias_bos, unsigned bos,
                                                             unsigned seq, int na0, int na1) {
     static_assert(InlineRows >= 0 && InlineRows <= 2);
-    constexpr int rows = InlineRows ? InlineRows : 1, nt = 512 / rows;
+    constexpr int rows = InlineRows ? InlineRows : 1, nt = Threads / rows;
     constexpr int scores = InlineRows ? 384 : 1024;   // inline dispatch checks n == 384
     struct Scratch {
         float sc[scores], bs[scores], bv[nt / 32];
@@ -1952,41 +1952,91 @@ __global__ void __launch_bounds__(512) route_publish_kernel(const float* __restr
         bs[i] = sc[i] + bias[i];
     }
     __syncthreads();
-    const int lane = tid & 31, wp = tid >> 5;
-    for (int r = 0; r < k; ++r) {
-        float best = -FLT_MAX;
-        int bix = 0x7fffffff;
-        for (int i = tid; i < n; i += nt)
-            if (bs[i] > best || (bs[i] == best && i < bix)) best = bs[i], bix = i;
-        for (int o = 16; o > 0; o >>= 1) {
-            const float ov = __shfl_xor_sync(0xffffffffu, best, o);
-            const int oi = __shfl_xor_sync(0xffffffffu, bix, o);
-            if (ov > best || (ov == best && oi < bix)) best = ov, bix = oi;
-        }
-        if (lane == 0) bv[wp] = best, bi[wp] = bix;
-        __syncthreads();
-        // The first logical warp combines the row's 8 or 16 winners.
-        float b = -FLT_MAX;
-        int ix = 0x7fffffff;
-        if constexpr (Lead) {
-            if (tid < 32) {
-                if (tid < nt / 32) b = bv[tid], ix = bi[tid];
-                for (int o = 16; o > 0; o >>= 1) {
-                    const float ob = __shfl_xor_sync(0xffffffffu, b, o);
-                    const int oi = __shfl_xor_sync(0xffffffffu, ix, o);
-                    if (ob > b || (ob == b && oi < ix)) b = ob, ix = oi;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    if constexpr (nt == 384) {
+        // Stage one score per thread. The first complete physical wave of
+        // each row selects five winners. Rank changes stay lane-local.
+        static_assert(InlineRows == 1 || InlineRows == 2);
+        if (tid < 64) {
+            const auto fold = [](int v, auto combine) {
+                // Quad swaps, half-row mirror, row mirror, then both halves
+                // of the wave. The first four XOR masks are 1, 2, 7 and 15.
+                v = combine(v, __builtin_amdgcn_mov_dpp(v, 0xb1, 15, 15, false));
+                v = combine(v, __builtin_amdgcn_mov_dpp(v, 0x4e, 15, 15, false));
+                v = combine(v, __builtin_amdgcn_mov_dpp(v, 0x141, 15, 15, false));
+                v = combine(v, __builtin_amdgcn_mov_dpp(v, 0x140, 15, 15, false));
+                v = combine(v, __shfl_xor(v, 16, 64));
+                return combine(v, __shfl_xor(v, 32, 64));
+            };
+            float rank[6];
+#pragma unroll
+            for (int j = 0; j < 6; ++j) rank[j] = bs[tid + j * 64];
+#pragma unroll 1
+            for (int r = 0; r < 5; ++r) {
+                // Ignore NaNs and -Inf, but retain equal -FLT_MAX values,
+                // including a previous winner set to that sentinel.
+                float best = -FLT_MAX;
+                int ix = 0x7fffffff;
+#pragma unroll
+                for (int j = 0; j < 6; ++j) {
+                    const int i = tid + j * 64;
+                    if (rank[j] > best || (rank[j] == best && i < ix)) best = rank[j], ix = i;
                 }
+                const float high = __int_as_float(fold(__float_as_int(best), [](int x, int y) {
+                    return __float_as_int(fmaxf(__int_as_float(x), __int_as_float(y)));
+                }));
+                ix = fold(best == high ? ix : 0x7fffffff, [](int x, int y) { return x < y ? x : y; });
+                if (ix >= n) {
+                    if (tid == 0) ix = route_fallback_pick(pick, r, n);
+                    ix = __shfl(ix, 0, 64);
+                }
+                if (tid == 0) pick[r] = ix;
+#pragma unroll
+                for (int j = 0; j < 6; ++j)
+                    if (ix == tid + j * 64) rank[j] = -FLT_MAX;
             }
-        } else if (tid == 0) {
-            for (int q = 0; q < nt / 32; ++q)
-                if (bv[q] > b || (bv[q] == b && bi[q] < ix)) b = bv[q], ix = bi[q];
         }
-        if (tid == 0) {
-            if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)
-            pick[r] = ix;
-            bs[ix] = -FLT_MAX;
+        // Only lane zero consumes its picks, then the common publication
+        // path synchronizes all writers before the CPU can observe seq.
+    } else
+#endif
+    {
+        const int lane = tid & 31, wp = tid >> 5;
+        for (int r = 0; r < k; ++r) {
+            float best = -FLT_MAX;
+            int bix = 0x7fffffff;
+            for (int i = tid; i < n; i += nt)
+                if (bs[i] > best || (bs[i] == best && i < bix)) best = bs[i], bix = i;
+            for (int o = 16; o > 0; o >>= 1) {
+                const float ov = __shfl_xor_sync(0xffffffffu, best, o);
+                const int oi = __shfl_xor_sync(0xffffffffu, bix, o);
+                if (ov > best || (ov == best && oi < bix)) best = ov, bix = oi;
+            }
+            if (lane == 0) bv[wp] = best, bi[wp] = bix;
+            __syncthreads();
+            // The first logical warp combines the row's 8 or 16 winners.
+            float b = -FLT_MAX;
+            int ix = 0x7fffffff;
+            if constexpr (Lead) {
+                if (tid < 32) {
+                    if (tid < nt / 32) b = bv[tid], ix = bi[tid];
+                    for (int o = 16; o > 0; o >>= 1) {
+                        const float ob = __shfl_xor_sync(0xffffffffu, b, o);
+                        const int oi = __shfl_xor_sync(0xffffffffu, ix, o);
+                        if (ob > b || (ob == b && oi < ix)) b = ob, ix = oi;
+                    }
+                }
+            } else if (tid == 0) {
+                for (int q = 0; q < nt / 32; ++q)
+                    if (bv[q] > b || (bv[q] == b && bi[q] < ix)) b = bv[q], ix = bi[q];
+            }
+            if (tid == 0) {
+                if (ix >= n) ix = route_fallback_pick(pick, r, n);   // (a non-finite gate input: see route_fallback_pick)
+                pick[r] = ix;
+                bs[ix] = -FLT_MAX;
+            }
+            __syncthreads();
         }
-        __syncthreads();
     }
     if (tid == 0) {
         float s = 0.0f;
@@ -2640,12 +2690,15 @@ void route_publish(const float* logits, const float* bias, int n, int k, int T, 
         return;
     }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    if ((fuse_publish == 1 || fuse_publish == 2) && req && seq && !sigmoid && n == 384 &&
+    if (fuse_publish >= 1 && fuse_publish <= 3 && req && seq && !sigmoid && n == 384 &&
         k > 0 && k <= kPicks && (T == 1 || T == 2)) {
-        const auto kernel = fuse_publish == 2
-            ? (T == 1 ? route_publish_kernel<1, true, float4> : route_publish_kernel<2, true, float4>)
-            : (T == 1 ? route_publish_kernel<1> : route_publish_kernel<2>);
-        strata_ds4_launch(kernel, 1, 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
+        const bool wave = fuse_publish == 3 && k == 5 && dim > 0 && dim <= kMaxDim;
+        const auto kernel = wave
+            ? (T == 1 ? route_publish_kernel<1, true, float4, 384> : route_publish_kernel<2, true, float4, 768>)
+            : fuse_publish >= 2
+                ? (T == 1 ? route_publish_kernel<1, true, float4> : route_publish_kernel<2, true, float4>)
+                : (T == 1 ? route_publish_kernel<1> : route_publish_kernel<2>);
+        strata_ds4_launch(kernel, 1, wave ? T * 384 : 512, 0, s, logits, bias, n, k, route_scale, vram, x, dim, idx, w, plan_ptr, req,
                           vl != 0 ? bias_vl : nullptr, vl, sigmoid, bos != 0 ? bias_bos : nullptr, bos, seq, na0, na1);
         return;
     }
