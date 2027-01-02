@@ -28,6 +28,9 @@
 #include "ds4_prompt_meta16.hpp"
 #include "ds4_prompt_gate.hpp"
 #include "ds4_engram_io.hpp"
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_egbridge17.hpp"
+#endif
 
 #include "ds4_gguf.cuh"
 #include "ds4_iq.cuh"
@@ -1549,6 +1552,9 @@ struct Model::Impl {
     // an Engram layer: asked for when the window's tokens are known, collected right before that layer)
     EgReader eg_io;
     EgRowCache eg_cache;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    EgWarmStart17 eg_warm17;
+#endif
     bool eg_compact = false;   // (DS4_MI50_EG17: IQ4_NL rows cached as their own bytes, no separate scales)
     std::mutex eg_cache_mu;
     std::vector<std::unique_ptr<EgBatch>> eg_win;
@@ -2368,6 +2374,12 @@ struct Model::Impl {
         }
         rc_cv.notify_all();
         if (rc_th.joinable()) rc_th.join();
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (eg_warm17.armed) {
+            std::lock_guard<std::mutex> lk(eg_cache_mu);
+            eg_warm17.store(eg_cache, ram_avail(true));
+        }
+#endif
         if (std::getenv("DS4_RECENT_STATS") != nullptr && rc_ticks > 0)
             std::fprintf(stderr, "recent slots: %lld ticks, %.3f ms a tick, %.2f fills started and %.2f mapped a tick, "
                                  "%.2f streamed experts landed a tick\n",
@@ -4028,7 +4040,6 @@ struct Model::Impl {
                     }
             }
 #endif
-            eg_io.start(paths, nth, eg_direct);
             for (int li = 0; li < pk.eg_layers; ++li) {
                 eg_win.emplace_back(new EgBatch());
                 for (int sl = 0; sl < kPipeSlots; ++sl) eg_pipe[sl].emplace_back(new EgBatch());
@@ -4090,6 +4101,12 @@ struct Model::Impl {
             const size_t cached_row = eg_compact ? eg_compact_row_bytes(pk.eg_hd)
                                                  : (size_t) pk.eg_hd + pk.eg_hd / 32;
             eg_cache.init((size_t) ((mb << 20) / cached_row), cached_row, eg_compact);
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (const char* w = std::getenv("DS4_MI50_EGWARM17"))
+                if (!std::strcmp(w, "1") && eg_compact && pk.eg_hd == 256)
+                    eg_warm17.prepare(pk, g.eg_layers, paths, eg_cache, ram_avail(true));
+#endif
+            eg_io.start(paths, nth, eg_direct);
             if (o.verbose) {
                 std::fprintf(stderr, "ds4: Engram rows read on %d threads, issued with the tokens, collected before "
                                      "their layer; row cache %llu MB (%zu rows)\n",

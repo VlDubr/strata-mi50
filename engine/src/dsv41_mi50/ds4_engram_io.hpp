@@ -123,6 +123,30 @@ public:
         map_.emplace(key, s);
         return at(s);
     }
+    // Called with readers stopped, never from find() or put(). Prefer recently
+    // referenced entries when a bounded restart image cannot hold every row.
+    // Order older entries first so that the normal clock evicts them first.
+    std::vector<uint32_t> warm_slots17(size_t limit) {
+        std::vector<uint32_t> slots;
+        if (!compact_ || !csize_ || !limit) return slots;
+        const size_t count = std::min(limit, csize_);
+        slots.reserve(count);
+        const size_t end = csize_ < ccap_ ? csize_ : chand_;
+        for (int pass = 0; pass < 2 && slots.size() < count; ++pass) {
+            for (size_t j = 0; j < csize_ && slots.size() < count; ++j) {
+                const auto s = (uint32_t) ((end + csize_ - j - 1) % csize_);
+                if (count == csize_ || cref_get(s) == (pass == 0)) slots.push_back(s);
+            }
+        }
+        std::reverse(slots.begin(), slots.end());
+        return slots;
+    }
+    bool warm_row17(uint32_t s, uint64_t& key, const uint8_t*& row) {
+        if (!compact_ || s >= csize_) return false;
+        key = cslot(s).key;
+        row = cdata(s);
+        return true;
+    }
     static uint64_t hash_key(uint64_t key) {
         key += 0x9e3779b97f4a7c15ull;
         key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ull;
