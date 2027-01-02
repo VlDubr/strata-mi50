@@ -62,6 +62,9 @@ struct Finish {
     uint8_t* pdst_row[kWin] = {};
 };
 void finish(float* x, int n_vec, int len, long long stride, const Finish& f, cudaStream_t s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool qslice17(int id, float* x, int na, const Finish& f, cudaStream_t s);
+#endif
 
 /// Hyper-Connections, row t of each [T][..] array: mixes[t][m] = (h_flat . fn[m]) * rsqrt(mean(h_flat^2) + eps), then
 /// pre / post / comb as hc_split_sinkhorn (comb[t][j * hc + k], j the source stream, k the destination).  Strides: mixes

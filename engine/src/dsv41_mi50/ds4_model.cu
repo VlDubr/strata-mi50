@@ -13852,7 +13852,12 @@ struct Model::Impl {
             fr.pos = (int) (p0 + a0);
             fr.vpp = NHL;
             fr.freqs = freqs;
-            finish(c.q, na * NHL, HD, HD, fr, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (!(pk.gguf && !g.glm5 && !dump_s && !l.mtp && nm == 1 && D == 5120 && H == 4 &&
+                  NHL == 64 && HD == 512 && p0 >= 0 && p0 <= INT32_MAX - a0 &&
+                  qslice17(d.id, c.q, na, fr, s)))
+#endif
+                finish(c.q, na * NHL, HD, HD, fr, s);
             prof_mark(d, 8);
             if (a0 == 0 && na == T) dump_sub(d, "q", l.il, p0, T, c.q, (size_t) T * HQ * 4);
             AttnRows ar;
