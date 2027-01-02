@@ -384,7 +384,7 @@ void setup_tests(const char* mode) {
     Fat17Gemm g;
     g.prepare(3, &stream1, D, FF, nullptr);
     for (auto bad : {"", "0", "true", "01", "1 ", "11", "02", "2 ", "20",
-                     "03", "+3", " 3", "3 ", "3\n", "3x", "30", "4"})
+                     "03", "+3", " 3", "3 ", "3\n", "3x", "30", "04", "4 ", "40", "5x", "05", "6"})
         g.prepare(3, &stream1, D, FF, bad);
     g.prepare(3, &stream1, D+1, FF, mode);
     g.prepare(3, &stream1, D, FF-1, mode);
@@ -443,7 +443,8 @@ void dense_query(const char* mode) {
     assert(!g.dense && !query(0));
 }
 void rows(const char* mode) {
-    const bool extra = *mode == '2', filtered = *mode == '3';
+    const bool extra = *mode == '2', filtered = *mode >= '3';
+    const bool small = *mode >= '4', wide = *mode == '5';
     mock = Mock{};
     mock.arch = "gfx906";
     Fat17Gemm g;
@@ -460,7 +461,11 @@ void rows(const char* mode) {
     for (int n = -1; n <= 2048; ++n) {
         const bool keep = (32<n && n<49) || (64<n && n<129) || (192<n && n<385);
         check(D,n,FF, (filtered ? keep : n >= 24 && n <= 481) ? -605559675 : 0);
-        check(2*FF,n,D, !filtered && n >= 24 && n <= (extra ? 64 : 48) ? -605559662 : n == 1024 ? -605559681 : 0);
+        const bool regular = !filtered && n >= 24 && n <= (extra ? 64 : 48);
+        const bool large = wide && 481 < n && n < 1024 && !(512 < n && n <= 576) && !(640 < n && n <= 672);
+        check(2*FF,n,D, regular || (small && n > 76 && n < 96) ? -605559662 :
+                         large && 704 < n && n < 769 ? -605559682 : large || n == 1024 ? -605559681 : 0);
+        if (small) { check(2*FF-1,n,D,0); check(2*FF,n,D+1,0); }
     }
     for (int n : {INT_MIN, INT_MAX}) { check(D,n,FF,0); check(2*FF,n,D,0); }
     check(D+1,24,FF,0);
@@ -473,7 +478,7 @@ void rows(const char* mode) {
     check(D,65,FF+1,0);
     check(2*FF-1,1024,D,0);
     check(2*FF,1024,D-1,0);
-    assert(g.gate == (filtered ? 1u : extra ? 42u : 26u) && g.down == (filtered ? 272u : 458u) && !g.refused);
+    assert(g.gate == (wide ? 466u : small ? 20u : filtered ? 1u : extra ? 42u : 26u) && g.down == (filtered ? 272u : 458u) && !g.refused);
     assert(!g.run(&stream2,2*FF,49,D,c.fat_w,c.fat_x,c.fat_gu));
     assert(!g.run(&stream1,2*FF,64,D,c.fat_w,c.fat_x+1,c.fat_gu));
     const int before = mock.launches;
@@ -488,6 +493,10 @@ void rows(const char* mode) {
         assert(!g.run(&stream1,D,65,FF,c.fat_w,c.h16+i,c.y));
         if (i < 4) assert(!g.run(&stream1,D,65,FF,c.fat_w,c.h16,c.y+i));
     }
+    for (int n : {77,95,482,577,673,705,768,1023}) {
+        assert(!g.run(&stream2,2*FF,n,D,c.fat_w,c.fat_x,c.fat_gu));
+        assert(!g.run(&stream1,2*FF,n,D,c.fat_w,c.fat_x+1,c.fat_gu));
+    }
     assert(mock.launches == before && g.enabled && !g.refused);
     check(D,65,FF,-605559675);
     g.report(3);
@@ -495,11 +504,25 @@ void rows(const char* mode) {
     g.release();
     g.report(3);
     check(D,65,FF,0);
-    assert(mock.destroys == 1 && !mock.live && !g.extended && !g.filtered);
+    assert(mock.destroys == 1 && !mock.live && !g.extended && !g.filtered && !g.gu_small && !g.gu_wide);
     prepare(g);
     check(D,24,FF,-605559675);
     check(2*FF,49,D,0);
     g.release();
+}
+
+void gu_fail(const char* mode, int n, int id) {
+    mock = Mock{};
+    c.fat17 = Fat17Gemm{};
+    c.fat17.prepare(3,&stream1,D,FF,mode);
+    c.fat_r = 1024;
+    want = {2*FF,n,D,id,c.fat_w,c.fat_x,c.fat_gu};
+    mock.fail = gemm;
+    std::string err;
+    uint8_t blob{};
+    assert(fat_gate_up(c, {}, &blob, 2, n, 1, D, FF, &stream1, err));
+    assert(!c.fat17.enabled && c.fat17.refused == 1 && mock.launches == 1 && mock.fallbacks == 1);
+    c.fat17.release();
 }
 
 void callers(bool gate, bool filtered) {
@@ -539,11 +562,14 @@ void callers(bool gate, bool filtered) {
     assert(mock.destroys == 1 && !mock.live);
 }
 int main() {
-    for (auto mode : {"1", "2", "3"}) {
+    for (auto mode : {"1", "2", "3", "4", "5"}) {
         setup_tests(mode);
         dense_query(mode);
         rows(mode);
     }
+    gu_fail("4",77,-605559662);
+    gu_fail("5",577,-605559681);
+    gu_fail("5",705,-605559682);
     for (bool filtered : {false,true}) {
         callers(true,filtered);
         callers(false,filtered);
@@ -604,6 +630,8 @@ class Fat17Dispatch(unittest.TestCase):
             "ds4 fat_blas17 gpu=3 gate=26 down=459 refused=0",
             "ds4 fat_blas17 gpu=3 gate=42 down=459 refused=0",
             "ds4 fat_blas17 gpu=3 gate=1 down=273 refused=0",
+            "ds4 fat_blas17 gpu=3 gate=20 down=273 refused=0",
+            "ds4 fat_blas17 gpu=3 gate=466 down=273 refused=0",
             "ds4 fat_blas17 gpu=3 gate=2 down=0 refused=1",
             "ds4 fat_blas17 gpu=3 gate=0 down=1 refused=1",
             "ds4 fat_blas17 gpu=3 gate=1 down=0 refused=1",

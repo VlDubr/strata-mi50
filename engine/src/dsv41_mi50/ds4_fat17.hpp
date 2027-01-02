@@ -22,12 +22,14 @@ struct Fat17Gemm {
     unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
     unsigned long long engram = 0, engram_refused = 0, wqa = 0, wkv = 0;
     unsigned long long query_tail = 0, eg_tail = 0, wqa_tail = 0, wkv_tail = 0;
-    bool dense3 = false;
+    bool dense3 = false, gu_small = false, gu_wide = false;
     bool enabled = false, dense = false, extended = false, dense2 = false, filtered = false;
 
     void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
         const bool extra = mode && !std::strcmp(mode, "2");
-        const bool subset = mode && !std::strcmp(mode, "3");
+        const bool wide = mode && !std::strcmp(mode, "5");
+        const bool small = wide || (mode && !std::strcmp(mode, "4"));
+        const bool subset = small || (mode && !std::strcmp(mode, "3"));
         if (!mode || (!extra && !subset && std::strcmp(mode, "1")) || dim != 5120 || ff != 2304 || handle) return;
         hipDeviceProp_t prop{};
         char version[128]{};
@@ -47,6 +49,8 @@ struct Fat17Gemm {
         enabled = true;
         extended = extra;
         filtered = subset;
+        gu_small = small;
+        gu_wide = wide;
         dense3 = query && !std::strcmp(query, "3");
         dense2 = dense3 || (query && !std::strcmp(query, "2"));
         dense = dense2 || (query && !std::strcmp(query, "1"));
@@ -65,6 +69,14 @@ struct Fat17Gemm {
     }
 
     int selected(int m, int n, int k) const {
+        // FAT17=4/5 retain profile 3 for down and add exact gate/up pieces only.
+        // Leave 65..76 on hipBLAS (packet timings), and the mixed wide bands
+        // 513..576 and 641..672 on hipBLAS (isolated sweep). Never pad n.
+        if (gu_small && m == 4608 && k == 5120) {
+            if (n >= 77 && n <= 95) return -605559662;
+            if (gu_wide && ((n >= 482 && n <= 512) || (n >= 577 && n <= 640) || (n >= 673 && n < 1024)))
+                return n >= 705 && n <= 768 ? -605559682 : -605559681;
+        }
         // FAT17=3 keeps only bands faster on all four GPUs in both orders
         // of the p17g routed GEMM measurements. Reuse the verified IDs.
         if (filtered && !(m == 4608 && n == 1024) &&
@@ -186,7 +198,7 @@ public:
         handle = nullptr;
         enabled = false;
         dense = dense2 = dense3 = false;
-        extended = filtered = false;
+        extended = filtered = gu_small = gu_wide = false;
     }
 #else
     template<class S> void prepare(int, S, int, int, const char*, const char* = nullptr) {}
