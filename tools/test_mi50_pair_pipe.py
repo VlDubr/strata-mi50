@@ -57,6 +57,10 @@ struct Model {
         return i;
     }
     bool can_pipe_multi() { return true; }
+    int verify_max() const { return 16; }
+    bool step_prefix17_begin(int, int, const int*, const int*, int, int, std::string&) {
+        assert(false); return false;
+    }
     bool pipe_multi_enter(std::string&) { assert(!entered); entered = true; return true; }
     bool step_multi_begin(int slot, int r0, int* seq, int* tok, int n, std::string&) {
         int i = row(slot, 0, 1);
@@ -110,6 +114,7 @@ void run(int limit, int budget, int expected, int cancel_at = 0, bool during_pre
     Input in;
     const int nn = short_limit ? 3 : 2;
     const bool pair17 = true;  // split only with nine or ten rows and no parked prefill
+    const int prefix17 = 0, nseq = 8;
     Model m{in, during_prefill ? 2 : 0, cancel_at, nn, batch};
     if (ongoing) {
         m.prior[0] = 96;

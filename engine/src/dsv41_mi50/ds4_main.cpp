@@ -2376,6 +2376,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         const bool side17 = short_rounds && nseq > 1 && env_count("DS4_MI50_SIDE17", 0) == 1;
         const bool short17 = side17 && nseq == 8 && extra == 2 && m.can_pipe_multi() && cpipe_k_cfg() != 0;
         const bool pair17 = short17 && env_count("DS4_MI50_PAIR17", 0) == 1;
+        const int prefix17 = pair17 && m.can_prefix17() ? env_count("DS4_MI50_PREFIX17", 0) : 0;
         // short_live: compact rows in acts. short_granted: compact admissions
         // since a full context was last released (at most `extra`), so a
         // live row plus a finished one never reopen the side door.
@@ -2741,11 +2742,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     // memory only. Reuse one of the four physical slots after every release.
                     const bool rotate = pair17 && !during_prefill && !remaining && K == 4 && (nn == 9 || nn == 10);
                     const int groups = K + (rotate ? 1 : 0);
+                    // Seven full rows and two compact arrivals. Leave the seventh full row
+                    // on its own while both suffixes can advance together in the last group.
+                    const bool pack_tail = rotate && prefix17 && nn == 9 &&
+                        need[7]->seq >= nseq && need[8]->seq >= nseq &&
+                        need[7]->input_left > 1 && need[8]->input_left > 1;
                     std::vector<int> r0((size_t) groups), n_c((size_t) groups);
                     std::vector<std::vector<int>> sv((size_t) groups), tv((size_t) groups);
                     for (int c = 0; c < groups; ++c) {
                         r0[(size_t) c] = rotate ? 2 * c : (nn * c) / K;
                         n_c[(size_t) c] = (rotate ? std::min(nn, 2 * (c + 1)) : (nn * (c + 1)) / K) - r0[(size_t) c];
+                        if (pack_tail && c == 3) n_c[3] = 1;
+                        if (pack_tail && c == 4) { r0[4] = 7; n_c[4] = 2; }
                         sv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                         tv[(size_t) c].resize((size_t) n_c[(size_t) c]);
                     }
@@ -2761,6 +2769,37 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     bool batch[5] = {};
                     std::vector<strata::ds4::Model::PipeSample> picks(batch_on ? (size_t) nn : 0);
                     bool unprimed = rotate;
+                    // A known prefix can occupy unused rows at the end of the window.
+                    // Keep the last prompt token on the normal logits and sampling path.
+                    // Width belongs to the physical in-flight slot, never the parked group.
+                    int prefix_rows[4] = {};
+                    const auto launch_group = [&](int slot) {
+                        const int first = r0[slot], count = n_c[slot];
+                        prefix_rows[slot] = 0;
+                        if (rotate && prefix17 && !batch[slot] && first + count == nn) {
+                            int width = prefix17 == 4 ? 4 : 2;
+                            for (int i = 0; i < count; ++i) {
+                                const Act& a = *need[first + i];
+                                if (a.seq < nseq || a.input_left <= 1 || a.input_left > a.r.ids.size()) {
+                                    width = 0;
+                                    break;
+                                }
+                                while ((size_t) width >= a.input_left) width /= 2;
+                            }
+                            if (width && count <= 2 && first + count * width <= m.verify_max()) {
+                                int tokens[8];
+                                for (int i = 0; i < count; ++i) {
+                                    const Act& a = *need[first + i];
+                                    const size_t at = a.r.ids.size() - a.input_left;
+                                    for (int j = 0; j < width; ++j) tokens[i * width + j] = a.r.ids[at + j];
+                                }
+                                prefix_rows[slot] = width;
+                                return m.step_prefix17_begin(pipe_base + slot, first, sv[slot].data(),
+                                                             tokens, count, width, err);
+                            }
+                        }
+                        return m.step_multi_begin(pipe_base + slot, first, sv[slot].data(), tv[slot].data(), count, err);
+                    };
                     for (int c = 0; c < groups; ++c) {
                         batch[c] = batch_on && n_c[(size_t) c] > 1;
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
@@ -2775,8 +2814,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                                 a.r.temperature, a.r.top_p, a.r.top_k, a.r.min_p, a.r.seed, a.counter};
                         }
                         if (c == K) break;   // the waiting group has no slot until the first release
-                        if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                              n_c[(size_t) c], err)) {
+                        if (!launch_group(c)) {
                             fatal_err = true;
                             break;
                         }
@@ -2796,6 +2834,10 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         }
                         for (int i = 0; i < n_c[(size_t) c]; ++i) {
                             Act& a = *need[(size_t) (r0[(size_t) c] + i)];
+                            if (prefix_rows[c]) {
+                                for (int j = 0; j < prefix_rows[c]; ++j) next_input(a);
+                                continue;
+                            }
                             if (next_input(a)) continue;
                             if (batch[c]) {
                                 a.tok = tv[(size_t) c][(size_t) i];
@@ -2857,8 +2899,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                             }
                             if (!unprimed) std::fflush(stdout);
                             unprimed = false;
-                            if (!m.step_multi_begin(pipe_base + c, r0[(size_t) c], sv[(size_t) c].data(), tv[(size_t) c].data(),
-                                                  n_c[(size_t) c], err)) {
+                            if (!launch_group(c)) {
                                 fatal_err = true;
                                 break;
                             }

@@ -151,13 +151,14 @@ class Late17(unittest.TestCase):
         subprocess.run([s17.CXX, *flags, '-I', str(s17.SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe'):
+    def simulate(self, *requests, late=True, short=True, pair=False, limits='', long=100, mode='pipe', width=0):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_', 'LATE_'))}
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS='32', DS4_MI50_SIDE17='1',
                    DS4_CPIPE_K='auto', DS4_PIPE_SAMPLE_BATCH='1', DS4_MI50_PAIR17=str(int(pair)),
                    DS4_MI50_SHORT17=str(int(short)), DS4_MI50_LATE17=str(int(late)), LATE_LONG=str(long))
         if limits:
             env['LATE_LIMITS'] = limits
+        env['DS4_MI50_PREFIX17'] = str(width)
         result = subprocess.run([str(self.binary), mode], env=env, text=True,
                                 input=''.join(r + '\n' for r in requests), cwd=self.binary.parent,
                                 capture_output=True, timeout=10)
@@ -228,6 +229,20 @@ class Late17(unittest.TestCase):
                 groups = [tuple(map(int, x.split()[1:])) for x in self.lines if x.startswith('GROUP ')]
                 if pair:
                     self.assertTrue(all(n <= 2 for _, n in groups))
+
+    def test_prefix_rows_after_early_release(self):
+        x, y = list(range(4, 88)), list(range(97, 180))
+        for width in (2, 4):
+            with self.subTest(width=width):
+                self.assertEqual(self.simulate(gen(9, x, 12, 8), B, '@10 STOP 1', '@10 ' + gen(11, y, 9, 9),
+                                               pair=True, width=width, long=150), [])
+                self.assertIn(f'PREFIX 7 2 {width}', self.lines)
+                self.full(1, len(self.values('T', 1)), 'cancel')
+                for rid in range(2, 9):
+                    self.full(rid, 150, 'length')
+                self.compact(9, 8, 0, x, 12)
+                self.compact(10, 9, 0, [5], 2)
+                self.compact(11, 9, 1, y, 9)
 
     def test_accept_after_length_release(self):
         ids = list(range(2, 62))

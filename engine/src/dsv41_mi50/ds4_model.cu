@@ -19100,12 +19100,38 @@ struct Model::Impl {
     }
 
     bool step_multi_begin(int slot, int r0, const int* sv, const int* tk, int n, std::string& err) {
+        return pipe_begin_rows(slot, r0, sv, tk, n, 1, false, err);
+    }
+
+    int prefix17_width() const {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* mode = std::getenv("DS4_MI50_PREFIX17");
+        // Only try_short_seqs17 can install these two slabs, after checking every GPU.
+        if (mode && (mode[0] == '2' || mode[0] == '4') && !mode[1] &&
+            short_seq_count() == 2 && can_pipe_multi()) return mode[0] - '0';
+#endif
+        return 0;
+    }
+
+    bool step_prefix17_begin(int slot, int r0, const int* sv, const int* tk, int n, int width, std::string& err) {
+        return pipe_begin_rows(slot, r0, sv, tk, n, width, true, err);
+    }
+
+    bool pipe_begin_rows(int slot, int r0, const int* sv, const int* tk, int runs, int width,
+                         bool prefix, std::string& err) {
         if (gpu_dirty(err)) return false;
         if (!pipe_active) { err = "the continuous pipeline is not active"; return false; }
         if (slot < 0 || slot >= kPipeSlots) { err = "pipe slot out of range"; return false; }
         if (pipe_state[slot] != PipeSlotState::Free) { err = "pipe slot is not free"; return false; }
-        if (n < 1 || n > kWin) { err = "a pipe cohort of " + std::to_string(n) + " rows"; return false; }
-        if (r0 < 0 || r0 + n > kWin) { err = "a pipe cohort's rows outside the window"; return false; }
+        if (prefix && (runs < 1 || runs > 2 || (width != 1 && width != 2 && width != 4) ||
+                       width > prefix17_width())) {
+            err = "unsupported short prefix cohort";
+            return false;
+        }
+        if (runs < 1 || runs > kWin) { err = "a pipe cohort of " + std::to_string(runs) + " rows"; return false; }
+        if (!sv || !tk) { err = "missing pipe rows"; return false; }
+        const int n = runs * width;   // physical rows in the host buffers and WinPlan
+        if (r0 < 0 || r0 > kWin - n) { err = "a pipe cohort's rows outside the window"; return false; }
         // row exclusivity: InFlight and Ready slots both keep their rows until released
         for (int s2 = 0; s2 < kPipeSlots; ++s2) {
             if (s2 == slot || pipe_state[s2] == PipeSlotState::Free) continue;
@@ -19114,7 +19140,7 @@ struct Model::Impl {
                 return false;
             }
         }
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < runs; ++i) {
             if (sv[i] < 0 || sv[i] >= (int) sqs.size()) {
                 err = "conversation " + std::to_string(sv[i]) + " out of range";
                 return false;
@@ -19132,26 +19158,39 @@ struct Model::Impl {
                         return false;
                     }
             }
-            if (tk[i] < 0 || tk[i] >= g.vocab) {
-                err = "token " + std::to_string(tk[i]) + " out of range";
+            for (int j = 0; j < width; ++j) {
+                const int token = tk[i * width + j];
+                if (token < 0 || token >= g.vocab) {
+                    err = "token " + std::to_string(token) + " out of range";
+                    return false;
+                }
+            }
+            const SeqState& q = sqs[(size_t) sv[i]];
+            if (prefix && (!short_seq(sv[i]) || q.pos < 0 || q.slot_held ||
+                           q.toks.size() != (size_t) q.pos || q.ctoks.size() != (size_t) q.pos)) {
+                err = "prefix requires an idle short conversation";
                 return false;
             }
-            if (sqs[(size_t) sv[i]].pos + 1 > seq_capacity(sv[i])) {
+            if (q.pos > seq_capacity(sv[i]) - width - (prefix ? 1 : 0)) {
                 err = "the context is full";
                 return false;
             }
         }
         WinPlan& w = pipe_wp[slot];
         w = WinPlan{};
-        w.nrow = n; w.r0 = r0; w.k0 = 0; w.pipe_slot = slot; w.eg_slot = slot; w.head_rows = n;
+        w.nrow = n; w.r0 = r0; w.k0 = 0; w.pipe_slot = slot; w.eg_slot = slot; w.head_rows = prefix ? 0 : n;
         w.win = ++win_seq; w.rtok = nullptr;
-        for (int i = 0; i < n; ++i) {
+        // Contiguous runs match step_runs. A repeated rseq selects causal per-run
+        // attention. Each physical row advances its sequence once at finish.
+        for (int i = 0, t = 0; i < runs; ++i) {
             SeqState& q = sqs[(size_t) sv[i]];
-            w.rseq[i] = sv[i]; w.rpos[i] = q.pos;
             q.slot_held = false;
-            q.toks.push_back(tk[i]);
-            q.ctoks.push_back(tk[i] < pk.eg_vocab ? pk.eg_map[(size_t) tk[i]] : 0);
-            pipe_sv[slot][i] = sv[i];
+            for (int j = 0; j < width; ++j, ++t) {
+                w.rseq[t] = sv[i]; w.rpos[t] = q.pos + j;
+                q.toks.push_back(tk[t]);
+                q.ctoks.push_back(tk[t] < pk.eg_vocab ? pk.eg_map[(size_t) tk[t]] : 0);
+                pipe_sv[slot][t] = sv[i];
+            }
         }
         // the Engram rows asked for now (rseq / rpos and the tokens above already in place): the cohort's own batches
         const int cols = (pk.eg_ngram - 1) * pk.eg_heads;
@@ -19190,7 +19229,7 @@ struct Model::Impl {
             abandon_seqs(w);
             // the cohort's tokens were appended but never consumed: roll them back (as step_runs does), and finish
             // the Engram reads it issued so no batch is left live writing h_eg
-            for (int i = 0; i < n; ++i) {
+            for (int i = 0; i < runs; ++i) {
                 SeqState& q = sqs[(size_t) sv[i]];
                 if ((int64_t) q.toks.size() > q.pos) q.toks.resize((size_t) q.pos);
                 if ((int64_t) q.ctoks.size() > q.pos) q.ctoks.resize((size_t) q.pos);
@@ -19237,7 +19276,7 @@ struct Model::Impl {
         if (!pipe_active) return -1;
         if (slot < 0 || slot >= kPipeSlots) return -1;
         if (pipe_state[slot] != PipeSlotState::Ready) return -1;
-        if (i < 0 || i >= pipe_n[slot]) return -1;
+        if (pipe_wp[slot].head_rows == 0 || i < 0 || i >= pipe_n[slot]) return -1;
         Dev& d = devs[(size_t) head_dev];
         cudaSetDevice(d.id);
         strata::dsv41k::SamplerParams sp;
@@ -19266,7 +19305,7 @@ struct Model::Impl {
     bool sample_multi_pipe_batch(int slot, const PipeSample* picks, int n, int* out, std::string& err) {
         if (gpu_dirty(err)) return false;
         if (!pipe_active || slot < 0 || slot >= kPipeSlots || pipe_state[slot] != PipeSlotState::Ready ||
-            !picks || !out || n < 1 || n > kWin || n != pipe_n[slot]) {
+            pipe_wp[slot].head_rows == 0 || !picks || !out || n < 1 || n > kWin || n != pipe_n[slot]) {
             err = "invalid pipe sample cohort";
             return false;
         }
@@ -19314,7 +19353,7 @@ struct Model::Impl {
         if (!gpu_reset_err_.empty()) return false;
         if (!pipe_active) return false;
         if (slot < 0 || slot >= kPipeSlots) return false;
-        if (pipe_state[slot] != PipeSlotState::Ready) return false;
+        if (pipe_state[slot] != PipeSlotState::Ready || pipe_wp[slot].head_rows == 0) return false;
         Dev& d = devs[(size_t) head_dev];
         cudaSetDevice(d.id);
         out.resize((size_t) pipe_n[slot] * g.vocab);
@@ -19749,6 +19788,10 @@ bool Model::can_pipe_multi() const { return p_->can_pipe_multi(); }
 bool Model::pipe_multi_enter(std::string& err) { return p_->pipe_multi_enter(err); }
 bool Model::step_multi_begin(int slot, int r0, const int* seqs, const int* tokens, int n, std::string& err) {
     return p_->step_multi_begin(slot, r0, seqs, tokens, n, err);
+}
+bool Model::can_prefix17() const { return p_->prefix17_width() != 0; }
+bool Model::step_prefix17_begin(int slot, int r0, const int* seqs, const int* tokens, int n, int width, std::string& err) {
+    return p_->step_prefix17_begin(slot, r0, seqs, tokens, n, width, err);
 }
 bool Model::step_multi_finish(int slot, std::string& err) { return p_->step_multi_finish(slot, err); }
 int Model::sample_multi_pipe(int slot, int i, float t, float tp, int tk, float mp, uint64_t seed, uint64_t counter) {

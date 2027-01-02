@@ -268,6 +268,11 @@ public:
     bool can_pipe_multi() const;
     bool pipe_multi_enter(std::string& err);
     bool step_multi_begin(int slot, int r0, const int* seqs, const int* tokens, int n, std::string& err);
+    /// Short MI50 slots only. Consume n runs of width known tokens in sequence-major order.
+    /// Caller keeps at least one final input token per run for ordinary decode. Reserve n*width
+    /// rows starting at r0 through finish and release. A prefix slot has no logits or samples.
+    bool can_prefix17() const;
+    bool step_prefix17_begin(int slot, int r0, const int* seqs, const int* tokens, int n, int width, std::string& err);
     bool step_multi_finish(int slot, std::string& err);
     /// sample_multi_pipe() and pipe_multi_logits() share one sampling stream and the penalty / pick buffers: call them
     /// one at a time from a single thread - never concurrently, and never re-enter before the previous call returns.

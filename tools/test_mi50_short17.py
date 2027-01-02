@@ -92,6 +92,10 @@ struct Model {
     void set_penalties(int, float, float, float) {}
     bool gpu_dirty(std::string&) const { return false; }
     bool can_pipe_multi() const { return pipe; }
+    bool can_prefix17() const {
+        const char* p = std::getenv("DS4_MI50_PREFIX17");
+        return pipe && !spec_on && p && (!std::strcmp(p,"2") || !std::strcmp(p,"4"));
+    }
     // MOCK_SPEC: the engine drafts. A window large enough that nine or ten
     // rows still have room to draft, so only the scheduler can prevent it.
     bool spec_on = std::getenv("MOCK_SPEC") != nullptr;
@@ -148,7 +152,7 @@ struct Model {
     int sample_multi(int i, float, float, int, float, uint64_t seed, uint64_t c) {
         return pick(plain.at(i), seed, c);
     }
-    struct Cohort { std::vector<int> seq, tok; bool finished = false; int first = -1; } live[4];
+    struct Cohort { std::vector<int> seq, tok; bool finished = false, prefix = false; int first = -1; } live[4];
     bool pipe_multi_enter(std::string&) {
         assert(!entered);
         entered = true;
@@ -171,6 +175,23 @@ struct Model {
         live[c].tok.assign(ts, ts+n);
         return true;
     }
+    bool step_prefix17_begin(int c, int first, const int* ss, const int* ts, int n, int width, std::string& err) {
+        assert(can_prefix17() && n >= 1 && n <= 2 && first >= 7);
+        assert(width == 1 || width == 2 || width == 4);
+        assert(width <= std::atoi(std::getenv("DS4_MI50_PREFIX17")));
+        int rows[8], ids[8];
+        for (int i=0; i<n; ++i) {
+            assert(ss[i] >= 8 && ss[i] < 10 && (!i || ss[0] != ss[1]));
+            for (int j=0; j<width; ++j) {
+                rows[i*width+j] = ss[i];
+                ids[i*width+j] = ts[i*width+j];
+            }
+        }
+        std::printf("PREFIX %d %d %d\n", first, n, width);
+        if (!step_multi_begin(c, first, rows, ids, n*width, err)) return false;
+        live[c].prefix = true;
+        return true;
+    }
     bool step_multi_finish(int c, std::string&) {
         auto& a = live[c];
         assert(entered && !a.seq.empty() && !a.finished);
@@ -179,12 +200,12 @@ struct Model {
         return true;
     }
     int sample_multi_pipe(int c, int i, float, float, int, float, uint64_t seed, uint64_t k) {
-        assert(live[c].finished);
+        assert(live[c].finished && !live[c].prefix);
         return pick(live[c].seq.at(i), seed, k);
     }
     bool sample_multi_pipe_batch(int c, const strata::ds4::Model::PipeSample* p, int n,
                                  int* out, std::string&) {
-        assert(live[c].finished && (int)live[c].seq.size() == n);
+        assert(live[c].finished && !live[c].prefix && (int)live[c].seq.size() == n);
         std::printf("BATCH %d\n", c);
         for (int i=0; i<n; ++i) out[i] = pick(live[c].seq.at(i), p[i].seed, p[i].counter);
         return true;
@@ -276,7 +297,8 @@ DRIVER = r"""
             // second: the next request of a burst, while the first compact row decodes
             if (m.mode == "second") incoming.push_back("GEN 2 rid=10 seed=10 32,33");
             else if (m.mode != "initial") incoming.push_back("GEN 2 rid=11 seed=11 32,33");
-            lines_posted += incoming.size();
+            // A second signal can arrive before this turn drains the first.
+            lines_posted = lines_taken + incoming.size();
             std::puts("POST");
         }
     };
@@ -318,9 +340,12 @@ class Short17(unittest.TestCase):
         subprocess.run([CXX, *flags, '-I', str(SOURCE), '-x', 'c++', '-', '-o', str(cls.binary)],
                        input=harness(), text=True, check=True, timeout=120)
 
-    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False, spec=False):
+    def simulate(self, *requests, mode='pipe', batch=True, cohorts='auto', rounds=32, pair=False, spec=False,
+                 width=None):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('DS4_', 'STRATA_DS4_', 'MOCK_'))}
         env['DS4_MI50_PAIR17'] = str(int(pair))
+        if width is not None:
+            env['DS4_MI50_PREFIX17'] = str(width)
         if spec:
             env['MOCK_SPEC'] = '1'
         env.update(STRATA_DS4_PROMPT_BATCH='1', STRATA_DS4_SHORT_ROUNDS=str(rounds),
@@ -393,6 +418,48 @@ class Short17(unittest.TestCase):
                     self.compact(9, ids, list(range(900, 912)))
                     if two:
                         self.compact(10, [5, 6], list(range(1000, 1004)))
+
+    def test_compact_prefix_progress(self):
+        for w in (2, 4):
+            for first, second in [(1, 0), (2, 0), (3, 0), (5, 0), (84, 0), (16, 5), (95, 92), (83, 84)]:
+                ids = list(range(20, 20 + first))
+                more = list(range(140, 140 + second))
+                requests = [gen(9, ids, 4)] + ([gen(10, more, 3)] if second else [])
+                for batch in (False, True):
+                    with self.subTest(w=w, n=first, m=second, batch=batch):
+                        self.assertEqual(self.simulate(*requests, batch=batch, pair=True, width=w), [])
+                        self.compact(9, ids, [900, 901, 902, 903])
+                        if second:
+                            self.compact(10, more, [1000, 1001, 1002])
+                        prefix = [tuple(map(int, x.split()[1:])) for x in self.lines if x.startswith("PREFIX ")]
+                        self.assertEqual(bool(prefix), first > 1)
+                        if first > w and (not second or second > w):
+                            self.assertEqual(prefix[0], (8, 2 if second else 1, w))
+
+    def test_prefix_drain_cancel_and_guards(self):
+        ids = list(range(17, 47))
+        for mode in ('stop', 'arrival', 'early', 'second', 'eos'):
+            with self.subTest(mode=mode):
+                requests = [gen(9, ids, 6)]
+                if mode in ('arrival', 'early'):
+                    requests.append(gen(10, ids, 4))
+                self.simulate(*requests, mode=mode, pair=True, width=4)
+                if mode in ('arrival', 'early'):
+                    self.compact(10, ids, [1000, 1001, 1002, 1003])
+                    self.assertEqual(self.lines.count('POST'), self.lines.count('TAKEN'))
+                self.assertEqual(self.lines.count('ENTER'), self.lines.count('LEAVE'))
+                if mode == 'stop':
+                    self.assertEqual(self.values('FEED', 8), ids[:4])
+                    self.assertEqual(self.values('T', 9), [])
+                    self.done(9, 0, len(ids), 'cancel')
+                else:
+                    self.compact(9, ids, [900, 2] if mode == 'eos' else list(range(900, 906)),
+                                 'stop' if mode == 'eos' else 'length')
+        for w, pair, spec in [(1, True, False), (8, True, False), ('04', True, False),
+                              (4, False, False), (2, True, True)]:
+            self.simulate(gen(9, ids, 4), pair=pair, spec=spec, width=w)
+            self.assertFalse(any(x.startswith('PREFIX ') for x in self.lines))
+            self.compact(9, ids, list(range(900, 904)))
 
     def test_rotate_drain_and_cancel(self):
         for mode in ('early', 'arrival', 'restart', 'stop', 'eos'):

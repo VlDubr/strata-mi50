@@ -220,7 +220,7 @@ class GuestMemory(unittest.TestCase):
 
     def test_entry_points(self):
         for guard in ("pos + T > seq_capacity(sq_bound)", "seq_pos(sv[i]) + lens[i] > seq_capacity(sv[i])",
-                      "sqs[(size_t) sv[i]].pos + 1 > seq_capacity(sv[i])",
+                      "q.pos > seq_capacity(sv[i]) - width - (prefix ? 1 : 0)",
                       "s >= seq_count() || !ids[i]", "short_seq(sq_bound) ||"):
             self.assertIn(guard, MODEL)
         for method in ("feed_mark", "feed_marks", "slot_save", "slot_load", "restore", "checkpoint", "mark", "pin"):

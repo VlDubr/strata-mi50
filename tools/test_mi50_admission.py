@@ -93,6 +93,7 @@ struct Model {
     int short_seq_count() const { return 0; }
     int short_seq_capacity() const { return 0; }
     bool can_pipe_multi() const { return false; }
+    bool can_prefix17() const { return false; }
     bool reset_short_seq(int, std::string&) { std::abort(); }
     int vocab() const { return 129280; }
     int seq_bound() const { return slot; }
