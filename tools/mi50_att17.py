@@ -4,6 +4,7 @@
 Usage:
   python3 tools/mi50_att17.py --emit build/att17.cu
   python3 tools/mi50_att17.py --emit build/att17.cu --large --sweep
+  python3 tools/mi50_att17.py --emit build/att17next.cu --next
   hipcc -O3 -std=c++17 --offload-arch=gfx906 -x hip \\
       -DSTRATA_USE_HIP=1 -DSTRATA_EXPERIMENTAL_GFX906=1 \\
       -Iengine/include/strata/hip_compat -Iengine/include \\
@@ -36,7 +37,9 @@ def function_body(text, start):
     return text[a:text.index("\n}", a) + 2] + "\n"
 
 
-def source(large=False, sweep=False):
+def source(large=False, sweep=False, next_mode=False):
+    if next_mode:
+        large = True
     kernels = (SRC / "ds4_kernels.cu").read_text(encoding="utf-8")
     header = (SRC / "ds4_kernels.cuh").read_text(encoding="utf-8")
     numbers = (SRC / "ds4_numerics.cuh").read_text(encoding="utf-8")
@@ -63,6 +66,7 @@ def source(large=False, sweep=False):
         + part(kernels, "static void mi50_prompt_attn_launch(", "\n#endif")
         + "\n"
         + part(kernels, "static void mi50_prompt_attn17_launch(", "\n#endif")
+        + f"\n#define CHECK_NEXT {int(next_mode)}"
         + f"\n#define LARGE_SLAB {1 if large else 0}\n#define SWEEP_VARIANTS {1 if sweep else 0}\n"
         + RUN
     )
@@ -90,17 +94,17 @@ RUN = r"""
     fprintf(stderr,"%s %s\n",#expr,hipGetErrorString(e)); exit(1); } } while(0)
 
 constexpr int D = 512, H = 64, B = LARGE_SLAB ? 768 : 256, W = 128, Cap = 512, Pad = 32;
-constexpr int MaxChunk = 3072, K = LARGE_SLAB ? 16384 : 65536, ExtraCap = 640;
+constexpr int MaxChunk = 3072, K = CHECK_NEXT ? 262144 : LARGE_SLAB ? 16384 : 65536, ExtraCap = 640;
 
 struct Data {
     float q[B * H * D], sink[H];
     uint16_t w[(W + MaxChunk + B) * D];
     uint8_t packed[K * kv_row_bytes(kKvFp4, D)];
     int sel[MaxChunk * Cap];
-    uint16_t kv[kWin * ExtraCap * D];
+    uint16_t before_kv[Pad], kv[kWin * ExtraCap * D], after_kv[Pad];
     float y[Pad + B * H * D + Pad];
 };
-static_assert(sizeof(Data) < (LARGE_SLAB ? 232 : 160) * 1024 * 1024);
+static_assert(sizeof(Data) < (CHECK_NEXT ? 290 : LARGE_SLAB ? 232 : 160) * 1024 * 1024);
 
 template<int ModeKind>
 void launch_prod(Data* d, AttnRows ar, int T, int first, int cap) {
@@ -116,7 +120,7 @@ void launch_prod(Data* d, AttnRows ar, int T, int first, int cap) {
                                 Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch);
     } else {
         mi50_prompt_attn17_launch(d->q, d->w, ar.R ? d->packed : nullptr, ar.R ? ids : nullptr,
-                                  Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch);
+                                  Cap, ar, d->sink, T, scale, d->y + Pad, nullptr, &scratch, ModeKind == 3);
     }
 }
 
@@ -163,7 +167,8 @@ int main(int argc, char** argv) {
     OK(hipSetDevice(id));
     hipDeviceProp_t prop{};
     OK(hipGetDeviceProperties(&prop, id));
-    if (strncmp(prop.gcnArchName, "gfx906", 6) || prop.warpSize != 64) {
+    if (strncmp(prop.gcnArchName, "gfx906", 6) ||
+        (prop.gcnArchName[6] && prop.gcnArchName[6] != ':') || prop.warpSize != 64) {
         fprintf(stderr, "expected gfx906 wave64, got %s wave%d\n", prop.gcnArchName, prop.warpSize);
         return 1;
     }
@@ -187,8 +192,13 @@ int main(int argc, char** argv) {
     std::vector<float> ref(sizeof(h->y) / 4), got(ref.size());
     std::vector<Trial> trials = {
         {"packed8", launch_prod<0>, {}},
+#if CHECK_NEXT
+        {"att17_1", launch_prod<2>, {}},
+        {"att17_2", launch_prod<3>, {}},
+#else
         {"att14",   launch_prod<1>, {}},
         {"att17",   launch_prod<2>, {}},
+#endif
     };
 #if SWEEP_VARIANTS
     trials.push_back({"g8_t512_b2_s16", launch_cfg<8, 512, 2, 8, 16>, {}});
@@ -205,6 +215,24 @@ int main(int argc, char** argv) {
 
     struct Shape { int p0, t0, T, R, cap; bool measure; };
     const Shape shapes[] = {
+#if CHECK_NEXT
+        // Call the launchers directly even on partial inputs. Production's
+        // outer gate keeps these on the previous path (tested separately).
+        {0, 0, 17, 2, 512, false},
+        {126, 0, 31, 0, 512, false},
+        {127, 0, 31, 0, 512, false},
+        {510, 0, 17, 1, 512, false},
+        {511, 0, 17, 1, 512, false},
+        {1022, 0, 31, 2, 512, false},
+        {1023, 0, 31, 2, 512, false},
+        {1016, 7, 16, 2, 512, false},
+        {1016, 7, 17, 2, 512, false},
+        {8192, 0, 33, 1, 640, false},
+        {0, 0, 768, 1, 512, false},
+        {131072, 0, 768, 1, 512, true},
+        {258968, 0, 768, 2, 512, true},
+        {258968, 2304, 753, 2, 512, true},
+#else
         // Guarded correctness & transition boundary cases (checked against independent packed8)
         {0, 0, 1, 1, 512, false},
         {0, 0, 15, 2, 512, false},
@@ -238,6 +266,7 @@ int main(int argc, char** argv) {
         {196608, 0, 3047, 2, 512, true},
         {258968, 0, 3072, 2, 512, true},
         {131072, 0, 3072, 0, 512, true},
+#endif
     };
 
     for (auto shape : shapes) {
@@ -259,12 +288,26 @@ int main(int argc, char** argv) {
             const int n = std::min(T - first, B);
             for (auto& c : trials) {
                 OK(hipMemset(d->y, 0xa5, sizeof(h->y)));
+                // NaN in the active range catches a missing write even if
+                // both candidates and the reference skipped the same word.
+                OK(hipMemset(d->y + Pad, 0xff, (size_t)n * H * D * sizeof(float)));
                 OK(hipMemset(d->kv, 0xff, sizeof(h->kv)));
+                OK(hipMemset(d->before_kv, 0xa5, sizeof(h->before_kv)));
+                uint16_t* end_kv = cap == ExtraCap ? d->after_kv : d->kv + (size_t) kWin * cap * D;
+                OK(hipMemset(end_kv, 0xa5, sizeof(h->after_kv)));
                 c.f(d, ar, n, first, cap);
                 OK(hipGetLastError());
-                OK(hipMemcpy(got.data(), d->y, sizeof(h->y), hipMemcpyDeviceToHost));
-                if (&c == trials.data()) ref = got;
-                for (int i = 0; i < (int) ref.size(); ++i) {
+                uint16_t guards[2 * Pad];
+                OK(hipMemcpy(guards, d->before_kv, sizeof(h->before_kv), hipMemcpyDeviceToHost));
+                OK(hipMemcpy(guards + Pad, end_kv, sizeof(h->after_kv), hipMemcpyDeviceToHost));
+                for (uint16_t v : guards) if (v != 0xa5a5u) {
+                    printf("scratch overwrite %s T=%d R=%d cap=%d\n", c.name, n, R, cap);
+                    return 2;
+                }
+                const int words = CHECK_NEXT ? 2 * Pad + n * H * D : (int)ref.size();
+                OK(hipMemcpy(got.data(), d->y, words * sizeof(float), hipMemcpyDeviceToHost));
+                if (&c == trials.data()) std::copy_n(got.begin(), words, ref.begin());
+                for (int i = 0; i < words; ++i) {
                     const bool guard = i < Pad || i >= Pad + n * H * D;
                     uint32_t bits;
                     memcpy(&bits, &got[i], 4);
@@ -279,7 +322,7 @@ int main(int argc, char** argv) {
         }
         if (!measure) continue;
 
-        // Time att14 (index 1) vs att17 (index 2+) in rotated order; packed8 is correctness-only.
+        // Rotate the timed variants. packed8 is correctness-only.
         const int start_idx = 1;
         const int count = (int) trials.size() - start_idx;
         for (int j = start_idx; j < (int) trials.size(); ++j) trials[j].us.clear();
@@ -328,6 +371,7 @@ def host_test_source():
         + header[header.index("struct AttnScratch {"):header.index("void sparse_attn(")]
         + "namespace mi50_att14 {\n" + function_body(inc14, "inline int rows(") + "}\n"
         + "namespace mi50_att17 {\n" + function_body(att17, "inline int batch_step(") + "}\n"
+        + function_body(kernels, "static int mi50_attn17_mode(")
         + function_body(kernels, "static bool mi50_prompt_attention17(")
         + HOST_MOCK
         + function_body(kernels, "static void mi50_prompt_attn17_launch(")
@@ -360,11 +404,12 @@ static int cdiv(int x, int y) { return (x + y - 1) / y; }
 struct dim3 { int x, y; dim3(int x_, int y_) : x(x_), y(y_) {} };
 #define strata_ds4_launch(kernel, grid, block, sh, s, ...) kernel(grid, block, sh, s, __VA_ARGS__)
 
-constexpr int MaxT = 3072, HQ = 64 * 512;
-static float g_q[1], g_out[1], g_sink[64];
-static uint16_t g_win[1], g_storage;
+static_assert(kAttnScratchT == kWin);
+constexpr int HQ = 64 * 512;
+static float g_q[768 * HQ], g_out[768 * HQ], g_sink[64];
+static uint16_t g_win[1537 * 512], g_storage;
 static uint8_t g_ckv;
-static int g_ids[1];
+static int g_ids[768 * 512];
 static int g_first, g_cap, g_step, g_T;
 static bool g_unpacked;
 static AttnRows g_input;
@@ -380,7 +425,7 @@ static void unpack_sel_kernel(dim3 grid, int block, int sh, int stream, const ui
 }
 
 namespace mi50_att17 {
-template<int Mode, int G, int Threads, int BK, int PvGroup>
+template<int Mode, int G, int Threads, int BK, int PvGroup, bool Fast = false>
 static void prompt(dim3 grid, int block, int sh, int stream, const float* query, const uint16_t* window,
                    const uint16_t* kv, int pitch, AttnRows part, const float* bias, float scale, float* dst) {
     const int n = std::min(g_T - g_first, g_step);
@@ -391,7 +436,8 @@ static void prompt(dim3 grid, int block, int sh, int stream, const float* query,
         (end0 >= 128 && g_input.R && end0 / g_input.R >= 512 && g_cap == 512) ? 2 :
         (end0 >= 128 && most_sel == 0) ? 1 : 0;
     assert(Mode == expected_mode);
-    assert(G == 4 && Threads == 256 && BK == 2 && PvGroup == 4);
+    assert(Fast == (mi50_attn17_mode() == 2 && expected_mode == 2));
+    assert(G == 4 && Threads == 256 && BK == 2 && PvGroup == (Fast ? 8 : 4));
     assert(block == 256 && sh == 0 && stream == 7);
     assert(grid.x == 16 && grid.y == n);
     assert(window == g_win + (Mode != 0 ? (size_t) (g_input.t0 + g_first + 1) * 512 : 0));
@@ -567,8 +613,9 @@ static void verify_numerical_order() {
     }
 }
 
-int main(int argc, char**) {
+int main(int argc, char** argv) {
     const bool enabled = argc == 2;
+    assert(mi50_attn17_mode() == (enabled ? std::atoi(argv[1]) : 0));
     uint16_t data{};
     int idx{};
     AttnScratch scratch{&data, 16, 512};
@@ -622,7 +669,7 @@ int main(int argc, char**) {
     for (int sm : {60, 64})
     for (int T : {16, 17, 30, 31, 32, 79, 753, 768})
     for (int ratio : {0, 1, 2})
-    for (int pos : {0, 120, 495, 511, 1007, 1023, 131072, 258968})
+    for (int pos : {0, 120, 126, 127, 495, 510, 511, 1007, 1022, 1023, 131072, 258968})
     for (int start : {0, 7, 768})
     for (int pitch : {512, 640}) {
         g_sm = sm; g_T = T; g_cap = pitch;
@@ -631,7 +678,7 @@ int main(int argc, char**) {
         g_first = 0; g_unpacked = false;
         AttnScratch scr{&g_storage, kWin, pitch};
         mi50_prompt_attn17_launch(g_q, g_win, ratio ? &g_ckv : nullptr, ratio ? g_ids : nullptr, 512,
-                                  g_input, g_sink, T, 0.5f, g_out, 7, &scr);
+                                  g_input, g_sink, T, 0.5f, g_out, 7, &scr, mi50_attn17_mode() == 2);
         assert(!g_unpacked && g_first == T);
     }
 
@@ -695,9 +742,9 @@ def run_host_test():
                 encoding="utf-8",
             )
             subprocess.run(["cmd.exe", "/c", str(bat)], cwd=tmp, check=True)
-        for mode in ("", "0", "2", "10", "1"):
+        for mode in ("", "0", "3", "10", "02", "2 ", "1", "2"):
             env = dict(os.environ, DS4_MI50_ATTN17=mode)
-            args = [str(exe_path), "enabled"] if mode == "1" else [str(exe_path)]
+            args = [str(exe_path), mode] if mode in ("1", "2") else [str(exe_path)]
             res = subprocess.run(args, env=env, check=True, capture_output=True, text=True)
             print(f"[DS4_MI50_ATTN17={mode!r}] {res.stdout.strip()}")
     print("mi50_att17 host-test PASS (att14 emitter intact, dispatch guards + CU stepping + bit-exact order verified)")
@@ -708,12 +755,15 @@ if __name__ == "__main__":
     parser.add_argument("--emit", type=Path, help="write standalone HIP parity + microbenchmark source")
     parser.add_argument("--large", action="store_true", help="use full 768-row slab (requires ~232 MiB free)")
     parser.add_argument("--sweep", action="store_true", help="also benchmark G/Threads/BK/Step variants")
+    parser.add_argument("--next", action="store_true", help="compare att17=1 vs =2 on 768-row slabs with packed8 parity")
     parser.add_argument("--host-test", action="store_true", help="run host C++ dispatch and bit-exact order tests")
     args = parser.parse_args()
     if not args.emit and not args.host_test:
         parser.error("specify --emit FILE.cu and/or --host-test")
+    if args.next and args.sweep:
+        parser.error("--next and --sweep are separate benchmarks")
     if args.emit:
         args.emit.parent.mkdir(parents=True, exist_ok=True)
-        args.emit.write_text(source(large=args.large, sweep=args.sweep), encoding="utf-8")
+        args.emit.write_text(source(large=args.large, sweep=args.sweep, next_mode=args.next), encoding="utf-8")
     if args.host_test:
         run_host_test()

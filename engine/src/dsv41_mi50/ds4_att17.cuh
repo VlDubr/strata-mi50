@@ -6,7 +6,31 @@
 // executes in the exact reference order of sparse_attn_packed_kernel / att14.
 namespace mi50_att17 {
 
-template<int Mode, int G = 4, int Threads = 256, int BK = 2, int PvGroup = 4>
+// Only lane 0 publishes each QK dot. After XOR 16 it needs lanes 0..7
+// paired with 8..15, then lanes 0..3 paired with 4..7. The two gfx906
+// row rotations produce exactly these operands, in the same order. Their
+// other lanes are dead. Never use this for an all-lane result.
+__device__ __forceinline__ float dot_lane0(float v) {
+#if defined(__gfx906__)
+    v += hc_xor<16, true>(v);
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x128, 15, 15, false));
+    v += __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(v), 0x12c, 15, 15, false));
+    v += hc_xor<2, true>(v);
+    return v + hc_xor<1, true>(v);
+#else
+    return mi50_att13::sum(v);
+#endif
+}
+
+__device__ __forceinline__ float max32(float v) {
+    v = fmaxf(v, hc_xor<16, true>(v));
+    v = fmaxf(v, hc_xor<8, true>(v));
+    v = fmaxf(v, hc_xor<4, true>(v));
+    v = fmaxf(v, hc_xor<2, true>(v));
+    return fmaxf(v, hc_xor<1, true>(v));
+}
+
+template<int Mode, int G = 4, int Threads = 256, int BK = 2, int PvGroup = 4, bool Fast = false>
 __global__ void __launch_bounds__(Threads) prompt(
         const float* __restrict__ q, const uint16_t* __restrict__ window,
         const uint16_t* __restrict__ selected, int stride, AttnRows ar,
@@ -16,6 +40,7 @@ __global__ void __launch_bounds__(Threads) prompt(
     constexpr int V = D / Threads;
     constexpr int HeadsPerPass = Threads / 128;
     static_assert(Mode == 0 || Mode == 1 || Mode == 2);
+    static_assert(!Fast || (Mode == 2 && G == 4 && Threads == 256 && BK == 2 && PvGroup == 8));
     static_assert(H % G == 0 && G >= 4 && (G % 4 == 0));
     static_assert(Threads == 256 || Threads == 512);
     static_assert(G <= W && G % HeadsPerPass == 0);
@@ -114,7 +139,7 @@ __global__ void __launch_bounds__(Threads) prompt(
                     if (complete || pos < nt) {
 #pragma unroll
                         for (int h = 0; h < G; ++h) {
-                            const float v = mi50_att13::sum(dot[h][k]);
+                            const float v = Fast ? dot_lane0(dot[h][k]) : mi50_att13::sum(dot[h][k]);
                             if (lane == 0) scores[h][pos] = v * scale;
                         }
                     }
@@ -125,7 +150,8 @@ __global__ void __launch_bounds__(Threads) prompt(
             if (wp < G) {
                 const float s0 = lane < nt ? scores[wp][lane] : -INFINITY;
                 const float s1 = lane + 32 < nt ? scores[wp][lane + 32] : -INFINITY;
-                const float m = fmaxf(peak, warp_max(fmaxf(s0, s1)));
+                const float local = fmaxf(s0, s1);
+                const float m = fmaxf(peak, Fast ? max32(local) : warp_max(local));
                 const float a = expf(s0 - m), b = expf(s1 - m);
                 prob[lane][wp] = a;
                 prob[lane + 32][wp] = b;
