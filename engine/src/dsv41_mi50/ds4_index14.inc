@@ -75,10 +75,15 @@ __global__ void __launch_bounds__(256) score_tile(const float* __restrict__ q, c
     out[t * out_stride + i] = valid ? sum : -INFINITY;
 }
 
+// The front-loaded pass inspects 11+11+10 bits of the same ordinal.
+// Loop positions remain 22, 11, 0 so the regular Wide path stays unchanged.
+__device__ __forceinline__ int decix17_shift(int pos) { return pos ? pos - 1 : 0; }
+__device__ __forceinline__ unsigned decix17_mask(int pos) { return pos ? 2047u : 1023u; }
+
 // Each logical warp covers 256 bins in descending groups of eight.
 // Its inclusive scan identifies the single group containing the kth
 // key. Only that lane needs to inspect its eight private bins again.
-template<int Strip, int Full, int Span = 0, bool Merge = false, bool Wide = false>
+template<int Strip, int Full, int Span = 0, bool Merge = false, bool Wide = false, bool Front = false>
 __device__ __forceinline__ void select(const float* __restrict__ scores, long long stride, Rows r,
         const int* __restrict__ cand, int cand_stride, int blk, int* __restrict__ out, int out_stride,
         float* tmp, int pitch) {
@@ -91,6 +96,7 @@ __device__ __forceinline__ void select(const float* __restrict__ scores, long lo
     __shared__ unsigned groups[Wide ? 256 : 1];
     __shared__ uint32_t prefix_s;
     __shared__ int remaining_s;
+    __shared__ int singleton_s;
     const int tid = threadIdx.x, t = Span ? blockIdx.y : blockIdx.x, lane = tid & 31, wid = tid / 32;
     int n, k;
     rows_at(r, t, n, k);
@@ -129,13 +135,34 @@ __device__ __forceinline__ void select(const float* __restrict__ scores, long lo
         }
         return;
     }
+    // 8 partitions of 4096 or 16 of 8192, k<=512. The merge
+    // also fits in one strip, even when both rows use all partitions.
+    static_assert(!Front || (Wide && (Span == 4096 || Span == 8192) &&
+                             Full == Strip && NT * Strip == Span));
+    unsigned keys[Front ? Full : 1];
+    if constexpr (Front) {
+#pragma unroll
+        for (int j = 0; j < Full; ++j) {
+            const int i = tid + j * NT;
+            keys[j] = i < n ? ord_key(vals[i]) : 0u;
+        }
+    }
     unsigned mask = 0, prefix = 0;
     int remaining = k;
 #pragma unroll 1
-    for (int shift = Wide ? 22 : 24; shift >= 0; shift -= Step) {
+    for (int pos = Wide ? 22 : 24; pos >= 0; pos -= Step) {
+        const int shift = Front ? decix17_shift(pos) : pos;
+        const unsigned digits = Front ? decix17_mask(pos) : Mask;
         for (int b = tid; b < Bins; b += NT) hist[b] = 0u;
         __syncthreads();
-        for (int start = tid; start < n; start += NT * Full) {
+        if constexpr (Front) {
+#pragma unroll
+            for (int j = 0; j < Full; ++j) {
+                const unsigned v = keys[j];
+                if (tid + j * NT < n && (v & mask) == prefix)
+                    atomicAdd(&hist[(v >> shift) & digits], 1u);
+            }
+        } else for (int start = tid; start < n; start += NT * Full) {
 #pragma unroll
             for (int j = 0; j < Full; ++j) {
                 const int i = start + j * NT;
@@ -189,12 +216,18 @@ __device__ __forceinline__ void select(const float* __restrict__ scores, long lo
                 }
                 prefix_s = prefix | ((unsigned) digit << shift);
                 remaining_s = rank;
+                if constexpr (Front) singleton_s = hist[digit] == 1;
             }
         }
         __syncthreads();
-        mask |= Mask << shift;
+        mask |= digits << shift;
         prefix = prefix_s;
         remaining = remaining_s;
+        // A singleton prefix fixes the kth item. Masking the cached
+        // ordinals below gives exactly one tie, with unchanged order.
+        if constexpr (Front) {
+            if (singleton_s) break;
+        }
     }
     // Preserve the original two lists: strictly greater values in
     // position order, then the earliest remaining ties in that order.
@@ -209,7 +242,7 @@ __device__ __forceinline__ void select(const float* __restrict__ scores, long lo
 #pragma unroll
         for (int a = 0; a < Strip; ++a) {
             const int i = start + tid + a * NT;
-            const unsigned u = i < n ? ord_key(vals[i]) : 0u;
+            const unsigned u = Front ? (keys[a] & mask) : (i < n ? ord_key(vals[i]) : 0u);
             bg[a] = __ballot_sync(0xffffffffu, i < n && u > prefix);
             be[a] = __ballot_sync(0xffffffffu, i < n && u == prefix);
             if (!lane) counts[a][wid] = __popc(bg[a]) | ((unsigned) __popc(be[a]) << 16);
@@ -282,9 +315,9 @@ __global__ void __launch_bounds__(1024, 8) pick_wide(const float* vals, long lon
     select<2, 2, 0, false, true>(vals, stride, r, cand, cand_stride, blk, out, out_stride, nullptr, 0);
 }
 
-template<int Span, bool Merge, int Strip, bool Wide = false>
+template<int Span, bool Merge, int Strip, bool Wide = false, bool Front = false>
 __global__ void __launch_bounds__(1024) partition(const float* vals, long long stride, Rows r,
         const int* cand, int cand_stride, int blk, int* out, int out_stride, float* tmp, int pitch) {
-    select<Strip, Strip, Span, Merge, Wide>(vals, stride, r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
+    select<Strip, Strip, Span, Merge, Wide, Front>(vals, stride, r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
 }
 }  // namespace mi50_index14

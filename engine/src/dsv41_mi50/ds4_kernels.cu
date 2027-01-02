@@ -3258,14 +3258,14 @@ static int mi50_long_span(const float* vals, long long stride, int T, const Rows
     return mi50_wave64() ? span : 0;
 }
 
-template<int Span, int First, int Last, bool Wide = false>
+template<int Span, int First, int Last, bool Wide = false, bool Front = false>
 static void mi50_partition_topk(const float* vals, long long stride, int T, const Rows& r, const int* cand,
                                 int cand_stride, int blk, int* out, int out_stride, float* tmp, cudaStream_t s) {
     const int parts = cdiv(T == 1 ? r.n[0] : std::max(r.n[0], r.n[1]), Span);
     const int pitch = parts * 512;
-    strata_ds4_launch((mi50_index14::partition<Span, false, First, Wide>), dim3(parts, T), 1024, 0, s, vals, stride,
+    strata_ds4_launch((mi50_index14::partition<Span, false, First, Wide, Front>), dim3(parts, T), 1024, 0, s, vals, stride,
                       r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
-    strata_ds4_launch((mi50_index14::partition<Span, true, Last, Wide>), dim3(1, T), 1024, 0, s, vals, stride,
+    strata_ds4_launch((mi50_index14::partition<Span, true, Last, Wide, Front>), dim3(1, T), 1024, 0, s, vals, stride,
                       r, cand, cand_stride, blk, out, out_stride, tmp, pitch);
 }
 #endif
@@ -3275,6 +3275,16 @@ void decode_topk(const float* vals, long long stride, int T, const Rows& r, cons
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     const int span = mi50_long_span(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, words);
     if (span && mi50_index15_enabled()) {
+        // mi50_long_span checked gfx906 wave64, T<=2, k<=512, all
+        // pointers, pitches, and the complete two-pass scratch footprint.
+        static const bool decix17 = [] {
+            const char* v = std::getenv("DS4_MI50_DECIX17");
+            return v && !std::strcmp(v, "1");
+        }();
+        if (decix17 && span == 4096)
+            return mi50_partition_topk<4096, 4, 4, true, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
+        if (decix17 && span == 8192)
+            return mi50_partition_topk<8192, 8, 8, true, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
         switch (span) {
         case 4096: return mi50_partition_topk<4096, 4, 4, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
         case 8192: return mi50_partition_topk<8192, 8, 4, true>(vals, stride, T, r, cand, cand_stride, blk, out, out_stride, tmp, s);
