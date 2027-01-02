@@ -20,10 +20,11 @@ struct Fat17Gemm {
     rocblas_handle handle = nullptr;
     hipStream_t stream = nullptr;
     unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
-    bool enabled = false, dense = false;
+    bool enabled = false, dense = false, extended = false;
 
     void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
-        if (!mode || std::strcmp(mode, "1") || dim != 5120 || ff != 2304 || handle) return;
+        const bool extra = mode && !std::strcmp(mode, "2");
+        if (!mode || (!extra && std::strcmp(mode, "1")) || dim != 5120 || ff != 2304 || handle) return;
         hipDeviceProp_t prop{};
         char version[128]{};
         if (hipGetDeviceProperties(&prop, device) != hipSuccess ||
@@ -40,15 +41,17 @@ struct Fat17Gemm {
         stream = s;
         handle = h;
         enabled = true;
+        extended = extra;
         dense = query && !std::strcmp(query, "1");
     }
 
-    static int solution(int m, int n, int k) {
+    static int solution(int m, int n, int k, bool extra = false) {
         // On this build the default reduction changes at 482, even though
         // the next power of two is 512. The 482..511 outputs differ.
         if (m == 5120 && k == 2304 && n >= 24 && n <= 481) return -605559675;
         if (m == 4608 && k == 5120) {
-            if (n >= 24 && n <= 48) return -605559662;
+            // FAT17=2 adds only the 49..64 gate/up rows checked by mi50_fat17gu.py.
+            if (n >= 24 && n <= (extra ? 64 : 48)) return -605559662;
             if (n == 1024) return -605559681;
         }
         return 0;
@@ -74,7 +77,7 @@ private:
 
 public:
     bool run(hipStream_t s, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y) {
-        if (!enabled || stream != s || !product(solution(m,n,k), m,n,k, w,x,y, m)) return false;
+        if (!enabled || stream != s || !product(solution(m,n,k,extended), m,n,k, w,x,y, m)) return false;
         if (m == 4608) ++gate;
         else ++down;
         return true;
@@ -103,6 +106,7 @@ public:
         handle = nullptr;
         enabled = false;
         dense = false;
+        extended = false;
     }
 #else
     template<class S> void prepare(int, S, int, int, const char*, const char* = nullptr) {}

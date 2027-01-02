@@ -156,9 +156,9 @@ static Chunk c;
 TEST = r"""
 void prepare(Fat17Gemm& g) { g.prepare(3, &stream1, D, FF, "1"); }
 
-void reject_setup() {
+void reject_setup(const char* mode) {
     Fat17Gemm g;
-    prepare(g);
+    g.prepare(3, &stream1, D, FF, mode);
     assert(!mock.live && !g.enabled && !g.handle);
     assert(!g.run(&stream1, D, 25, FF, c.fat_w, c.h16, c.y));
     g.report(3);
@@ -166,35 +166,36 @@ void reject_setup() {
     assert(mock.launches == 0);
 }
 
-void setup_tests() {
+void setup_tests(const char* mode) {
+    mock = Mock{};
     Fat17Gemm g;
     g.prepare(3, &stream1, D, FF, nullptr);
-    for (auto mode : {"", "0", "true", "01", "1 ", "11"}) g.prepare(3, &stream1, D, FF, mode);
-    g.prepare(3, &stream1, D+1, FF, "1");
-    g.prepare(3, &stream1, D, FF-1, "1");
+    for (auto mode : {"", "0", "true", "01", "1 ", "11", "02", "2 ", "20", "3"}) g.prepare(3, &stream1, D, FF, mode);
+    g.prepare(3, &stream1, D+1, FF, mode);
+    g.prepare(3, &stream1, D, FF-1, mode);
     assert(!g.enabled && !mock.probes && !mock.creates);
     for (auto arch : {"", "gfx90", "gfx9060", "gfx906+", "gfx908", "gfx1100"}) {
         mock = Mock{};
         mock.arch = arch;
-        reject_setup();
+        reject_setup(mode);
         assert(mock.probes == 1 && !mock.versions && !mock.creates);
     }
     for (auto lib : {"", "5.6.0", "5.6.0.8d1ae90eff", "5.6.0.8d1ae90eff8", "5.6.0.8d1ae90eff7+"}) {
         mock = Mock{};
         mock.library = lib;
-        reject_setup();
+        reject_setup(mode);
         assert(mock.versions == 1 && !mock.creates);
     }
     for (auto fail : {props, version, create, null_handle, bind}) {
         mock = Mock{};
         mock.fail = fail;
-        reject_setup();
+        reject_setup(mode);
         assert(mock.creates == (fail == create || fail == null_handle || fail == bind));
         assert(mock.binds == (fail == bind) && mock.destroys == (fail == bind));
     }
 }
 
-void dense_query() {
+void dense_query(const char* mode) {
     mock = Mock{};
     mock.arch = "gfx906";
     Fat17Gemm g;
@@ -202,11 +203,11 @@ void dense_query() {
         return g.query(&stream1,32768,off,m,n,k,ldx,ldy,beta,c.fat_w,c.fat_x,c.y);
     };
     for (auto v : {"", "0", "11", " 1", "2"}) {
-        g.prepare(3,&stream1,D,FF,"1",v);
+        g.prepare(3,&stream1,D,FF,mode,v);
         assert(!query(0));
         g.release();
     }
-    g.prepare(3,&stream1,D,FF,"1","1");
+    g.prepare(3,&stream1,D,FF,mode,"1");
     want = {6528,768,1280,-605559663,c.fat_w,c.fat_x,c.y};
     for (int off : {-6528, 1, 128, 32640, INT_MIN, INT_MAX}) assert(!query(off));
     assert(!query(32640,128));
@@ -226,12 +227,13 @@ void dense_query() {
     g.release();
     assert(!g.dense && !query(0));
 }
-void rows() {
+void rows(bool extra) {
     mock = Mock{};
     mock.arch = "gfx906";
     Fat17Gemm g;
-    prepare(g);
-    g.prepare(3, &stream2, D, FF, "1");
+    g.prepare(3, &stream1, D, FF, extra ? "2" : "1");
+    g.prepare(3, &stream2, D, FF, extra ? "1" : "2");
+    assert(!g.dense && g.extended == extra);
     assert(mock.creates == 1 && mock.binds == 1 && mock.probes == 1);
     auto check = [&](int m, int n, int k, int id) {
         want = {m,n,k,id,c.fat_w,c.fat_x,c.fat_gu};
@@ -241,14 +243,18 @@ void rows() {
     };
     for (int n = -1; n <= 2048; ++n) {
         check(D,n,FF, n >= 24 && n <= 481 ? -605559675 : 0);
-        check(2*FF,n,D, n >= 24 && n <= 48 ? -605559662 : n == 1024 ? -605559681 : 0);
+        check(2*FF,n,D, n >= 24 && n <= (extra ? 64 : 48) ? -605559662 : n == 1024 ? -605559681 : 0);
     }
     for (int n : {INT_MIN, INT_MAX}) { check(D,n,FF,0); check(2*FF,n,D,0); }
     check(D+1,24,FF,0);
     check(D,24,FF+1,0);
     check(2*FF-1,24,D,0);
     check(2*FF,24,D-1,0);
-    assert(g.gate == 26 && g.down == 458 && !g.refused);
+    check(2*FF-1,49,D,0);
+    check(2*FF,64,D+1,0);
+    assert(g.gate == (extra ? 42u : 26u) && g.down == 458 && !g.refused);
+    assert(!g.run(&stream2,2*FF,49,D,c.fat_w,c.fat_x,c.fat_gu));
+    assert(!g.run(&stream1,2*FF,64,D,c.fat_w,c.fat_x+1,c.fat_gu));
     const int before = mock.launches;
     assert(!g.run(&stream2,D,24,FF,c.fat_w,c.h16,c.y));
     for (int i=1; i<8; ++i) {
@@ -263,7 +269,10 @@ void rows() {
     g.release();
     g.report(3);
     check(D,24,FF,0);
-    assert(mock.destroys == 1 && !mock.live);
+    assert(mock.destroys == 1 && !mock.live && !g.extended);
+    prepare(g);
+    check(2*FF,49,D,0);
+    g.release();
 }
 
 void callers(bool gate) {
@@ -296,9 +305,12 @@ void callers(bool gate) {
     assert(mock.destroys == 1 && !mock.live);
 }
 int main() {
-    setup_tests();
-    dense_query();
-    rows();
+    for (auto mode : {"1", "2"}) {
+        setup_tests(mode);
+        dense_query(mode);
+    }
+    rows(false);
+    rows(true);
     callers(true);
     callers(false);
 }
@@ -340,6 +352,7 @@ class Fat17Dispatch(unittest.TestCase):
         stderr = self.compile_run(CALLERS + "\n".join(methods) + TEST, ROCBLAS, FLAGS)
         self.assertEqual(stderr.splitlines(), [
             "ds4 fat_blas17 gpu=3 gate=26 down=459 refused=0",
+            "ds4 fat_blas17 gpu=3 gate=42 down=459 refused=0",
             "ds4 fat_blas17 gpu=3 gate=2 down=0 refused=1",
             "ds4 fat_blas17 gpu=3 gate=0 down=1 refused=1",
         ])
