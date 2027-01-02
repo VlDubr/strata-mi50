@@ -29,15 +29,24 @@ def groups(changed, drift=False):
     return result
 
 
-def counters(reserve, moved):
+def counters(reserve, moved, budgets=None, caps_mib=None, experts=None):
     lines = []
     gpu_bytes = 0
     for g in range(4):
-        value = 30000000000 - 11151360*moved
-        budget = value + 1000
+        cap = caps_mib[g]*p.MIB if caps_mib is not None else None
+        if budgets is None:
+            value = 30000000000 - 11151360*moved
+            budget = value + 1000
+        else:
+            budget = budgets[g]
+            effective = min(budget, cap) if cap is not None else budget
+            value = experts[g] if experts is not None else effective - 1000
         gpu_bytes += value
         lines.append(f"ds4 mem17 phase=place gpu={g} free={budget + reserve*p.MIB} total=34342961152 "
                      f"reserve={reserve*p.MIB} budget={budget}")
+        if cap is not None:
+            effective = min(budget, cap)
+            lines.append(f"ds4 placecap17 group={g} gpu={g} available={budget} cap={cap} effective={effective}")
         lines.append(f"ds4 mem17 phase=ready gpu={g} layers=10 resident={2640-moved} cpu={1200+moved} "
                      f"seq=8 total=34342961152 free=500000000 experts={value}")
     for lane, value in (("cpu_all", sum(p.EXPERT_BYTES)-gpu_bytes), ("gpu_all", gpu_bytes)):
@@ -130,6 +139,147 @@ class Placement(unittest.TestCase):
         self.files["p17k-stop-counters.log"] = "ds4 egwarm17 save=1 rows=511 cached=50112 ms=17"
         with self.assertRaises(ValueError):
             self.report()
+
+    def add_capped_profile(self, tag="p17kb", caps=(28926, 29050, 29114, 28680), budgets=None,
+                           experts=None, reserve=600, extra_log=True):
+        caps_str = ",".join(map(str, caps))
+        flags = {"DS4_MI50_FUSE_PUBLISH": "3", "DS4_MI50_EGWARM17": "1",
+                 "DS4_MI50_PLACE_CAP17_MIB": caps_str}
+        prof = dict(changes_from_perf16e=flags, binary_sha256="b"*64, source_package_sha256="a"*64)
+        if reserve != 600:
+            prof["reserve_mib"] = reserve
+        if budgets is None:
+            budgets = [caps[0]*p.MIB + 10*p.MIB, caps[1]*p.MIB,
+                       caps[2]*p.MIB + 4*p.MIB, caps[3]*p.MIB - 10*p.MIB]
+        log = counters(reserve, 0, budgets=budgets, caps_mib=caps, experts=experts)
+        self.profiles[tag] = prof
+        self.files[tag+"-decode.jsonl"] = groups(set())
+        self.files[tag+"-short-counters.log"] = log
+        if extra_log:
+            self.files[tag+"-counters.log"] = log
+            self.files[tag+"-stop-counters.log"] = "ds4 egwarm17 save=1 rows=50112 cached=50112 ms=12.3"
+        return log
+
+    def test_placecap_valid_and_card_limited(self):
+        caps = (28926, 29050, 29114, 28680)
+        budgets = [caps[0]*p.MIB + 10*p.MIB, caps[1]*p.MIB,
+                   caps[2]*p.MIB + 4*p.MIB, caps[3]*p.MIB - 10*p.MIB]
+        experts = [caps[0]*p.MIB, caps[1]*p.MIB - 500, caps[2]*p.MIB - 1000, budgets[3] - 2000]
+        self.add_capped_profile("p17kb", caps=caps, budgets=budgets, experts=experts)
+        out = self.report(["p17kb"])
+        kb = out["setups"]["p17kb"]
+        self.assertEqual(kb["place_caps_mib"], list(caps))
+        self.assertTrue(kb["card_limited"])
+        self.assertEqual(kb["card_limited_gpus"], [3])
+        self.assertEqual([c["card_limited"] for c in kb["cards"]], [False, False, False, True])
+        self.assertEqual([c["effective_budget"] for c in kb["cards"]],
+                         [caps[0]*p.MIB, caps[1]*p.MIB, caps[2]*p.MIB, budgets[3]])
+        self.assertEqual([c["slack"] for c in kb["cards"]], [0, 500, 1000, 2000])
+        self.assertNotIn("place_caps_mib", out["setups"]["p17j"])
+        pair_j_kb = next(x for x in out["pairs"] if x["before"] == "p17j" and x["after"] == "p17kb")
+        self.assertEqual(pair_j_kb["deltas"][0]["effective_budget"],
+                         caps[0]*p.MIB - out["setups"]["p17j"]["cards"][0]["place"]["budget"])
+        with redirect_stdout(io.StringIO()) as table:
+            p.table(out)
+        rendered = table.getvalue()
+        self.assertIn("Place cap MiB", rendered)
+        self.assertIn("Card limited", rendered)
+        self.assertIn("yes (3)", rendered)
+        self.assertIn("28926,29050,29114,28680", rendered)
+
+        # Boundary flag values (1 and 65536) and card_limited=False when all cards reach cap.
+        self.add_capped_profile("p17kc", caps=(1, 1, 1, 65536),
+                                budgets=[2*p.MIB, p.MIB, 3*p.MIB, 65536*p.MIB],
+                                experts=[p.MIB, p.MIB - 1, p.MIB - 2, 30000000000],
+                                reserve=0, extra_log=False)
+        # Ensure free <= total on GPU3 when budget is 65536 MiB.
+        self.files["p17kc-short-counters.log"] = self.files["p17kc-short-counters.log"].replace(
+            "total=34342961152", f"total={65536*p.MIB}")
+        out2 = self.report(["p17kc"])
+        kc = out2["setups"]["p17kc"]
+        self.assertFalse(kc["card_limited"])
+        self.assertEqual(kc["card_limited_gpus"], [])
+
+    def test_bad_placecap_flag(self):
+        self.add_capped_profile("p17kb")
+        bad_values = (
+            "", None, 28926, [28926, 29050, 29114, 28680],
+            "28926,29050,29114", "28926,29050,29114,28680,1",
+            "0,29050,29114,28680", "028926,29050,29114,28680",
+            "28926, 29050,29114,28680", " 28926,29050,29114,28680",
+            "28926,29050,29114,28680 ", "28926,29050,29114,28680\n",
+            "28926,29050,29114,65537", "-1,29050,29114,28680",
+            "+1,29050,29114,28680", "\u0661,29050,29114,28680",
+            "28926,29050,29114,28680.0",
+        )
+        for bad in bad_values:
+            with self.subTest(bad=bad), \
+                 patch.dict(self.profiles["p17kb"]["changes_from_perf16e"],
+                            {"DS4_MI50_PLACE_CAP17_MIB": bad}), \
+                 self.assertRaises(ValueError):
+                self.report(["p17kb"])
+
+    def test_bad_placecap_logs(self):
+        # Disallowed without profile flag (both in startup log and stop-only log).
+        cap_line = "ds4 placecap17 group=0 gpu=0 available=30000001000 cap=30000001000 effective=30000001000"
+        for name in ("p17j-counters.log", "p17k-stop-counters.log"):
+            with self.subTest(no_flag=name), \
+                 patch.dict(self.files, {name: self.files[name] + "\n" + cap_line}), \
+                 self.assertRaises(ValueError):
+                self.report()
+        with patch.dict(self.files, {"p17j-counters.log": self.files["p17j-counters.log"] + "\nds4 placecap17"}), \
+             self.assertRaises(ValueError):
+            self.report()
+
+        caps = (28926, 29050, 29114, 28680)
+        budgets = [caps[0]*p.MIB + 10*p.MIB, caps[1]*p.MIB,
+                   caps[2]*p.MIB + 4*p.MIB, caps[3]*p.MIB - 10*p.MIB]
+        log = self.add_capped_profile("p17kb", caps=caps, budgets=budgets)
+        no_caps_log = "\n".join(l for l in log.splitlines() if not l.startswith("ds4 placecap17 "))
+        drop_one = "\n".join(l for l in log.splitlines() if not l.startswith("ds4 placecap17 group=3 "))
+        dup_gpu0 = log + "\n" + next(l for l in log.splitlines() if l.startswith("ds4 placecap17 group=0 "))
+        gpu0_line = next(l for l in log.splitlines() if l.startswith("ds4 placecap17 group=0 "))
+        gpu3_line = next(l for l in log.splitlines() if l.startswith("ds4 placecap17 group=3 "))
+
+        corruptions = {
+            "missing_all": no_caps_log,
+            "missing_one": drop_one,
+            "duplicate_gpu": dup_gpu0,
+            "group_mismatch": log.replace("group=0 gpu=0", "group=1 gpu=0", 1),
+            "gpu_out_of_range": log.replace("group=3 gpu=3", "group=4 gpu=4", 1),
+            "extra_field": log.replace(gpu0_line, gpu0_line + " extra=1", 1),
+            "missing_field": log.replace(gpu0_line, gpu0_line.rsplit(" ", 1)[0], 1),
+            "non_int_cap": log.replace(f"cap={caps[0]*p.MIB}", f"cap={caps[0]}MiB", 1),
+            "leading_zero": log.replace(f"available={budgets[0]}", f"available=0{budgets[0]}", 1),
+            "wrong_cap": log.replace(f"cap={caps[0]*p.MIB}", f"cap={caps[0]*p.MIB - 1}", 1),
+            "wrong_available": log.replace(f"available={budgets[0]}", f"available={budgets[0] - 1}", 1),
+            "wrong_effective_capped": log.replace(gpu0_line, gpu0_line.replace(
+                f"effective={caps[0]*p.MIB}", f"effective={budgets[0]}"), 1),
+            "wrong_effective_card_limited": log.replace(gpu3_line, gpu3_line.replace(
+                f"effective={budgets[3]}", f"effective={caps[3]*p.MIB}"), 1),
+            "experts_over_effective": counters(
+                600, 0, budgets=budgets, caps_mib=caps,
+                experts=[caps[0]*p.MIB + 1, caps[1]*p.MIB - 1000, caps[2]*p.MIB - 1000, budgets[3] - 1000]),
+        }
+        for label, bad_log in corruptions.items():
+            with self.subTest(case=label), \
+                 patch.dict(self.files, {"p17kb-short-counters.log": bad_log,
+                                         "p17kb-counters.log": bad_log}), \
+                 self.assertRaises(ValueError):
+                self.report(["p17kb"])
+
+        # Missing placecap17 in second *-counters.log with phase=place must fail.
+        with patch.dict(self.files, {"p17kb-counters.log": no_caps_log}), self.assertRaises(ValueError):
+            self.report(["p17kb"])
+        # Stray placecap17 in stop-counters.log without phase=place must fail.
+        with patch.dict(self.files, {"p17kb-stop-counters.log": self.files["p17kb-stop-counters.log"] + "\n" + gpu0_line}), \
+             self.assertRaises(ValueError):
+            self.report(["p17kb"])
+        # Conflicting placecap17 across logs must fail.
+        alt_budgets = [budgets[0] + p.MIB, budgets[1], budgets[2], budgets[3]]
+        alt_log = counters(600, 0, budgets=alt_budgets, caps_mib=caps)
+        with patch.dict(self.files, {"p17kb-counters.log": alt_log}), self.assertRaises(ValueError):
+            self.report(["p17kb"])
 
 
 if __name__ == "__main__":

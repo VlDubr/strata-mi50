@@ -62,6 +62,22 @@ Engram import. The result identifies a matching configuration but does
 not isolate any one change as the cause. The tests use greedy answers
 from a small fixed corpus.
 
+## A ceiling for the next builds
+
+`DS4_MI50_PLACE_CAP17_MIB` accepts four comma-separated MiB ceilings
+in layer-group order. J and KA used 28,926, 29,050, 29,114 and 28,680 MiB.
+The corresponding input is `28926,29050,29114,28680`. The loader applies
+the smaller of the ordinary placement budget and the ceiling to both
+the profile plan and the final fill. A ceiling cannot force an allocation
+when the device has less room. Invalid lists leave all groups unchanged.
+
+The experimental option requires the Linux gfx906 HIP path and four
+single-device groups. The report checks all four ceilings against the
+profile, the original budget and the actual bytes of resident experts.
+In these runs the group indices equal the GPU indices. Other orders
+need a separate mapping. A fixed budget alone cannot reproduce a different
+expert profile or a different numerical path.
+
 ## Reproduce or extend
 
 ```sh

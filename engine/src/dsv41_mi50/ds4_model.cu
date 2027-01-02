@@ -7393,6 +7393,33 @@ struct Model::Impl {
         const char* cost_env = std::getenv("DS4_PLACE_COST");
         const bool place_cost = kHipBuild && cost_env && std::strcmp(cost_env, "1") == 0 &&
                                 !o.expert_cache && !g.glm5 && g.nl == 40 && g.n_exp == 384;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        std::array<uint64_t, 4> caps17{};
+        if (const char* spec = std::getenv("DS4_MI50_PLACE_CAP17_MIB")) {
+            caps17 = placement::place_caps17(spec);
+            const auto supported = [&] {
+                if (!pk.gguf || g.glm5 || g.nl != 40 || g.n_exp != 384 || g.n_mtp || L.size() != 40 ||
+                    o.mmap_experts != 0 || o.expert_cache || groups.size() != 4 || devs.size() != 4) return false;
+                bool seen[4]{};
+                for (const Group& group : groups) {
+                    if (group.mem.size() != 1) return false;
+                    const int m = group.mem[0];
+                    if (m < 0 || m >= 4 || seen[m]) return false;
+                    seen[m] = true;
+                    cudaDeviceProp prop{};
+                    if (cudaGetDeviceProperties(&prop, devs[(size_t) m].id) != cudaSuccess ||
+                        prop.warpSize != 64 ||
+                        std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+                        (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return false;
+                }
+                return true;
+            };
+            if (!caps17[0] || !supported()) {
+                std::fprintf(stderr, "ds4 placecap17 ignored=%s\n", caps17[0] ? "unsupported" : "invalid");
+                caps17 = {};
+            }
+        }
+#endif
         for (size_t gi = 0; gi < groups.size(); ++gi) {
             double budget = 1e300;
             bool charged = false;
@@ -7433,6 +7460,16 @@ struct Model::Impl {
                 budget = capped;
                 room = std::max(0.0, room - std::min(budget, all) * nm);
             }
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            // Bound both the initial plan and the final fill, preserving all prior deductions.
+            if (caps17[0]) {
+                const double available = budget;
+                budget = std::min(budget, (double) caps17[gi]);
+                std::fprintf(stderr, "ds4 placecap17 group=%zu gpu=%d available=%.0f cap=%llu effective=%.0f\n",
+                             gi, devs[(size_t) groups[gi].mem[0]].id, std::floor(available),
+                             (unsigned long long) caps17[gi], std::floor(budget));
+            }
+#endif
             double budget_t = budget;   // the drafter's experts first, all of them (every draft uses its blocks)
             for (Layer& l : L)
                 if (l.grp == (int) gi && l.mtp) {

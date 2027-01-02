@@ -91,13 +91,21 @@ def compare(run, control):
                 changed_by_client=dict(sorted(different.items())))
 
 
-def fields(line, prefix, where):
+def fields(line, prefix, where, pattern="[0-9]+"):
     result = {}
     for pair in line[len(prefix):].split():
         key, _, value = pair.partition("=")
-        require(key and key not in result and re.fullmatch("[0-9]+", value), f"{where} malformed counter")
+        require(key and key not in result and re.fullmatch(pattern, value), f"{where} malformed counter")
         result[key] = int(value)
     return result
+
+
+def parse_place_caps(raw, tag):
+    require(isinstance(raw, str) and re.fullmatch(r"[1-9][0-9]*(?:,[1-9][0-9]*){3}", raw),
+            f"{tag} invalid DS4_MI50_PLACE_CAP17_MIB")
+    caps = [int(part) for part in raw.split(",")]
+    require(all(0 < v <= 65536 for v in caps), f"{tag} out-of-range DS4_MI50_PLACE_CAP17_MIB")
+    return caps
 
 
 def memory(root, tag, profile):
@@ -106,12 +114,14 @@ def memory(root, tag, profile):
     flags = profile["changes_from_perf16e"]
     require(isinstance(flags, dict) and sha(profile["binary_sha256"]) and sha(profile["source_package_sha256"]),
             f"{tag} invalid profile")
+    place_caps_mib = (parse_place_caps(flags["DS4_MI50_PLACE_CAP17_MIB"], tag)
+                      if "DS4_MI50_PLACE_CAP17_MIB" in flags else None)
     cards, extras, sources = None, {}, []
     for suffix in ("short-counters", "counters", "stop-counters", "placement"):
         path = root / f"{tag}-{suffix}.log"
         if not path.exists():
             continue
-        place, ready, info = {}, {}, {}
+        place, ready, placecap, info = {}, {}, {}, {}
         if suffix == "placement":
             require(re.fullmatch(r"ds4: placement hash [0-9a-f]{16}\n?", path.read_text(encoding="utf-8")),
                     f"{path.name} expected one placement hash")
@@ -125,7 +135,17 @@ def memory(root, tag, profile):
                     g = row["gpu"]
                     require(g in range(4) and g not in target, f"{where} invalid GPU")
                     target[g] = row
-            if line.startswith("ds4: placement hash"):
+            if line.startswith("ds4 placecap17"):
+                require(place_caps_mib is not None, f"{where} unexpected placecap17 without profile flag")
+                require(line.startswith("ds4 placecap17 "), f"{where} malformed placecap17")
+                row = fields(line, "ds4 placecap17", where, "0|[1-9][0-9]*")
+                require(set(row) == {"group", "gpu", "available", "cap", "effective"},
+                        f"{where} invalid placecap17 fields")
+                g = row["gpu"]
+                require(g in range(4) and row["group"] == g and g not in placecap,
+                        f"{where} invalid placecap17 GPU or group")
+                placecap[g] = row
+            elif line.startswith("ds4: placement hash"):
                 m = re.fullmatch(r"ds4: placement hash ([0-9a-f]{16})", line)
                 require(m and "placement_hash" not in info, f"{where} bad placement hash")
                 info["placement_hash"] = m[1]
@@ -150,19 +170,33 @@ def memory(root, tag, profile):
                     info[mode]["cached"] = int(m[4])
         for key, value in info.items():
             require(extras.setdefault(key, value) == value, f"{path.name} conflicting {key}")
-        if not place and not ready:
+        if not place and not ready and not placecap:
             continue  # Some stop logs contain only the final counters.
         require(set(place) == set(ready) == set(range(4)), f"{path.name} incomplete memory series")
+        if place_caps_mib is not None:
+            require(set(placecap) == set(range(4)), f"{path.name} incomplete placecap17 series")
         current = []
         for g in range(4):
             p, q = place[g], ready[g]
             require(p["reserve"] == reserve*MIB and 0 < p["budget"] == p["free"]-p["reserve"]
                     and p["free"] <= p["total"] == q["total"] and 0 < q["free"] <= q["total"]
-                    and q["layers"] == 10 and q["seq"] == 8 and q["cpu"]+q["resident"] == 3840
-                    and 0 < q["experts"] <= p["budget"] and q["experts"] <= EXPERT_BYTES[g],
+                    and q["layers"] == 10 and q["seq"] == 8 and q["cpu"]+q["resident"] == 3840,
                     f"{path.name} GPU{g} inconsistent budget or allocation")
-            current.append(dict(place=p, ready=q, slack=p["budget"]-q["experts"],
-                                cpu_bytes=EXPERT_BYTES[g]-q["experts"]))
+            effective = p["budget"]
+            if place_caps_mib is not None:
+                c = placecap[g]
+                require(c["cap"] == place_caps_mib[g]*MIB and c["available"] == p["budget"]
+                        and c["effective"] == min(c["available"], c["cap"]),
+                        f"{path.name} GPU{g} inconsistent placecap17")
+                effective = c["effective"]
+            require(0 < q["experts"] <= effective and q["experts"] <= EXPERT_BYTES[g],
+                    f"{path.name} GPU{g} inconsistent budget or allocation")
+            card = dict(place=p, ready=q, slack=effective-q["experts"],
+                        cpu_bytes=EXPERT_BYTES[g]-q["experts"])
+            if place_caps_mib is not None:
+                card.update(placecap=placecap[g], effective_budget=effective,
+                            card_limited=placecap[g]["available"] < placecap[g]["cap"])
+            current.append(card)
         require(cards is None or cards == current, f"{path.name} conflicting startup")
         cards = current
         sources.append(path.name)
@@ -173,10 +207,14 @@ def memory(root, tag, profile):
     cpu = sum(c["cpu_bytes"] for c in cards)
     require(extras.get("gpu_all", gpu) == gpu and extras.get("cpu_all", cpu) == cpu,
             f"{tag} payload and ready counters disagree")
-    return dict(reserve_mib=reserve, cards=cards, gpu_bytes=gpu, cpu_bytes=cpu, sources=sources,
-                binary_sha256=profile["binary_sha256"], source_package_sha256=profile["source_package_sha256"],
-                requested_hash="DS4_PLACE_HASH" in flags, warm_requested=flags.get("DS4_MI50_EGWARM17") == "1",
-                **extras)
+    result = dict(reserve_mib=reserve, cards=cards, gpu_bytes=gpu, cpu_bytes=cpu, sources=sources,
+                  binary_sha256=profile["binary_sha256"], source_package_sha256=profile["source_package_sha256"],
+                  requested_hash="DS4_PLACE_HASH" in flags, warm_requested=flags.get("DS4_MI50_EGWARM17") == "1",
+                  **extras)
+    if place_caps_mib is not None:
+        limited = [g for g, c in enumerate(cards) if c["card_limited"]]
+        result.update(place_caps_mib=place_caps_mib, card_limited=bool(limited), card_limited_gpus=limited)
+    return result
 
 
 def report(root, tags=()):
@@ -199,6 +237,9 @@ def report(root, tags=()):
             d = {k: v["place"][k]-u["place"][k] for k in ("free", "budget", "reserve")}
             d.update({k: v["ready"][k]-u["ready"][k] for k in ("experts", "cpu", "resident")})
             d["ready_free"] = v["ready"]["free"]-u["ready"]["free"]
+            if "placecap" in u or "placecap" in v:
+                d["effective_budget"] = (v.get("effective_budget", v["place"]["budget"]) -
+                                         u.get("effective_budget", u["place"]["budget"]))
             d["ready_components"] = {k: v["ready"][k]-u["ready"][k]
                                      for k in ("weights", "caches", "scratch", "src", "remote",
                                                "short", "own", "ring", "tail")
@@ -238,20 +279,47 @@ def table(out):
     def changes(pair):
         return ", ".join(f"{i} ({n})" for i, n in pair["changed_by_client"].items()) or "-"
 
-    print("| Run | Reserve MiB | Resident GPU0..3 | CPU expert bytes | Placement hash | Warm load ok/rows | Warm save ok/rows |")
-    print("|---|---:|---|---:|---|---|---|")
+    has_caps = any("place_caps_mib" in s for s in out["setups"].values())
+    if has_caps:
+        print("| Run | Reserve MiB | Place cap MiB | Card limited | Resident GPU0..3 | CPU expert bytes | Placement hash | Warm load ok/rows | Warm save ok/rows |")
+        print("|---|---:|---|---|---|---:|---|---|---|")
+    else:
+        print("| Run | Reserve MiB | Resident GPU0..3 | CPU expert bytes | Placement hash | Warm load ok/rows | Warm save ok/rows |")
+        print("|---|---:|---|---:|---|---|---|")
     for tag, s in out["setups"].items():
         resident = " ".join(str(c["ready"]["resident"]) for c in s["cards"])
         mark = s.get("placement_hash", "unobserved" if s["requested_hash"] else "-")
-        print(f"| {tag} | {s['reserve_mib']} | {resident} | {s['cpu_bytes']} | {mark} | "
-              f"{activity(s.get('load'))} | {activity(s.get('save'))} |")
-    print("\n| Run | GPU | Free before B | Budget B | Experts B | Slack B | Free ready B | CPU experts |")
-    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+        if has_caps:
+            caps_text = ",".join(map(str, s["place_caps_mib"])) if "place_caps_mib" in s else "-"
+            if "place_caps_mib" not in s:
+                limited = "-"
+            elif s["card_limited_gpus"]:
+                limited = "yes (" + ",".join(map(str, s["card_limited_gpus"])) + ")"
+            else:
+                limited = "no"
+            print(f"| {tag} | {s['reserve_mib']} | {caps_text} | {limited} | {resident} | {s['cpu_bytes']} | {mark} | "
+                  f"{activity(s.get('load'))} | {activity(s.get('save'))} |")
+        else:
+            print(f"| {tag} | {s['reserve_mib']} | {resident} | {s['cpu_bytes']} | {mark} | "
+                  f"{activity(s.get('load'))} | {activity(s.get('save'))} |")
+    if has_caps:
+        print("\n| Run | GPU | Free before B | Available B | Cap B | Effective B | Card limited | Experts B | Slack B | Free ready B | CPU experts |")
+        print("|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|")
+    else:
+        print("\n| Run | GPU | Free before B | Budget B | Experts B | Slack B | Free ready B | CPU experts |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|")
     for tag, s in out["setups"].items():
         for g, c in enumerate(s["cards"]):
             p, q = c["place"], c["ready"]
-            print(f"| {tag} | {g} | {p['free']} | {p['budget']} | {q['experts']} | {c['slack']} | "
-                  f"{q['free']} | {q['cpu']} |")
+            if has_caps:
+                cap_text = str(c["placecap"]["cap"]) if "placecap" in c else "-"
+                eff = c.get("effective_budget", p["budget"])
+                card_lim = "-" if "placecap" not in c else ("yes" if c["card_limited"] else "no")
+                print(f"| {tag} | {g} | {p['free']} | {p['budget']} | {cap_text} | {eff} | {card_lim} | "
+                      f"{q['experts']} | {c['slack']} | {q['free']} | {q['cpu']} |")
+            else:
+                print(f"| {tag} | {g} | {p['free']} | {p['budget']} | {q['experts']} | {c['slack']} | "
+                      f"{q['free']} | {q['cpu']} |")
     print("\n| Pair | SHA matches | Matches N=1/2/4/8 | Changed client (rows) | Same binary | Flag changes |")
     print("|---|---:|---|---|---|---|")
     for p in out["pairs"]:

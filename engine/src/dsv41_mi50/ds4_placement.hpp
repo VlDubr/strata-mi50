@@ -10,6 +10,23 @@
 
 namespace strata::ds4::placement {
 
+// Four canonical decimal MiB ceilings in placement group order, never PCI order.
+// All zero means invalid. Reject the entire list before using its first entry.
+inline std::array<uint64_t, 4> place_caps17(const char* p) noexcept {
+    std::array<uint64_t, 4> caps{};
+    for (size_t i = 0; i < caps.size(); ++i) {
+        if (!p || *p < '1' || *p > '9') return {};
+        unsigned n = 0;
+        do {
+            n = n * 10 + unsigned(*p++ - '0');
+            if (n > 65536) return {};
+        } while (*p >= '0' && *p <= '9');
+        if (*p++ != (i + 1 == caps.size() ? '\0' : ',')) return {};
+        caps[i] = uint64_t(n) << 20;
+    }
+    return caps;
+}
+
 struct Row {
     size_t layer, floor, bytes;
     int picks;
