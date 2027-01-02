@@ -823,6 +823,29 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         std::shared_ptr<std::vector<uint8_t>> data;   // the RAM slot's bytes (null: a file slot)
         std::vector<int64_t> cks;                     // the positions short of its end it can be taken back at
         strata::ds4::slotmeta::Ssd ssd;               // --kv-ssd: its extent on the store (used(): there is no .bin file)
+        enum class State { Normal, Deferred, Corrupt, Pinned };
+        State state = State::Normal;
+#ifdef STRATA_ENABLE_MFLASHKV
+        // Called only by the owner of slots. Use private bounded scratch,
+        // never the startup pipeline or the model's restore buffer.
+        bool verify_before_drop(strata::core::MFlashKvStore& store) {
+            if (state != State::Deferred) return true;
+            try {
+                std::vector<uint8_t> scratch;
+                std::string why;
+                const auto v = ssd_slot_checksum(store, {ssd.first_page, ssd.page_count},
+                                                ssd.blob_bytes, ssd.checksum, why, scratch, nullptr);
+                if (v != SsdVerify::IoError) {
+                    state = v == SsdVerify::Ok ? State::Normal : State::Corrupt;
+                    return true;
+                }
+            } catch (const std::bad_alloc&) {
+            }
+            state = State::Pinned;   // never release this already reserved extent in this run
+            std::fprintf(stderr, "ds4 slots: deferred read failed, keeping the record and its extent\n");
+            return false;
+        }
+#endif
     };
     std::vector<Slot> slots;
     uint64_t slot_clock = 0, slot_seq = 0;
@@ -874,6 +897,11 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // disk: the store would hand those pages out under the conversation they still hold).  Callers that evict - the
     // LRU passes - take the false as "back off", not as "dropped".
     const auto slot_drop = [&](size_t i) -> bool {
+#ifdef STRATA_ENABLE_MFLASHKV
+        if (slots[i].state == Slot::State::Pinned) return false;
+        if (slots[i].state == Slot::State::Deferred &&
+            (!kv_store || !slots[i].verify_before_drop(*kv_store))) return false;
+#endif
         if (!slots[i].path.empty()) {
             if (slots[i].ssd.used())
                 slot_read_cache.invalidate_ssd(slots[i].path, slots[i].ssd.first_page, slots[i].ssd.page_count);
@@ -890,6 +918,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             std::error_code ec;
 #ifdef STRATA_ENABLE_MFLASHKV
             if (ssd_slot && !strata::ds4::slotmeta::remove_durable(meta_of(slots[i].path))) {
+                if (slots[i].state == Slot::State::Corrupt) slots[i].state = Slot::State::Pinned;
                 std::fprintf(stderr, "ds4 slots: %s could not be removed durably - its extent stays reserved and "
                                      "the conversation is kept\n", meta_of(slots[i].path).c_str());
                 return false;   // (the record dies first and for good; until it does, its pages are not the store's to give)
@@ -979,9 +1008,27 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             return !old.data && old.tokens.size() <= s.tokens.size() &&
                    std::equal(old.tokens.begin(), old.tokens.end(), s.tokens.begin());
         };
+        // A superseded record is protected until a durable replacement
+        // exists. Under pressure, resolve all deferred records before
+        // choosing any valid LRU victim. The RAM victim was consumed above.
+        const bool deferred = std::any_of(slots.begin(), slots.end(), [](const Slot& old) {
+            return old.state != Slot::State::Normal;
+        });
+        if (deferred) {
+            const bool pressure = !kv_store->can_allocate_with(need_pages, {});
+            for (size_t i = slots.size(); i-- > 0;) {
+                Slot& old = slots[i];
+                if (old.state != Slot::State::Deferred || (!pressure && !is_superseded_by_s(old))) continue;
+                if (!old.verify_before_drop(*kv_store)) continue;   // pinned for this run
+                if (old.state == Slot::State::Corrupt) slot_drop(i);   // failed durable removal also pins
+            }
+        }
+        const auto eligible = [&](const Slot& old) {
+            return !old.data && old.ssd.used() && old.state == Slot::State::Normal && !is_superseded_by_s(old);
+        };
         std::vector<strata::core::MFlashExtent> evictable;
         for (size_t i = 0; i < slots.size(); ++i)
-            if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]))
+            if (eligible(slots[i]))
                 evictable.push_back({slots[i].ssd.first_page, slots[i].ssd.page_count});
         if (!kv_store->can_allocate_with(need_pages, evictable)) {
             std::fprintf(stderr, "ds4 slots: the SSD store cannot fit %s of conversation (%llu contiguous page(s) "
@@ -992,9 +1039,14 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         bool room = false;
         while (true) {
             if (kv_store->allocate(need_pages, ext, e)) { room = true; break; }
+            // A failed allocation after a positive free-run test cannot
+            // bypass deferred validation and start evicting valid records.
+            if (deferred && std::any_of(slots.begin(), slots.end(), [](const Slot& old) {
+                    return old.state == Slot::State::Deferred;
+                })) break;
             size_t lru = SIZE_MAX;   // (no free run of this size - full or fragmented: the store's LRU gives way)
             for (size_t i = 0; i < slots.size(); ++i)
-                if (!slots[i].data && slots[i].ssd.used() && !is_superseded_by_s(slots[i]) &&
+                if (eligible(slots[i]) &&
                     (lru == SIZE_MAX || slots[i].used < slots[lru].used))
                     lru = i;
             if (lru == SIZE_MAX) break;   // (nothing evictable on the store: spill refused, keeping earlier durable copy)
@@ -1028,8 +1080,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         }
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
-        const std::string path =
-            (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
+        std::string path;
+        for (unsigned attempt = 0;; ++attempt) {
+            path = (slot_dir / ("slot-" + std::to_string(stamp) + "-" + std::to_string(++slot_seq) + ".bin")).string();
+            if (!deferred) break;
+            // Do not overwrite another record after a clock rollback.
+            std::error_code ec;
+            if (!std::filesystem::exists(meta_of(path), ec) && !ec) break;
+            if (ec || attempt == 63) {
+                kv_store->release(ext);
+                return false;
+            }
+        }
         bool meta_may_exist = false;
         if (!meta_write(meta_of(path), s.tokens, bytes, s.cks, &sd, &meta_may_exist)) {
             if (!meta_may_exist)
@@ -1048,7 +1110,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         s.data.reset();
         // Copy-on-write supersession: only drop older durable copies once the replacement payload and .meta are durable.
         for (size_t i = slots.size(); i-- > 0;)
-            if (is_superseded_by_s(slots[i])) slot_drop(i);
+            if (slots[i].state == Slot::State::Normal && is_superseded_by_s(slots[i])) slot_drop(i);
         slots.push_back(std::move(s));   // (recorded now: back into the list)
         return true;
     };
@@ -1057,6 +1119,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
     // and the slot is consumed either way (its bytes go with it), so the caller must not touch `idx` again once false
     // comes back
     const auto slot_write_file = [&](size_t idx) -> bool {
+        if (!slots[idx].data) return false;   // only RAM victims may be consumed by a spill
 #ifdef STRATA_ENABLE_MFLASHKV
         if (kv_store) return slot_write_ssd(idx);   // (--kv-ssd: the bytes go on the store, not into a .bin file)
 #endif
@@ -1147,6 +1210,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         auto checks = m.check_positions();
         if (slot_dedup && slot_read_cache.size()) {
             for (Slot& old : slots) {
+                if (old.state != Slot::State::Normal) continue;
                 if (!strata::ds4::slot_ram17::redundant(slot_read_cache, old, t, checks, *buf, meta_read)) continue;
                 old.used = ++slot_clock;
                 std::error_code ec;
@@ -1195,12 +1259,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
         // A replay at that bound needs no list access while its LRU spills.
         if (slot_max <= 0 || prompt.size() < 2 || floor >= prompt.size() - 1) return 0;
         spill.drain();
+#ifdef STRATA_ENABLE_MFLASHKV
+    pick_again17:
+#endif
         std::vector<size_t> order;
         order.reserve(slots.size());
         for (size_t i = 0; i < slots.size(); ++i)
             if (slots[i].data) order.push_back(i);
         for (size_t i = 0; i < slots.size(); ++i)
-            if (!slots[i].data) order.push_back(i);
+            if (!slots[i].data && slots[i].state != Slot::State::Pinned) order.push_back(i);
         std::vector<strata::ds4::slotmeta::Cand> cands;
         cands.reserve(order.size());
         for (size_t idx : order) cands.push_back({&slots[idx].tokens, &slots[idx].cks});
@@ -1236,7 +1303,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 if (slot_read_cache.enabled()) {
                     cache_key = strata::ds4::slot_ram17::ssd_key(slots[best].path, sd, slots[best].tokens);
                     can_cache = true;
-                    if (auto hit = slot_read_cache.find(cache_key)) {
+                    if (auto hit = slots[best].state == Slot::State::Normal ? slot_read_cache.find(cache_key) : nullptr) {
                         from_read_cache = true;
                         back = m.slot_load_at(hit->data(), hit->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                         if (!back && dev_err) keep_slot = true;
@@ -1249,16 +1316,34 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         if (e.empty()) e = "reading the SSD slot failed";
                         slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
                         keep_slot = true;
+                    } else if (slots[best].state == Slot::State::Deferred && blob->size() != sd.blob_bytes) {
+                        e = "incomplete deferred SSD slot read";
+                        keep_slot = true;
                     } else if (blob->size() != (size_t) sd.blob_bytes ||
                                strata::core::MFlashKvStore::fnv1a64(blob->data(), blob->size()) != sd.checksum) {
                         slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
+                        if (slots[best].state == Slot::State::Deferred) slots[best].state = Slot::State::Corrupt;
                         e = "the SSD slot's bytes do not match the checksum kept beside it";   // (fail closed: not loaded)
                     } else {
+                        slots[best].state = Slot::State::Normal;
                         back = m.slot_load_at(blob->data(), blob->size(), (int64_t) whole_len, e, &dev_err, (int64_t) len, restore_failed);
                         if (back) validated_buf = std::move(blob);
                         else if (dev_err) keep_slot = true;
                     }
                 }
+            }
+            // Success sets Normal before the model is entered. Only a
+            // deferred pre-model failure retries. Rebuild all indices after
+            // removing or pinning exactly one candidate, under the same owner.
+            if (slots[best].state == Slot::State::Corrupt) {
+                slot_drop(best);
+                goto pick_again17;
+            }
+            if (slots[best].state == Slot::State::Deferred) {
+                slots[best].state = Slot::State::Pinned;
+                slot_read_cache.invalidate_ssd(slots[best].path, sd.first_page, sd.page_count);
+                std::fprintf(stderr, "ds4 slots: deferred restore read failed, extent kept until restart\n");
+                goto pick_again17;
             }
         }
 #endif
@@ -1455,6 +1540,7 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                 fs::file_time_type t;
                 strata::ds4::slotmeta::Ssd ssd;
                 strata::ds4::slot_ram17::WarmPlan::Buffer warm;
+                bool deferred = false;
             };
             std::vector<Found> found;
             size_t refused = 0;
@@ -1480,6 +1566,18 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
             if (ssd_store_open)
                 warm_plan.select(slot_dir, slot_read_cache, kv_store_uuid, (uint8_t) kv_store->transport(),
                                  std::getenv("DS4_MI50_SLOT_WARM17"));
+            bool cold17 = false, cold_requested17 = false;
+            uint64_t checked17 = 0, checked_bytes17 = 0, deferred17 = 0, deferred_bytes17 = 0;
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+            const char* cold_flag = std::getenv("DS4_MI50_SLOT_COLD17");
+            const char* warm_flag = std::getenv("DS4_MI50_SLOT_WARM17");
+            cold_requested17 = cold_flag && !std::strcmp(cold_flag, "1") && ssd_store_open &&
+                               kv_store->transport() == strata::core::MFlashTransport::FileDirect &&
+                               slot_read_cache.enabled() && warm_flag && !std::strcmp(warm_flag, "1");
+            if (cold_requested17)
+                cold17 = warm_plan.plan_cold(slot_dir, kv_store_uuid, (uint8_t) kv_store->transport(),
+                                             kv_store->total_pages());
+#endif
             // Preserve an SSD record's pages against any later allocation or earlier slot's LRU eviction.
             auto pin_preserved_extent = [&](uint64_t first_page, uint64_t page_count, const std::string& who) {
                 if (!ssd_store_open) return;
@@ -1579,20 +1677,28 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                         ok = false;
                     } else {
                         std::string why;
-                        if (!mtime_ec && slot_age_days(fd.t) <= slot_days) fd.warm = warm_plan.start(p, fd.ssd);
-                        const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
-                                                               fd.ssd.blob_bytes, fd.ssd.checksum, why,
-                                                               scan_scratch, fd.warm.get(), scan_pipe.get());
-                        if (vr == SsdVerify::IoError) {
-                            // I/O failure is distinct from verified corruption: keep metadata and pin extent.
-                            pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
-                            std::fprintf(stderr, "ds4 slots: reading SSD slot %s failed (%s) - kept untouched\n",
-                                         fn.c_str(), why.c_str());
-                            ssd_io_err = true;
-                        } else if (vr == SsdVerify::Corrupt) {
-                            std::fprintf(stderr, "ds4 slots: the SSD slot %s is corrupt (%s) - it is dropped\n",
-                                         fn.c_str(), why.c_str());
-                            ok = false;
+                        const bool fresh17 = !mtime_ec && fd.bytes && slot_age_days(fd.t) <= slot_days;
+                        fd.deferred = cold17 && fresh17 && warm_plan.deferred(p, fd.ssd);
+                        if (!fd.deferred) {
+                            if (fresh17) fd.warm = warm_plan.start(p, fd.ssd);
+                            const SsdVerify vr = ssd_slot_checksum(*kv_store, {fd.ssd.first_page, fd.ssd.page_count},
+                                                                   fd.ssd.blob_bytes, fd.ssd.checksum, why,
+                                                                   scan_scratch, fd.warm.get(), scan_pipe.get());
+                            if (vr != SsdVerify::IoError) {
+                                ++checked17;
+                                checked_bytes17 += fd.ssd.blob_bytes;
+                            }
+                            if (vr == SsdVerify::IoError) {
+                                // I/O failure is distinct from verified corruption: keep metadata and pin extent.
+                                pin_preserved_extent(fd.ssd.first_page, fd.ssd.page_count, fn);
+                                std::fprintf(stderr, "ds4 slots: reading SSD slot %s failed (%s) - kept untouched\n",
+                                             fn.c_str(), why.c_str());
+                                ssd_io_err = true;
+                            } else if (vr == SsdVerify::Corrupt) {
+                                std::fprintf(stderr, "ds4 slots: the SSD slot %s is corrupt (%s) - it is dropped\n",
+                                             fn.c_str(), why.c_str());
+                                ok = false;
+                            }
                         }
                     }
 #endif
@@ -1620,7 +1726,9 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     ++ssd_waiting;
                     continue;
                 }
-                const bool fresh = fd.bytes > 0 && slot_age_days(fd.t) <= slot_days;
+                // A deferred record already passed the age gate. A clock
+                // tick here must never delete an unchecked payload.
+                const bool fresh = fd.deferred || (fd.bytes > 0 && slot_age_days(fd.t) <= slot_days);
                 if (ok && fresh) {
 #ifdef STRATA_ENABLE_MFLASHKV
                     if (fd.ssd.used()) {   // (reserved only once the record is proven above: a refused or aged-out
@@ -1686,7 +1794,20 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                     slot_read_cache.put(strata::ds4::slot_ram17::ssd_key(fd.bin, fd.ssd, fd.toks), std::move(fd.warm));
                 slots.push_back({std::move(fd.toks), fd.bin, fd.bytes, ++slot_clock, nullptr, std::move(fd.cks),
                                  std::move(fd.ssd)});   // (an unused Ssd for a plain file slot: transport 0)
+#ifdef STRATA_ENABLE_MFLASHKV
+                if (fd.deferred) {
+                    slots.back().state = Slot::State::Deferred;
+                    ++deferred17;
+                    deferred_bytes17 += fd.bytes;
+                }
+#endif
             }
+#ifdef STRATA_ENABLE_MFLASHKV
+            if (cold_requested17)
+                std::fprintf(stderr, "ds4 slotcold17 active=%d checked=%llu checked_bytes=%llu deferred=%llu deferred_bytes=%llu\n",
+                             (int) cold17, (unsigned long long) checked17, (unsigned long long) checked_bytes17,
+                             (unsigned long long) deferred17, (unsigned long long) deferred_bytes17);
+#endif
             std::string msg = "folder " + slot_dir.string() + ": " + std::to_string(slots.size()) +
                               " conversation(s) kept from earlier runs (" + gb(total) + ")";
             if (refused) msg += ", " + std::to_string(refused) + " not this model's or incomplete - removed";

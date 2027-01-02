@@ -40,6 +40,7 @@ class WarmPlan {
     static constexpr uint64_t kMaxSingle = uint64_t(512) << 20;
     std::map<std::string, slotmeta::Ssd> chosen_;
     uint64_t remaining_ = 0;
+    std::map<std::string, slotmeta::Ssd> cold_;
 public:
     using Buffer = std::shared_ptr<std::vector<uint8_t>>;
 
@@ -51,6 +52,7 @@ public:
         namespace fs = std::filesystem;
         chosen_.clear();
         remaining_ = 0;
+        cold_.clear();
         if (!cache.enabled() || !enable || std::strcmp(enable, "1")) return;
         try {
             std::set<std::pair<fs::file_time_type, std::string>> latest;
@@ -78,6 +80,53 @@ public:
         } catch (const std::bad_alloc&) {
             chosen_.clear();
         }
+    }
+
+    // A speculative trailer pass must not let an unchecked record hide an
+    // overlapping good one. Require room for a copy of the largest snapshot.
+    // The full scan still owns identity, age, pinning and all cleanup.
+    bool plan_cold(const std::filesystem::path& dir, const std::string& uuid,
+                   uint8_t transport, uint64_t pages) {
+        namespace fs = std::filesystem;
+        cold_.clear();
+        if (chosen_.empty() || !pages) return false;
+        try {
+            std::map<std::string, slotmeta::Ssd> candidates;
+            std::vector<std::pair<uint64_t, uint64_t>> ranges;
+            std::error_code ec;
+            uint64_t largest = 0;
+            for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+                const auto& path = it->path();
+                const auto name = path.filename().string();
+                if (name.size() <= 10 || name.rfind("slot-", 0) || path.extension() != ".meta") continue;
+                slotmeta::Ssd sd{};
+                if (!fs::is_regular_file(it->symlink_status(ec)) || ec ||
+                    !slotmeta::peek_ssd_meta(path.string(), sd)) return false;
+                if (sd.transport != transport || uuid != sd.uuid) continue;
+                if (sd.first_page >= pages || sd.page_count > pages - sd.first_page) return false;
+                ranges.emplace_back(sd.first_page, sd.first_page + sd.page_count);
+                largest = std::max(largest, sd.page_count);
+                if (!chosen_.count(path.string())) candidates.emplace(path.string(), sd);
+            }
+            if (ec || candidates.empty()) return false;
+            std::sort(ranges.begin(), ranges.end());
+            uint64_t next = 0, gap = 0;
+            for (const auto& range : ranges) {
+                if (range.first < next) return false;
+                gap = std::max(gap, range.first - next);
+                next = range.second;
+            }
+            if (std::max(gap, pages - next) < std::max(largest, pages / 16)) return false;
+            cold_.swap(candidates);
+            return true;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+    }
+
+    bool deferred(const std::string& path, const slotmeta::Ssd& sd) const {
+        const auto it = cold_.find(path);
+        return it != cold_.end() && ssd_equal(it->second, sd);
     }
 
     // Only called after a fully decoded record has passed the live store's
