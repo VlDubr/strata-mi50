@@ -3,6 +3,9 @@
 // src/ds4/ds4_gguf.cu - a GGUF's BF16 matrices and MXFP4 experts on the device (see ds4_gguf.cuh).
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
 #include "ds4_gguf.cuh"
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include "ds4_kernels.cuh"
+#endif
 #if defined(STRATA_METAL)
 #include <ds4_metal_host.h>
 #endif
@@ -1363,6 +1366,12 @@ x3::Mat view(const x3::Mat& m, int c0, int nc) {
 }
 
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    return mv_woa17(jobs, n, s, -1, nullptr, nullptr);
+}
+
+bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo) {
+#endif
     if (n <= 0 || n > x3::kMaxMvJobs) return false;
 #if defined(STRATA_METAL)
     if (ds4_dbg("DS4_MV_LOG")) {   // how the engine batches its matvec jobs (one call = one quantiser dispatch)
@@ -1461,7 +1470,26 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
             vec[f] = vec[f] && xa && (f != 0 || (m.k % 8 == 0 && b.ld % 8 == 0 && ((uintptr_t) b.w & 15u) == 0));
         }
     }
-    quant_flush(QI, s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // No intervening work uses the deferred O. Revalidate the actual
+    // quantizer plan before replacing the two consecutive launches.
+    bool packed = false;
+    if (fo) {
+        if (!unfinished || fo->vpp != 64) return false;
+        constexpr size_t slot = (size_t) x3::kMaxMvCols * kMaxQK;
+        bool valid = woa17_enabled(id) && slot == 16 * 32768 && n == 8 && nij == 8 && QI.n == 8 &&
+                     QI.q[0] && QI.d[0] && QI.s[0];
+        for (int i = 0; valid && i < n; ++i) {
+            valid = IJ[i].type == iq::kQ5_K && IJ[i].n == 1024 && QI.k[i] == 4096 && QI.rows[i] == 1 &&
+                    QI.x[i] == unfinished + i * 4096 && QI.q[i] == QI.q[0] + i * slot &&
+                    QI.d[i] == QI.d[0] + i * (slot / 32) && QI.s[i] == QI.s[0] + i * (slot / 16);
+        }
+        if (valid) packed = woa17(unfinished, *fo, QI.q[0], QI.d[0], QI.s[0], s);
+        if (!packed) finish(unfinished, 64, 512, 512, *fo, s);
+    }
+    if (!packed)
+#endif
+        quant_flush(QI, s);
     for (int f = 0; f < 3; ++f) mv_set(f, J[f], nj[f], max_n[f], max_c[f], vec[f], s);
 #if defined(STRATA_METAL)
     if (ds4_dbg("DS4_DBG_Q8") && nj[2] > 0) {   // DBG: the Q8_0 matvec's first job against a host recompute

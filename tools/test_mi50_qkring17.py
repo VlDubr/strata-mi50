@@ -127,7 +127,7 @@ bool run(int T, int nrow, bool spec_win, int ratio, std::string mode) {
     auto ext_to_ring_multi = ext_to_ring;
     auto multi_put = [](auto&&...) { trace += 'P'; return true; };
     auto attn_core = [&](auto&, int, Dev&, int64_t p0, int T, int r0, auto&, Seq A,
-                         std::string&, bool ring_ready, int = 0) {
+                         std::string&, bool ring_ready, int, Finish*) {
         float* kvr = d.kvr + r0*HD;
         @ORDINARY@
         trace += 'A';
@@ -140,6 +140,7 @@ bool run(int T, int nrow, bool spec_win, int ratio, std::string mode) {
         trace += 'B';
         return true;
     };
+    Finish* pending = nullptr;
     @LAYER@
     if (ring_ready) {
         assert(actual.q == d.q && actual.kvr == d.kvr && actual.ext == d.ext);

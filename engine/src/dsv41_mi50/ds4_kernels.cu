@@ -3461,6 +3461,7 @@ void ext_to_ring_multi(const uint16_t* ext, const RingMulti& rm, int n, int T, i
 }
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_qkring17.inc"
+#include "ds4_woa17.inc"
 #endif
 void ring_restore(uint8_t* ring, const uint8_t* backup, int64_t p0, int n, int keep, int T, int d, cudaStream_t s) {
 #if defined(STRATA_METAL)

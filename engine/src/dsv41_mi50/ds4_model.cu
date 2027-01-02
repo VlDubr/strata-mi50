@@ -16641,7 +16641,7 @@ struct Model::Impl {
     // (a verify window - spec_win - keeps its backups at its rows r0 .. of the ring's and the compressor's rows, and
     //  the compressor's state in snapshot `snap`: a multi step's windows each their own)
     bool attn_core(Layer& l, int mi, Dev& d, int64_t p0, int T, int r0, const WinPlan& wp, const AttnSeq& A,
-                   std::string& err, bool ring_ready, int snap = 0) {
+                   std::string& err, bool ring_ready, int snap, Finish* pending) {
         cudaStream_t s = d.st;
         const int D = g.dim, HD = g.hd, NHL = l.ahn, HQ = NHL * HD;
         const float* freqs = l.ratio ? d.freqs_comp : d.freqs_win;
@@ -16864,7 +16864,8 @@ struct Model::Impl {
             fo.freqs = freqs;
             fo.inverse = 1;
             fo.quant = 1;
-            finish(o_r, T * NHL, HD, HD, fo, s);
+            if (pending) *pending = fo;
+            else finish(o_r, T * NHL, HD, HD, fo, s);
             dump_sub(d, "o_fin", l.il, p0, T, o_r, (size_t) T * HQ * 4);
         }
         return true;
@@ -18003,6 +18004,18 @@ struct Model::Impl {
         fq.eps = g.eps;
         finish(d.qr, T, g.q_lora, g.q_lora, fq, s);
         dump_sub(d, "qr", l.il, p0, T, d.qr, (size_t) T * g.q_lora * 4);
+        Finish* pending = nullptr;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        Finish woa_finish;
+        if (T == 1 && (wp.nrow == 0 || wp.nrow == 1) && pk.gguf && !g.glm5 && !dump_s && !l.mtp &&
+            nm == 1 && D == 5120 && H == 4 && NHL == 64 && HD == 512 && OG == 8 && g.o_lora == 1024 &&
+            d.o && (wp.nrow ? wp.rpos[0] : p0) >= 0 && (wp.nrow ? wp.rpos[0] : p0) <= INT32_MAX &&
+            woa17_enabled(d.id)) {
+            pending = &woa_finish;
+            for (int i = 0; i < OG; ++i)
+                if (l.wo_a[i].fmt != gg::kFmtGG) pending = nullptr;
+        }
+#endif
         // the batched path: rows that are runs of one (each its own conversation), no verify backups, no block
         // attention, the scratch taking every row's selection; a candidate source's restricted rows stay per-run
         bool batch = wp.nrow > 0 && batch_attn_enabled() && !spec_win && !l.mtp && T > 1 && T <= d.attn_scr.max_t &&
@@ -18060,7 +18073,7 @@ struct Model::Impl {
         }
         if (NHL > 0) dump_sub(d, "q", l.il, p0, T, d.q, (size_t) T * HQ * 4);
         if (wp.nrow == 0) {
-            if (!attn_core(l, mi, d, p0, T, 0, wp, attn_bound(l), err, ring_ready)) return false;
+            if (!attn_core(l, mi, d, p0, T, 0, wp, attn_bound(l), err, ring_ready, 0, pending)) return false;
         } else {   // (--parallel: each row its own conversation's attention, then its new rows to the other groups -
                    //  a conversation's run of rows, a verify window's, as that window: the k-th run's snapshot k)
             if (batch) {
@@ -18069,7 +18082,7 @@ struct Model::Impl {
                 for (int t = 0, k = 0; t < T; ++k) {
                     int u = t + 1;
                     while (u < T && wp.rseq[u] == wp.rseq[t]) ++u;
-                    if (!attn_core(l, mi, d, wp.rpos[t], u - t, t, wp, attn_seq(L0, mi, wp.rseq[t]), err, ring_ready, k)) return false;
+                    if (!attn_core(l, mi, d, wp.rpos[t], u - t, t, wp, attn_seq(L0, mi, wp.rseq[t]), err, ring_ready, k, pending)) return false;
                     t = u;
                 }
             }
@@ -18080,6 +18093,14 @@ struct Model::Impl {
             const int per = HQ / OG;
             for (int gi = 0; gi < OG; ++gi)
                 j[gi] = job(l.wo_a[gi], d.o + (size_t) gi * per, d.oa + (size_t) gi * g.o_lora, T, HQ, (size_t) OG * g.o_lora);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (pending) {
+                if (!gg::mv_woa17(j, OG, s, d.id, d.o, pending)) {
+                    err = "wo_a mv failed";
+                    return false;
+                }
+            } else
+#endif
             if (!mv_n(d, j, OG, err)) return false;
             if (!mv(d, {job(l.wo_b, d.oa, d.ao, T, (size_t) OG * g.o_lora, D)}, err)) return false;
         } else CK(cudaMemsetAsync(d.ao, 0, (size_t) T * D * sizeof(*d.ao), s));   // (no heads: nothing to add)
