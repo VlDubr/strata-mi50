@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 import mi50_qkring17 as replay
-from mi50_att17 import SRC, part
+from mi50_att17 import SRC, function_body, part
 from test_mi50_publish import CPU
 from test_mi50_woa17 import MOCK
 
@@ -29,7 +29,8 @@ def source():
     src += "constexpr int kWarps=8; namespace x3 {constexpr int kMaxMvJobs=8;}\n"
     src += part(gg, "constexpr int kQuantItems =", "int quant_add(")
     src += STUB
-    src += part(gg, "static void iq_job(", "bool mv(const x3::MvJob* jobs, int n, cudaStream_t s)")
+    src += function_body(gg, "static void iq_job(")
+    src += function_body(gg, "bool try_qopt17(")
     model = (SRC / "ds4_model.cu").read_text(encoding="utf-8")
     dispatch = part(model, "        bool wqb_ready = false;", '        dump_sub(d, "qr"')
     tail = part(model, "            if (!wqb_ready && !mv(", "\n#if")

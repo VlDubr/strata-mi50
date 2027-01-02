@@ -18290,6 +18290,7 @@ struct Model::Impl {
             }
             if (!multi_put(l, mi, d, wp, err)) return false;
         }
+        bool wob_post = false;
         if (NHL > 0) {
             x3::MvJob j[16];
             const int per = HQ / OG;
@@ -18304,11 +18305,18 @@ struct Model::Impl {
             } else
 #endif
             if (!mv_n(d, j, OG, err)) return false;
-            if (!mv(d, {job(l.wo_b, d.oa, d.ao, T, (size_t) OG * g.o_lora, D)}, err)) return false;
+            const auto wob = job(l.wo_b, d.oa, d.ao, T, (size_t) OG * g.o_lora, D);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            // HC must consume the reduced output when attention is sharded.
+            if (nm == 1 && pk.gguf && !g.glm5 && !l.mtp && !dump_s && (T == 1 || T == 2) &&
+                D == 5120 && H == 4 && NHL == 64 && HD == 512 && OG == 8 && g.o_lora == 1024)
+                wob_post = gg::try_wob17(wob, s, d.h, d.a_post, d.a_comb, d.h2);
+#endif
+            if (!wob_post && !mv(d, {wob}, err)) return false;
         } else CK(cudaMemsetAsync(d.ao, 0, (size_t) T * D * sizeof(*d.ao), s));   // (no heads: nothing to add)
         dump_sub(d, "ao", l.il, p0, T, d.ao, (size_t) T * D * 4);
         if (nm > 1) allreduce(d.ao, T * D, ag, mi, ++d.ar_seq, d.xcnt, s);
-        hc_post(d.ao, d.h, d.a_post, d.a_comb, D, H, T, d.h2, s);
+        if (!wob_post) hc_post(d.ao, d.h, d.a_post, d.a_comb, D, H, T, d.h2, s);
         std::swap(d.h, d.h2);
         if (dump_l != nullptr && mi == 0) dump_layer(d, d.h, 1000 + l.il, p0, T);   // (DS4_DUMP_L: after the attention)
         dump_sub(d, "h_attn", l.il, p0, T, d.h, (size_t) T * H * D * 4);

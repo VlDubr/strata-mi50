@@ -1384,6 +1384,30 @@ static void iq_job(iq::MvJob& b, const x3::MvJob& q, const int8_t* xq, const flo
 }
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool try_wob17(const x3::MvJob& q, cudaStream_t s, const float* res, const float* post, const float* comb,
+               float* out) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_WOB17");
+        return v && !std::strcmp(v, "1") && !std::getenv("DS4_QUANT_SINGLE");
+    }();
+    if (!enabled || !q.m || !q.xf || !q.y || q.m->fmt != kFmtGG || q.m->K != iq::kQ5_K ||
+        q.m->k != 8192 || q.m->n != 5120 || !q.m->raw || q.xf_cs != 8192 || q.y_cs != 5120 ||
+        (q.ncol != 1 && q.ncol != 2) || !res || !post || !comb || !out) return false;
+    // The layer owns separate allocations for the projection and both HC buffers.
+    if (out == res || out == post || out == comb || out == q.y || q.y == res || q.y == post ||
+        q.y == comb || out == q.xf || q.y == q.xf) return false;
+    Scratch* sc = scratch(s);
+    if (!sc || !sc->mq || !sc->md || !sc->ms) return false;
+    iq::MvJob b;
+    iq_job(b, q, sc->mq, sc->md, sc->ms);
+    if (!iq::wob17_eligible(b)) return false;
+    QuantItems it{};
+    quant_add(it, q.xf, q.xf_cs, q.ncol, 8192, sc->mq, sc->md, sc->ms);
+    quant_flush(it, s);
+    iq::wob17_launch(b, res, post, comb, out, s);
+    return true;
+}
+
 bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched) {
     launched = false;
     if (!qr || !q.m || !q.y || q.xf != qr || q.xf_cs != 1280 || q.y_cs != 32768 ||

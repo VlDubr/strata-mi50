@@ -2,8 +2,36 @@
 // lane handles one, two or four of the original 32 reduction lanes. Keep
 // their FMA chains independent until the original XOR reduction begins.
 namespace mi50_gemv13 {
-template<int NC, int K, int NT, int Lanes, int Mode, int Unroll>
-__global__ void __launch_bounds__(NT) q5(const Jobs jobs) {
+struct Hc4 {
+    const float *res, *post, *comb;
+    float* out;
+};
+
+// Only lane zero has the reference reduction order. Keep the ordinary
+// projection output and distribute it across the first quad of each warp.
+__device__ __forceinline__ void store_hc4(const MvJob& b, Hc4 a, float v, int row, int lane, int t) {
+    float y = 0.f;
+    if (!lane) {
+        y = b.alpha * v + (b.bias ? b.bias[row] : 0.f);
+        b.y[t * b.ycs + row] = y;
+    }
+#if defined(__gfx906__)
+    y = __int_as_float(__builtin_amdgcn_mov_dpp(__float_as_int(y), 0, 15, 15, false));
+#else
+    y = __shfl_sync(0xffffffffu, y, 0, 32);
+#endif
+    if (lane < 4) {
+        float acc = a.post[t * 8 + lane] * y;
+#pragma unroll
+        for (int j = 0; j < 4; ++j)
+            acc = fmaf(a.comb[t * 64 + j * 4 + lane], a.res[(t * 4 + j) * 5120 + row], acc);
+        a.out[(t * 4 + lane) * 5120 + row] = acc;
+    }
+}
+
+template<int NC, int K, int NT, int Lanes, int Mode, int Unroll, bool Post>
+__device__ __forceinline__ void q5_body(const Jobs& jobs, Hc4 hc) {
+    static_assert(!Post || (NC == 2 && K == 8192 && Lanes == 32));
     static_assert((NC == 1 || NC == 2) && (K == 4096 || K == 5120 || K == 8192));
     static_assert((Lanes == 8 || Lanes == 16 || Lanes == 32) && NT % 64 == 0);
     constexpr int count = K / 32, entries = NC * count, parts = 32 / Lanes;
@@ -65,8 +93,14 @@ __global__ void __launch_bounds__(NT) q5(const Jobs jobs) {
                 v += __shfl_xor_sync(0xffffffffu, v, offset);
 #endif
         }
-        if (!lane) b.y[c * b.ycs + row] = b.alpha * v + (b.bias ? b.bias[row] : 0.0f);
+        if constexpr (Post) store_hc4(b, hc, v, row, lane, c);
+        else if (!lane) b.y[c * b.ycs + row] = b.alpha * v + (b.bias ? b.bias[row] : 0.0f);
     }
+}
+
+template<int NC, int K, int NT, int Lanes, int Mode, int Unroll>
+__global__ void __launch_bounds__(NT) q5(const Jobs jobs) {
+    q5_body<NC, K, NT, Lanes, Mode, Unroll, false>(jobs, {});
 }
 
 template<int NC, int K, int NT, int Lanes, int Mode, int Unroll>
@@ -78,7 +112,8 @@ inline void launch(const Jobs& jobs, int nj, int n, cudaStream_t s) {
 
 // wo_b at NC=1 stages the activation in two 4096-element tiles. Reusing
 // 5 KiB of LDS instead of 10 KiB allows more resident thread blocks.
-__global__ void __launch_bounds__(256) wo_b(const Jobs jobs) {
+template<bool Post>
+__device__ __forceinline__ void wo_b_body(const Jobs& jobs, Hc4 hc) {
     constexpr int tile = 128, nt = 256;
     const MvJob& b = jobs.j[blockIdx.y];
     const int tid = threadIdx.x, row = blockIdx.x * (nt / 32) + tid / 32;
@@ -113,7 +148,19 @@ __global__ void __launch_bounds__(256) wo_b(const Jobs jobs) {
     }
     if (row >= b.n) return;
     const float v = mi50_iq::reduce_gate(sum);
-    if (!lane) b.y[row] = b.alpha * v + (b.bias ? b.bias[row] : 0.0f);
+    if constexpr (Post) store_hc4(b, hc, v, row, lane, 0);
+    else if (!lane) b.y[row] = b.alpha * v + (b.bias ? b.bias[row] : 0.0f);
+}
+
+__global__ void __launch_bounds__(256) wo_b(const Jobs jobs) {
+    wo_b_body<false>(jobs, {});
+}
+
+template<int NC>
+__global__ void __launch_bounds__(NC == 1 ? 256 : 768) wo_b_hc4(const Jobs jobs, Hc4 hc) {
+    static_assert(NC == 1 || NC == 2);
+    if constexpr (NC == 1) wo_b_body<true>(jobs, hc);
+    else q5_body<2, 8192, 768, 32, 3, 1, true>(jobs, hc);
 }
 
 inline bool enabled() {

@@ -2075,6 +2075,25 @@ void swiglu_f16(const float* gu, int ld, int n, int ff, float limit, uint16_t* h
     strata_ds4_launch(swiglu_f16_kernel, grid_for((long long) n * ff), kThreads, 0, s, gu, ld, n, ff, limit, h, ldh);
 }
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool wob17_eligible(const MvJob& b) {
+    if (b.k != 8192 || b.n != 5120 || b.ycs != 5120 || b.bias || b.alpha != 1.f ||
+        !mi50_gemv13::enabled() || !mi50_gemv::enabled(b.ncol)) return false;
+    return mi50_gemv::eligible(Jobs{{b}}, 1, b.n, b.ncol);
+}
+
+// Called immediately after quant_flush with the job checked above.
+void wob17_launch(const MvJob& b, const float* res, const float* post, const float* comb, float* out, cudaStream_t s) {
+    mi50_gemv13::Hc4 hc{res, post, comb, out};
+    Jobs jobs{{b}};
+    if (b.ncol == 1) {
+        strata_ds4_launch(mi50_gemv13::wo_b_hc4<1>, dim3(5120 / 8), 256, 0, s, jobs, hc);
+    } else {
+        strata_ds4_launch(mi50_gemv13::wo_b_hc4<2>, dim3((5120 + 23) / 24), 768, 0, s, jobs, hc);
+    }
+}
+#endif
+
 bool mv(const MvJob* jobs, int n, cudaStream_t s) {
 #if defined(STRATA_METAL)
     if (n > 0 && n <= 64 && ::strata::dsv41::metal_host::iq_mv((const void*) jobs, n)) return true;

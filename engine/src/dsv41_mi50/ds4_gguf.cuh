@@ -70,6 +70,9 @@ bool prepare(cudaStream_t s);
 /// or kFmtQ8_0 (raw = Q8_0 [n][k / 32] blocks, ld bytes a row; 0: q8_row_bytes(k)).
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// False leaves the stream unchanged for the ordinary mv + hc_post path.
+bool try_wob17(const x3::MvJob& q, cudaStream_t s, const float* res, const float* post, const float* comb,
+               float* out);
 bool try_swig17(const x3::MvJob& q, cudaStream_t s, int id, const float* gate, const float* up,
                 float lim, float* sh, bool& launched);
 bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo, int t);
