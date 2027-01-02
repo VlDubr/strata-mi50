@@ -44,6 +44,9 @@
 #include "strata/core/mflashkv_store.hpp"   // --kv-ssd: the kept conversations' bytes on the NVMe/O_DIRECT store
 #endif
 
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+#include <sys/prctl.h>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -65,8 +68,8 @@
 #include <iostream>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <system_error>
+#include <thread>
 #include <vector>
 #if defined(_WIN32)
 #include <io.h>
@@ -77,6 +80,33 @@
 
 namespace {
 
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+// Process-wide and inherited across fork/exec. Keep this in the dedicated
+// server after first touch, never in the allocator or a decode worker.
+static bool disable_future_thp17() {
+#if defined(PR_GET_THP_DISABLE) && defined(PR_SET_THP_DISABLE)
+    const int prior = ::prctl(PR_GET_THP_DISABLE, 0UL, 0UL, 0UL, 0UL);
+    if (prior < 0) {
+        std::fprintf(stderr, "ds4 thp17 get failed errno=%d\n", errno);
+        return false;
+    }
+    if (prior != 0) {
+        std::fprintf(stderr, "ds4 thp17 inherited=%d unchanged\n", prior);
+        return prior == 1;
+    }
+    if (::prctl(PR_SET_THP_DISABLE, 1UL, 0UL, 0UL, 0UL) != 0) {
+        std::fprintf(stderr, "ds4 thp17 set failed errno=%d\n", errno);
+        return false;
+    }
+    const int after = ::prctl(PR_GET_THP_DISABLE, 0UL, 0UL, 0UL, 0UL);
+    std::fprintf(stderr, "ds4 thp17 post_load disable=%d errno=%d\n", after, after < 0 ? errno : 0);
+    return after == 1;
+#else
+    std::fprintf(stderr, "ds4 thp17 prctl unavailable in build headers\n");
+    return false;
+#endif
+}
+#endif
 double now_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -1666,6 +1696,15 @@ int serve(strata::ds4::Model& m, const std::string& eos_list, bool spec, float c
                              slot_read_cache.size(), (unsigned long long) slot_read_cache.used_bytes());
         }
     }
+    // READY precedes the optional slot scan. Wait until both the model's
+    // expert copies and retained startup snapshots have been populated.
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+    const char* thp17 = std::getenv("DS4_MI50_THP17");
+    if (thp17 && !std::strcmp(thp17, "1")) {
+        if (m.thp17_ready()) (void) disable_future_thp17();
+        else std::fprintf(stderr, "ds4 thp17 skipped: requires gfx906 and fully copied DS4 experts\n");
+    }
+#endif
     if (slot_max > 0) {
 #if !defined(_WIN32)
         // (the server ends the engine with QUIT and waits for it; a SIGTERM to the whole process group - systemd

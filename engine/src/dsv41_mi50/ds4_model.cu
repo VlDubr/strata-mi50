@@ -19387,6 +19387,24 @@ void Model::set_images(std::vector<Image> images) {
     p_->imgs = std::move(images);
 }
 int Model::draft_block() const { return p_->g.n_mtp > 0 ? p_->g.d_block : 0; }
+#if defined(__linux__) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(STRATA_USE_HIP)
+bool Model::thp17_ready() const {
+    // Limit this experiment to fully copied DS4 arenas. Partial placement
+    // can still allocate a layer cache at the first long prompt.
+    if (p_->g.glm5 || !p_->pk.gguf || !p_->copy_mode || p_->store || p_->o.expert_cache ||
+        p_->ram_chunks.empty() || p_->devs.empty()) return false;
+    int cpu = 0;
+    for (const auto& layer : p_->L) cpu += layer.n_exp - layer.n_vram;
+    if (cpu <= 0 || p_->ram_held != cpu) return false;
+    for (const auto& d : p_->devs) {
+        cudaDeviceProp prop{};
+        if (cudaGetDeviceProperties(&prop, d.id) != cudaSuccess ||
+            std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+            (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return false;
+    }
+    return true;
+}
+#endif
 bool Model::gpus_are_gfx12() const { return p_->rdna4(); }
 bool Model::draft(int y, std::vector<int>& d, std::vector<float>& c, std::string& err, float t, float tp, int tk,
                   float mp, uint64_t seed, uint64_t counter) {

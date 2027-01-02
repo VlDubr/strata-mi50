@@ -25,7 +25,7 @@ def harness(enable_mflashkv=True):
     slot_take = between('const auto slot_take =', '// SHARED STARTS (#607):')
     proof = between('enum class SsdVerify', '#endif')
     scan = between('if (slot_max > 0) {\n        std::error_code ec;\n        std::filesystem::create_directories(slot_dir, ec);',
-                   'if (slot_max > 0) {\n#if !defined(_WIN32)')
+                   '// READY precedes the optional slot scan.')
     define = '#define STRATA_ENABLE_MFLASHKV 1\n' if enable_mflashkv else '#undef STRATA_ENABLE_MFLASHKV\n'
     return (define + TEST.replace('@SLOTS@', slot_struct)
                           .replace('@PROOF@', proof)
