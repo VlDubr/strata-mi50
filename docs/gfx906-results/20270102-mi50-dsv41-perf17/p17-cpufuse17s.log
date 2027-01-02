@@ -1,0 +1,90 @@
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=1214 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=34 base_us=237.3150 alt_us=237.6787 saved_pct=-0.153 abba_pct=0.281 baab_pct=0.017 wins=6/10 base_p95=257.7170 alt_p95=259.4200
+trial format=16 T=1 mode=pipeline parity=34 base_us=238.5553 alt_us=238.8292 saved_pct=-0.115 abba_pct=-0.646 baab_pct=-0.403 wins=3/10 base_p95=256.9860 alt_p95=258.5990
+trial format=16 T=2 mode=batch parity=34 base_us=259.1925 alt_us=258.2438 saved_pct=0.366 abba_pct=0.357 baab_pct=-0.119 wins=6/10 base_p95=277.8450 alt_p95=278.9260
+trial format=16 T=2 mode=pipeline parity=34 base_us=258.5620 alt_us=259.6608 saved_pct=-0.425 abba_pct=-0.342 baab_pct=-0.437 wins=1/10 base_p95=277.5530 alt_p95=277.7640
+trial format=17 T=1 mode=batch parity=34 base_us=241.2928 alt_us=240.8356 saved_pct=0.189 abba_pct=0.058 baab_pct=0.068 wins=7/10 base_p95=264.1290 alt_p95=261.6240
+trial format=17 T=1 mode=pipeline parity=34 base_us=241.9260 alt_us=242.5223 saved_pct=-0.247 abba_pct=0.403 baab_pct=-0.647 wins=4/10 base_p95=262.2350 alt_p95=264.0090
+trial format=17 T=2 mode=batch parity=34 base_us=261.6371 alt_us=260.9174 saved_pct=0.275 abba_pct=0.422 baab_pct=0.211 wins=7/10 base_p95=281.0300 alt_p95=280.3090
+trial format=17 T=2 mode=pipeline parity=34 base_us=262.8875 alt_us=262.2067 saved_pct=0.259 abba_pct=0.241 baab_pct=-0.144 wins=6/10 base_p95=283.1140 alt_p95=282.5030
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=1 seed=1214 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=4 base_us=148.2871 alt_us=147.7510 saved_pct=0.362 abba_pct=0.390 baab_pct=0.060 wins=9/10 base_p95=163.9140 alt_p95=164.7150
+trial format=16 T=1 mode=pipeline parity=4 base_us=148.5011 alt_us=148.9886 saved_pct=-0.328 abba_pct=-0.105 baab_pct=-0.314 wins=2/10 base_p95=155.2770 alt_p95=155.3370
+trial format=16 T=2 mode=batch parity=4 base_us=191.1361 alt_us=190.5499 saved_pct=0.307 abba_pct=0.077 baab_pct=0.452 wins=8/10 base_p95=209.2180 alt_p95=209.3180
+trial format=16 T=2 mode=pipeline parity=4 base_us=191.0900 alt_us=191.4544 saved_pct=-0.191 abba_pct=-0.270 baab_pct=-0.122 wins=1/10 base_p95=198.4780 alt_p95=198.7480
+trial format=17 T=1 mode=batch parity=4 base_us=153.2604 alt_us=153.1915 saved_pct=0.045 abba_pct=-0.038 baab_pct=-0.085 wins=3/10 base_p95=159.9460 alt_p95=160.5270
+trial format=17 T=1 mode=pipeline parity=4 base_us=153.0344 alt_us=154.0642 saved_pct=-0.673 abba_pct=-0.642 baab_pct=-1.047 wins=1/10 base_p95=159.9460 alt_p95=163.9440
+trial format=17 T=2 mode=batch parity=4 base_us=197.1864 alt_us=196.3430 saved_pct=0.428 abba_pct=0.470 baab_pct=0.395 wins=9/10 base_p95=204.3080 alt_p95=203.3660
+trial format=17 T=2 mode=pipeline parity=4 base_us=197.2711 alt_us=197.6595 saved_pct=-0.197 abba_pct=-0.052 baab_pct=-0.408 wins=1/10 base_p95=205.4900 alt_p95=206.8930
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=1214 spin_us=20000 mxcsr=1f80 gap_us=300
+trial format=16 T=1 mode=batch parity=34 base_us=263.5767 alt_us=263.9738 saved_pct=-0.151 abba_pct=-0.197 baab_pct=-0.708 wins=4/10 base_p95=360.2170 alt_p95=357.6520
+trial format=16 T=1 mode=pipeline parity=34 base_us=264.2138 alt_us=265.6857 saved_pct=-0.557 abba_pct=-0.363 baab_pct=-0.849 wins=0/10 base_p95=358.8740 alt_p95=364.0030
+trial format=16 T=2 mode=batch parity=34 base_us=278.6204 alt_us=279.0660 saved_pct=-0.160 abba_pct=-0.267 baab_pct=-0.190 wins=2/10 base_p95=363.7330 alt_p95=367.3900
+trial format=16 T=2 mode=pipeline parity=34 base_us=279.5374 alt_us=282.0616 saved_pct=-0.903 abba_pct=-0.840 baab_pct=-1.121 wins=2/10 base_p95=364.8050 alt_p95=367.3700
+trial format=17 T=1 mode=batch parity=34 base_us=265.1128 alt_us=266.3204 saved_pct=-0.455 abba_pct=-0.203 baab_pct=-0.857 wins=2/10 base_p95=372.1190 alt_p95=371.3870
+trial format=17 T=1 mode=pipeline parity=34 base_us=266.5915 alt_us=267.8929 saved_pct=-0.488 abba_pct=-0.584 baab_pct=-0.901 wins=2/10 base_p95=374.5130 alt_p95=376.8570
+trial format=17 T=2 mode=batch parity=34 base_us=279.2095 alt_us=279.4031 saved_pct=-0.069 abba_pct=-0.090 baab_pct=0.234 wins=5/10 base_p95=379.6620 alt_p95=381.0450
+trial format=17 T=2 mode=pipeline parity=34 base_us=280.8074 alt_us=282.8541 saved_pct=-0.729 abba_pct=-0.921 baab_pct=-1.298 wins=0/10 base_p95=381.7160 alt_p95=383.1490
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=5417 spin_us=20000 mxcsr=1f80 gap_us=300
+trial format=16 T=1 mode=batch parity=34 base_us=262.9379 alt_us=263.8006 saved_pct=-0.328 abba_pct=0.418 baab_pct=-0.486 wins=4/10 base_p95=364.6550 alt_p95=363.9040
+trial format=16 T=1 mode=pipeline parity=34 base_us=262.7626 alt_us=264.7106 saved_pct=-0.741 abba_pct=-0.777 baab_pct=-1.060 wins=1/10 base_p95=368.3520 alt_p95=367.5310
+trial format=16 T=2 mode=batch parity=34 base_us=279.7954 alt_us=280.6919 saved_pct=-0.320 abba_pct=-0.341 baab_pct=-0.345 wins=4/10 base_p95=370.0650 alt_p95=371.2270
+trial format=16 T=2 mode=pipeline parity=34 base_us=279.3626 alt_us=281.1816 saved_pct=-0.651 abba_pct=-0.762 baab_pct=-0.981 wins=0/10 base_p95=371.3270 alt_p95=373.1410
+trial format=17 T=1 mode=batch parity=34 base_us=264.9762 alt_us=266.6040 saved_pct=-0.614 abba_pct=-0.409 baab_pct=-0.868 wins=2/10 base_p95=338.9480 alt_p95=344.0060
+trial format=17 T=1 mode=pipeline parity=34 base_us=264.2775 alt_us=264.8702 saved_pct=-0.224 abba_pct=-0.434 baab_pct=-0.695 wins=1/10 base_p95=343.6060 alt_p95=343.6160
+trial format=17 T=2 mode=batch parity=34 base_us=279.1373 alt_us=279.7478 saved_pct=-0.219 abba_pct=-0.074 baab_pct=-0.543 wins=4/10 base_p95=348.9060 alt_p95=350.0680
+trial format=17 T=2 mode=pipeline parity=34 base_us=279.5179 alt_us=280.8919 saved_pct=-0.492 abba_pct=-0.419 baab_pct=-0.816 wins=1/10 base_p95=349.6080 alt_p95=353.4140
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=1 seed=5417 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=4 base_us=147.8545 alt_us=146.9290 saved_pct=0.626 abba_pct=1.020 baab_pct=0.160 wins=8/10 base_p95=163.5620 alt_p95=163.4530
+trial format=16 T=1 mode=pipeline parity=4 base_us=147.9654 alt_us=148.6841 saved_pct=-0.486 abba_pct=-0.616 baab_pct=-0.392 wins=1/10 base_p95=156.6300 alt_p95=154.9070
+trial format=16 T=2 mode=batch parity=4 base_us=190.2929 alt_us=189.6984 saved_pct=0.312 abba_pct=0.274 baab_pct=0.340 wins=9/10 base_p95=196.6440 alt_p95=196.4540
+trial format=16 T=2 mode=pipeline parity=4 base_us=190.7929 alt_us=191.5170 saved_pct=-0.380 abba_pct=-0.320 baab_pct=-0.349 wins=0/10 base_p95=197.4160 alt_p95=198.7280
+trial format=17 T=1 mode=batch parity=4 base_us=153.7926 alt_us=153.0440 saved_pct=0.487 abba_pct=0.568 baab_pct=0.564 wins=8/10 base_p95=164.3440 alt_p95=161.0780
+trial format=17 T=1 mode=pipeline parity=4 base_us=154.3232 alt_us=154.6032 saved_pct=-0.181 abba_pct=0.056 baab_pct=-0.343 wins=4/10 base_p95=161.4480 alt_p95=161.3980
+trial format=17 T=2 mode=batch parity=4 base_us=197.8001 alt_us=197.2287 saved_pct=0.289 abba_pct=0.270 baab_pct=0.373 wins=10/10 base_p95=203.7470 alt_p95=203.7270
+trial format=17 T=2 mode=pipeline parity=4 base_us=197.6699 alt_us=198.0606 saved_pct=-0.198 abba_pct=-0.112 baab_pct=-0.200 wins=3/10 base_p95=205.1200 alt_p95=204.7490
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=5417 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=34 base_us=248.1692 alt_us=248.2881 saved_pct=-0.048 abba_pct=-0.088 baab_pct=-0.068 wins=4/10 base_p95=325.9130 alt_p95=324.5400
+trial format=16 T=1 mode=pipeline parity=34 base_us=248.0164 alt_us=248.5667 saved_pct=-0.222 abba_pct=0.014 baab_pct=-0.980 wins=4/10 base_p95=323.7090 alt_p95=326.4440
+trial format=16 T=2 mode=batch parity=34 base_us=266.4821 alt_us=266.7617 saved_pct=-0.105 abba_pct=-0.171 baab_pct=-0.288 wins=3/10 base_p95=329.1090 alt_p95=329.0890
+trial format=16 T=2 mode=pipeline parity=34 base_us=266.2411 alt_us=267.0252 saved_pct=-0.294 abba_pct=-0.360 baab_pct=-0.522 wins=2/10 base_p95=326.1240 alt_p95=328.3670
+trial format=17 T=1 mode=batch parity=34 base_us=250.2218 alt_us=250.5452 saved_pct=-0.129 abba_pct=-0.045 baab_pct=-0.573 wins=2/10 base_p95=347.5230 alt_p95=350.7190
+trial format=17 T=1 mode=pipeline parity=34 base_us=251.0086 alt_us=251.9832 saved_pct=-0.388 abba_pct=-0.132 baab_pct=-0.692 wins=2/10 base_p95=350.0580 alt_p95=349.4570
+trial format=17 T=2 mode=batch parity=34 base_us=268.4255 alt_us=268.1134 saved_pct=0.116 abba_pct=0.235 baab_pct=-0.166 wins=5/10 base_p95=359.9770 alt_p95=361.4990
+trial format=17 T=2 mode=pipeline parity=34 base_us=269.0947 alt_us=269.6069 saved_pct=-0.190 abba_pct=-0.175 baab_pct=-0.321 wins=3/10 base_p95=359.9960 alt_p95=359.8960
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=1 seed=8003 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=4 base_us=148.6990 alt_us=148.3044 saved_pct=0.265 abba_pct=0.251 baab_pct=0.059 wins=7/10 base_p95=155.6580 alt_p95=156.5700
+trial format=16 T=1 mode=pipeline parity=4 base_us=149.2698 alt_us=150.0127 saved_pct=-0.498 abba_pct=-0.466 baab_pct=-0.696 wins=0/10 base_p95=164.6150 alt_p95=165.3860
+trial format=16 T=2 mode=batch parity=4 base_us=191.5509 alt_us=190.7992 saved_pct=0.392 abba_pct=0.512 baab_pct=0.266 wins=9/10 base_p95=198.4080 alt_p95=198.5680
+trial format=16 T=2 mode=pipeline parity=4 base_us=191.7893 alt_us=191.8952 saved_pct=-0.055 abba_pct=0.220 baab_pct=-0.218 wins=5/10 base_p95=203.2160 alt_p95=204.6090
+trial format=17 T=1 mode=batch parity=4 base_us=153.9277 alt_us=153.2596 saved_pct=0.434 abba_pct=0.090 baab_pct=-0.185 wins=6/10 base_p95=160.2260 alt_p95=159.2150
+trial format=17 T=1 mode=pipeline parity=4 base_us=153.6361 alt_us=155.4098 saved_pct=-1.154 abba_pct=-0.691 baab_pct=-0.819 wins=0/10 base_p95=160.9280 alt_p95=163.1720
+trial format=17 T=2 mode=batch parity=4 base_us=197.4441 alt_us=196.9583 saved_pct=0.246 abba_pct=0.477 baab_pct=0.098 wins=9/10 base_p95=204.0480 alt_p95=203.9780
+trial format=17 T=2 mode=pipeline parity=4 base_us=197.6769 alt_us=198.2614 saved_pct=-0.296 abba_pct=-0.213 baab_pct=-0.253 wins=0/10 base_p95=207.3140 alt_p95=209.2780
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=8003 spin_us=20000 mxcsr=1f80 gap_us=0
+trial format=16 T=1 mode=batch parity=34 base_us=255.9840 alt_us=256.5887 saved_pct=-0.236 abba_pct=-0.143 baab_pct=-0.702 wins=1/10 base_p95=323.0280 alt_p95=325.9530
+trial format=16 T=1 mode=pipeline parity=34 base_us=255.0097 alt_us=255.7776 saved_pct=-0.301 abba_pct=-0.272 baab_pct=-0.445 wins=1/10 base_p95=322.7370 alt_p95=323.0980
+trial format=16 T=2 mode=batch parity=34 base_us=273.9415 alt_us=274.7826 saved_pct=-0.307 abba_pct=0.151 baab_pct=-0.582 wins=3/10 base_p95=335.9220 alt_p95=335.5610
+trial format=16 T=2 mode=pipeline parity=34 base_us=274.3002 alt_us=275.4137 saved_pct=-0.406 abba_pct=-0.169 baab_pct=-0.775 wins=2/10 base_p95=333.2670 alt_p95=335.2910
+trial format=17 T=1 mode=batch parity=34 base_us=256.0000 alt_us=256.0684 saved_pct=-0.027 abba_pct=0.217 baab_pct=-0.299 wins=4/10 base_p95=339.7390 alt_p95=337.6850
+trial format=17 T=1 mode=pipeline parity=34 base_us=256.0347 alt_us=256.0545 saved_pct=-0.008 abba_pct=0.035 baab_pct=-0.248 wins=5/10 base_p95=338.8670 alt_p95=336.9640
+trial format=17 T=2 mode=batch parity=34 base_us=274.6448 alt_us=274.7016 saved_pct=-0.021 abba_pct=-0.175 baab_pct=-0.309 wins=3/10 base_p95=351.5810 alt_p95=352.0020
+trial format=17 T=2 mode=pipeline parity=34 base_us=274.3102 alt_us=275.0538 saved_pct=-0.271 abba_pct=-0.163 baab_pct=-0.332 wins=1/10 base_p95=349.9180 alt_p95=350.3990
+PASS cpufuse17s cases=8
+cpufuse17s threads=16 available=16 rounds=10 calls=32 copies=16 seed=8003 spin_us=20000 mxcsr=1f80 gap_us=300
+trial format=16 T=1 mode=batch parity=34 base_us=272.2656 alt_us=272.7405 saved_pct=-0.174 abba_pct=-0.241 baab_pct=-0.385 wins=4/10 base_p95=362.2710 alt_p95=358.9940
+trial format=16 T=1 mode=pipeline parity=34 base_us=272.9257 alt_us=274.4550 saved_pct=-0.560 abba_pct=-0.163 baab_pct=-0.830 wins=0/10 base_p95=362.4410 alt_p95=363.1720
+trial format=16 T=2 mode=batch parity=34 base_us=289.0375 alt_us=289.0006 saved_pct=0.013 abba_pct=0.139 baab_pct=-0.763 wins=5/10 base_p95=364.3140 alt_p95=366.3280
+trial format=16 T=2 mode=pipeline parity=34 base_us=289.5360 alt_us=291.3526 saved_pct=-0.627 abba_pct=-0.566 baab_pct=-0.793 wins=1/10 base_p95=368.7130 alt_p95=371.4180
+trial format=17 T=1 mode=batch parity=34 base_us=273.2436 alt_us=272.5856 saved_pct=0.241 abba_pct=0.488 baab_pct=-0.495 wins=5/10 base_p95=358.1030 alt_p95=355.6580
+trial format=17 T=1 mode=pipeline parity=34 base_us=273.2723 alt_us=274.4226 saved_pct=-0.421 abba_pct=-0.792 baab_pct=-0.764 wins=0/10 base_p95=356.8710 alt_p95=355.4380
+trial format=17 T=2 mode=batch parity=34 base_us=287.4355 alt_us=287.1978 saved_pct=0.083 abba_pct=-0.080 baab_pct=-0.411 wins=4/10 base_p95=363.5930 alt_p95=362.7010
+trial format=17 T=2 mode=pipeline parity=34 base_us=287.6591 alt_us=289.9624 saved_pct=-0.801 abba_pct=-0.635 baab_pct=-1.129 wins=0/10 base_p95=364.3840 alt_p95=364.8460
+PASS cpufuse17s cases=8

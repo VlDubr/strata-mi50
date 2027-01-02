@@ -157,6 +157,53 @@ python3 -B transfers.py --contexts p17j
 python3 -B waits.py p17j:262040
 ```
 
+## One CPU expert with one or two tokens
+
+The [server microbenchmark](p17-cpufuse17s.log) compares two pool
+dispatches per expert with a single dispatch. The last producer
+quantizes the intermediate values before the down projection. A
+second variant uses the existing pipeline. All nine processes
+completed successfully. Every output matched the original for
+the tested inputs. These tests use synthetic weights and a pool
+on 16 physical EPYC cores.
+
+The table reports median time saved by the single dispatch across
+three seeds. Each comparison alternates ABBA and BAAB for ten rounds
+with 32 calls per block. Negative values mean slower execution.
+
+| Weight type | Tokens | One hot set | 16 sets | 16 sets with 300 µs gaps |
+|---|---:|---:|---:|---:|
+| IQ2_XXS | 1 | 0.362% | −0.153% | −0.174% |
+| IQ2_XXS | 2 | 0.312% | −0.105% | −0.160% |
+| IQ2_XS | 1 | 0.434% | −0.027% | −0.455% |
+| IQ2_XS | 2 | 0.289% | 0.116% | −0.069% |
+
+With rotating weights only three of 24 comparisons improve in both
+orders, and 12 regress at p95. The pipeline improves in both orders
+in zero of 24. Keep the two original dispatches. The bank offset
+also changes with block order, so per-order differences include
+both effects.
+
+The [probe generator](mi50_cpufuse_probe17.py) reconstructs the
+measured C++ source using the [harness](mi50_cpufuse_probe17.inc)
+and checked engine fragments. It verifies the complete SHA-256
+before writing. Use the same engine revision as this report if a
+later kernel change invalidates the fragments.
+
+```sh
+python3 -B mi50_cpufuse_probe17.py --out /tmp/cpufuse17s.cpp
+g++ -std=c++17 -O3 -march=native -pthread /tmp/cpufuse17s.cpp -o /tmp/cpufuse17s
+taskset -c 0-15 /tmp/cpufuse17s 10 32 16 1214 0
+```
+
+The example runs the first block. The validator lists all nine
+combinations in launch order. Recheck the recorded trial from this
+directory with the successful shell status.
+
+```sh
+python3 -B cpufusedata17.py --exit-code 0 --report-only
+```
+
 ## Recheck from this directory
 
 [kernel17.py](kernel17.py) checks the source links, summarizes the router, expert and slab trials and replays the two rounding failures from their input fields. The fields come from reproducing the seeded maps. The archived failure log records offsets and outputs only.
