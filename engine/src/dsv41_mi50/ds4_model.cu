@@ -15609,10 +15609,13 @@ struct Model::Impl {
         // point held in the stage's scratch buffers. Once the first mark
         // is reached the current row must finish before another can start.
         bool yielded = false;
-        // DS4_MI50_SIDE17: set once the gate exists. Stage threads start each
-        // row without a gate so run_dev_chunks keeps reuse (its decision
-        // precedes chunk 0); allow_chunk re-arms the gate from then on.
+        // SIDE17 and BATCH17 arm the gate in allow_chunk, after the
+        // per-run reuse decision and before the first layer starts.
         PromptGate* side_gate = nullptr;
+        int batch17 = 0;
+        // Only read at a run boundary. A parked worker may already be part
+        // way through a row when the first reply becomes available.
+        std::atomic<bool> close_reuse17{false};
         // Stage zero writes this before admitting each chunk. The controller
         // reads it only with all workers parked or departed under the gate.
         bool pipeline_full = false;
@@ -15701,8 +15704,23 @@ struct Model::Impl {
         // Mutable expert caches and tensor splits were excluded above.
         // On cancellation prompt_finish restores even the last skipped row's
         // outstanding slots after all workers have joined.
-        if (env_tri("DS4_PROMPT_CARRY") == 1)
+        const bool carry = env_tri("DS4_PROMPT_CARRY") == 1;
+        if (carry)
             for (Run& r : runs) r.reuse_chunks = events;
+#if defined(STRATA_USE_HIP)
+        // flow15 was enabled at load only for gfx906 with pinned shadows.
+        // Leave the long-context metadata path and cross-prompt ownership
+        // untouched. The last chunk restores every borrowed slot on cs.
+        const char* mode17 = std::getenv("DS4_MI50_BATCH17");
+        if (start_on_first && !side && !carry && mode17 && (mode17[0] == '1' || mode17[0] == '2') &&
+            !mode17[1] && env_tri("DS4_PROMPT_FENCES") == 1 &&
+            std::all_of(chunks.begin(), chunks.end(), [](const auto& c) {
+                return c->flow15 && c->prompt_direct && !c->direct;
+            }) && std::all_of(runs.begin(), runs.end(), [](const Run& r) {
+                return r.p0.front() == 0 && r.T.size() >= 4 && r.p0.back() + r.T.back() < 32768;
+            }))
+            batch17 = mode17[0] - '0';
+#endif
         batch_logits.resize(nr * g.vocab);
         n_logits = 1;
         logits_all = prof_chunk = run_yields = halted = false;
@@ -15729,7 +15747,7 @@ struct Model::Impl {
         }
         auto& stages = decode ? prompt_workers : workers;
         PromptGate gate(stages.size());
-        if (side) side_gate = &gate;
+        if (side || batch17) side_gate = &gate;
         const int bound = sq_bound;
         seq_park();
         for (size_t i = 0; i < nr; ++i) {
@@ -15754,7 +15772,7 @@ struct Model::Impl {
             CK(cudaStreamSynchronize(chunks[di]->cs));
             return true;
         };
-        std::vector<std::function<void()>> park(side ? devs.size() : 0);
+        std::vector<std::function<void()>> park(side_gate ? devs.size() : 0);
         for (size_t di = 0; di < park.size(); ++di)
             park[di] = [&, di] {
                 if (failed.load() || !chunks[di]) return;
@@ -15789,9 +15807,10 @@ struct Model::Impl {
                         }
                         if (failed.load() || dispatch[i].load() == -1) continue;
                     }
-                    // The reuse decision at the start of the row must not
-                    // see a gate. allow_chunk sets it again before chunk 0.
-                    if (side_gate) active_prompt_gate = nullptr;
+                    // Mode 2 leaves the gate in place for rows starting after
+                    // the first publication. In-flight rows keep their policy.
+                    if (side_gate && !close_reuse17.load(std::memory_order_acquire))
+                        active_prompt_gate = nullptr;
                     const bool ok = run_dev_chunks((int) di, r, errors[di]);
                     if (decode) active_prompt_gate = &gate;
                     if (!ok && errors[di] == kHalted && !failed.load()) {
@@ -15811,6 +15830,11 @@ struct Model::Impl {
                     if (publish) finished[i].fetch_add(1, std::memory_order_acq_rel);
                 }
                 if (decode) {
+                    // A cancelled last row may have skipped finish_prompt_stage.
+                    // Publish departure only after this device can safely decode.
+                    // On error failed suppresses decode and prompt_finish retries
+                    // cleanup once all stages have joined.
+                    if (batch17) park[di]();
                     active_prompt_gate = nullptr;
                     active_prompt_park = nullptr;
                     gate.depart();
@@ -15909,6 +15933,7 @@ struct Model::Impl {
                             while (row_ready()) {
                                 pair_deadline = 0;
                                 const size_t i = published++;
+                                if (batch17 == 2 && !i) close_reuse17.store(true, std::memory_order_release);
                                 commit_row(i);
                                 seq_bind(bound);
                                 publish((int) i);
@@ -15923,9 +15948,9 @@ struct Model::Impl {
                         seq_park();
                         n_logits = 1;
                         logits_all = false;
-                        // Side decode read restored slots on st. It must be
+                        // Decode read restored slots on st. It must be
                         // done before a resumed stage fills them again.
-                        if (overlap || side) {
+                        if (overlap || side_gate) {
                             if (!drain_decode_streams(err)) failed.store(true);
                             if (overlap) swap_decode_streams();
                         }
@@ -15960,6 +15985,9 @@ struct Model::Impl {
         for (size_t i = published; i < nr; ++i) commit_row(i);
         seq_bind(bound);
         if (std::getenv("DS4_FLOW_STATS")) {
+            if (batch17)
+                std::fprintf(stderr, "ds4 batch17 mode=%d requests=%zu early=%zu decode_ms=%.2f\n",
+                             batch17, nr, published, decode_ms);
             for (size_t di = 0; di < chunks.size(); ++di) {
                 const Chunk& c = *chunks[di];
                 c.fat17.report(devs[di].id);
@@ -15967,7 +15995,7 @@ struct Model::Impl {
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
                              (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
-                if (c.evict17 && c.reuse_enabled)
+                if (c.evict17 && (c.reuse_enabled || batch17))
                     std::fprintf(stderr, "ds4 evict17 gpu=%d evictions=%llu balanced=%d\n", devs[di].id,
                                  (unsigned long long) c.evictions17, c.fills == c.restores + c.evictions17);
                 if (c.trace_fences) c.fences.report(devs[di].id);

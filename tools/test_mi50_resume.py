@@ -40,7 +40,7 @@ def harness():
         between('    struct Run {', '        void snaps('), '    };',
         DEVICE_STUBS.replace('@START@', between('if (qstate && run.p0.front()', 'c.n_file = 0;'))
                     .replace('@GATE@', between('if (run.allow_chunk &&', 'if (!chunk_go(k))')),
-        between('    void swap_decode_streams()', '\n#endif'), DRIVER,
+        between('    void swap_decode_streams()', '\n#endif\n\n    // n tokens at positions'), DRIVER,
     ])
 
 
@@ -70,7 +70,7 @@ using namespace strata::ds4;
 struct Chunk {
     @FENCES@
     Fat17Gemm fat17;
-    bool flow = true, borrow = false, lm = false;
+    bool flow = true, borrow = false, lm = false, direct = false, prompt_direct = true;
     int cs = 0;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;
     bool evict17 = false, reuse_enabled = false;
@@ -120,14 +120,27 @@ DEVICE_STUBS = r'''
     std::atomic<int> chunk_rec[16]{};
     int chunk_done[16]{}, cudaSuccess = 0;
     int cudaSetDevice(int) { return cudaSuccess; }
-    int cudaStreamSynchronize(int& stream) { ++stream; return cudaSuccess; }
+    int cudaStreamSynchronize(int& stream) {
+        if (expect17) for (int di = 0; di < 4; ++di) {
+            if (&stream == &devs[di].st && pending17[di]) {
+                if (di == 0 && fail17 == 2) return -1;
+                pending17[di] = 0;
+            }
+        }
+        ++stream;
+        return cudaSuccess;
+    }
     const char* cudaGetErrorString(int) { return "sync failed"; }
     int cudaEventQuery(int) { return cudaSuccess; }
     int ctok(int j, int t) { return j * 1024 + t; }
     int marks_cap() { return 4; }
     int yoco_layer() { return -1; }
     int head_nm() { return 1; }
-    int env_tri(const char*) { return 0; }
+    bool carry17 = false, fences17 = true;
+    int env_tri(const char* key) {
+        return std::string(key) == "DS4_PROMPT_CARRY" ? carry17 :
+               std::string(key) == "DS4_PROMPT_FENCES" ? fences17 : 0;
+    }
     double now_ms() {
         const auto now = std::chrono::steady_clock::now().time_since_epoch();
         // Simulate a slow partner without making this test wait ten seconds.
@@ -145,12 +158,24 @@ DEVICE_STUBS = r'''
     bool ensure_prompt_snapshots(size_t, std::string&) { return true; }
     // DS4_MI50_SIDE17: count restores of borrowed slots and where they ran.
     bool side17 = false;
+    int expect17 = 0, fail17 = 0;
+    bool skip_last17 = false;
+    std::atomic<int> entered17[4]{}, closed17[4]{}, pending17[4]{};
+    bool dirty17 = false;
+    void assert_clean17() {
+        for (int di = 0; di < 4; ++di) {
+            assert(!pending17[di] && L[di].reuse.own < 0);
+            assert(!devs[di].xcnt && !devs[di].attn_scr && devs[di].decode_st == 100);
+        }
+        assert(!restored_on_controller);
+    }
     std::atomic<bool> side_held{false};
     std::thread::id controller_id;
     std::atomic<int> restored[4]{};
     std::atomic<bool> restored_on_controller{false};
     bool restore_prompt_stage(int di, std::string&) {
         bool owned = false;
+        if (expect17 && di == 0 && fail17 == 1 && L[0].reuse.own >= 0) return false;
         for (int il : chunks[di]->fl_layers)
             if (L[il].reuse.own >= 0) {
                 owned = true;
@@ -158,6 +183,7 @@ DEVICE_STUBS = r'''
             }
         if (owned) {
             ++restored[di];
+            if (expect17) pending17[di] = 1;
             if (std::this_thread::get_id() == controller_id) restored_on_controller = true;
         }
         return true;
@@ -183,6 +209,10 @@ DEVICE_STUBS = r'''
         }
     }
     void check_ordered() {
+        if (expect17) {
+            assert_clean17();
+            return;
+        }
         // All four devices now have work. Preserve FIFO ordering on their
         // prefill streams without a swap or an explicit synchronization.
         for (auto& d : devs) {
@@ -192,6 +222,10 @@ DEVICE_STUBS = r'''
     }
     bool finish_prompt_stage(int di, Run& run, float* row, std::string&) {
         if (!early) return true;
+        if (expect17 && run.prompt_seq != 3) {
+            // Last chunk restored by the production copy stream.
+            L[di].reuse.own = -1;
+        }
         const int s = run.prompt_seq;
         // Let the head finish before stage zero. The head's logit row
         // alone cannot establish that the other stages saved their KV.
@@ -208,11 +242,19 @@ DEVICE_STUBS = r'''
                 std::this_thread::yield();
             } while (now_ms() < until);
         }
+        if (skip_last17 && di == 3 && !s) {
+            // Keep the first publication pending while other stages leave.
+            while ((!restored[0] || !restored[1] || !restored[2]) && !run.failed->load())
+                std::this_thread::yield();
+        }
         if (di == 3) row[0] = float(s);
         assert(!(finished[s].fetch_or(1 << di) & (1 << di)));
         return true;
     }
-    bool prompt_finish(std::string&) { return true; }
+    bool prompt_finish(std::string&) {
+        if (expect17 && !fail17) assert_clean17();
+        return true;
+    }
 
     Trial() {
         sqs.resize(4);
@@ -265,6 +307,17 @@ DEVICE_STUBS = r'''
         c.n_spec = 2 + di;
         // The row's reuse decision must not see a gate.
         if (side17) assert(!active_prompt_gate);
+        if (dirty17) {
+            if (!expect17) assert(active_prompt_gate && !active_prompt_park);
+            else {
+                assert(active_prompt_park && !pending17[di] && L[di].reuse.own < 0);
+                if (active_prompt_gate) {
+                    assert(expect17 == 2 && decoded > 0);
+                    ++closed17[di];
+                } else ++entered17[di];
+                c.reuse_enabled = !active_prompt_gate;
+            }
+        }
         @START@
         const size_t phase = log.size() * items % c.ring_n;
         assert(c.base == phase && c.n_read == phase && c.n_dma == phase && c.n_comp == phase);
@@ -274,6 +327,13 @@ DEVICE_STUBS = r'''
             c.spec_k = k;
             c.it_spec += c.n_spec;
             @GATE@
+            if (dirty17) {
+                assert(active_prompt_gate);
+                if (expect17 && c.reuse_enabled) {
+                    assert(!pending17[di]);
+                    L[di].reuse.own = c.evict17 ? 7 + k : 5;
+                }
+            }
             if (side17) {
                 assert(active_prompt_gate);   // re-armed by allow_chunk
                 if (di == 0 && k == 1) {
@@ -286,6 +346,12 @@ DEVICE_STUBS = r'''
                 }
             }
             // Hold a later prompt in flight until the expected decode turn.
+            if (skip_last17 && di == 3 && run.prompt_seq == 3 && !k) {
+                while (!decoded && !run.failed->load()) {
+                    prompt_poll();
+                    std::this_thread::yield();
+                }
+            }
             if (early && !k && wait_rounds[run.prompt_seq]) {
                 assert(active_prompt_gate);
                 while (decoded < wait_rounds[run.prompt_seq]) {
@@ -435,6 +501,8 @@ DRIVER = r'''
         for (int j = 0; j < length; ++j) assert(toks[j] == ids[0][j] && ctoks[j] == ctok(j, toks[j]));
         assert(ck[1].pos == length - 1 && mk.size() == 1 && mk[0].pos == length - 512);
         early = false;
+        expect17 = 0;
+        dirty17 = false;
         run({1,2,3}, {length,length,length});
         assert(sq_bound == 0 && pos == length + 1 && toks.back() == 90 && ctoks.back() == ctok(length, 90));
         assert(ck[1].pos == length - 1 && mk.size() == 1 && mk[0].pos == length - 512);
@@ -453,7 +521,8 @@ DRIVER = r'''
         const bool combine = test == paired;
         wait_rounds[2] = combine ? 1 : 2;
         wait_rounds[3] = test == skipped ? 2 : wait_rounds[2] + 1;
-        const std::vector<int> lengths{1024, 1024, 1024, test == uneven ? 1281 : 1024};
+        const std::vector<int> lengths = dirty17 ? std::vector<int>(4, 2546) :
+            std::vector<int>{1024, 1024, 1024, test == uneven ? 1281 : 1024};
         std::vector<const int*> data;
         for (int s = 0; s < 4; ++s) {
             ids[s].assign(lengths[s], 10 + s);
@@ -512,6 +581,55 @@ DRIVER = r'''
             assert(pos == int(ids[s].size()) && toks == ids[s] && ctoks.size() == toks.size());
             assert(ctoks.back() == ctok(pos - 1, toks.back()) && ck[1].pos == lengths[s] - 1);
         }
+    }
+
+    void configure17(const char* mode, int expected, bool evict = true) {
+        setenv("DS4_MI50_BATCH17", mode, 1);
+        controller_id = std::this_thread::get_id();
+        dirty17 = true;
+        expect17 = expected;
+        for (int d = 0; d < 4; ++d) {
+            chunks[d]->flow15 = true;
+            chunks[d]->fl_layers = {d};
+            chunks[d]->evict17 = evict;
+            L[d].prompt_slots = 1;
+        }
+    }
+
+    void skipped_final17(int failure) {
+        configure17("1", 1);
+        skip_last17 = early = true;
+        fail17 = failure;
+        wait_rounds[3] = 0;
+        std::vector<const int*> data;
+        for (int s : {0,3,2}) {
+            ids[s].assign(2546, 10 + s);
+            data.push_back(ids[s].data());
+        }
+        std::vector<int> consumed;
+        std::string err;
+        int published = 0;
+        const auto publish = [&](int row) {
+            assert_clean17();
+            assert(row == 0 && !published && !failure);
+            ++published;
+        };
+        const auto decode = [&] {
+            assert_clean17();
+            assert(published == 1 && decode_slot_base == 2 && !decoded);
+            ++decoded;
+            return false;
+        };
+        const bool ok = prompt_batch({0,3,2}, data, std::vector<int>(3,2546), std::vector<Marks>(3),
+                                     [](int i){ return i == 2; }, {}, err, {}, &consumed, decode, publish);
+        for (auto& w : prompt_workers) assert(w->idle());
+        if (failure) {
+            assert(!ok && !err.empty() && !decoded && !published);
+            return;
+        }
+        assert(ok && err.empty() && decoded == 1 && published == 1);
+        assert((consumed == std::vector<int>{2546,2546,0}));
+        assert(!restored_on_controller && restored[0] && restored[1] && restored[2] && restored[3]);
     }
 
     // A solo row with demand: no pause until asked, then one decode after
@@ -597,6 +715,46 @@ DRIVER = r'''
 };
 
 int main() {
+    unsetenv("DS4_MI50_BATCH17");
+    for (int mode : {1,2}) {
+        Trial t;
+        t.configure17(mode == 1 ? "1" : "2", mode, mode == 1);
+        t.publish_interior_rows(Trial::paired);
+        for (int d = 0; d < 4; ++d) {
+            // A reader may still be waiting for row one's first ticket at the pause.
+            assert(t.entered17[d] >= 1 && t.entered17[d] + t.closed17[d] == 4);
+            assert(mode == 2 ? t.closed17[d] >= 2 : !t.closed17[d]);
+            if (t.entered17[d] > 1) assert(t.restored[d]);
+            assert(!t.pending17[d]);
+        }
+    }
+    {
+        Trial t;
+        t.configure17("1", 1);
+        t.publish_during_prefill(false);
+        for (int d = 0; d < 4; ++d)
+            assert(t.devs[d].st >= 2 && t.restored[d] >= 1);
+    }
+    for (int failure : {0,1,2}) {
+        Trial t;
+        t.skipped_final17(failure);
+    }
+    for (int guard = 0; guard < 6; ++guard) {
+        Trial t;
+        t.configure17(guard == 0 ? "1x" : "1", 0);
+        if (guard == 1) t.chunks[1]->flow15 = false;
+        if (guard == 2) t.chunks[2]->direct = true;
+        if (guard == 3) t.chunks[3]->prompt_direct = false;
+        if (guard == 4) t.carry17 = true;
+        if (guard == 5) t.fences17 = false;
+        t.publish_interior_rows(Trial::paired);
+    }
+    {
+        Trial t;
+        t.configure17("1", 1);
+        t.yield_after_publication();
+    }
+    unsetenv("DS4_MI50_BATCH17");
     Chunk c;
     Trial::FlowCursor cursor;
     c.n_comp = 19;
@@ -724,7 +882,7 @@ int main() {
 @unittest.skipUnless(shutil.which(CXX), 'requires a C++17 compiler')
 class ResumeTest(unittest.TestCase):
     def test_prompt_batch_resume(self):
-        flags = ['-std=c++17', '-pthread', '-I', str(SOURCE)]
+        flags = ['-std=c++17', '-pthread', '-DSTRATA_USE_HIP', '-I', str(SOURCE)]
         if os.environ.get('TSAN') == '1':
             flags += ['-fsanitize=thread', '-fno-pie', '-no-pie']
         elif os.environ.get('UBSAN') == '1':
