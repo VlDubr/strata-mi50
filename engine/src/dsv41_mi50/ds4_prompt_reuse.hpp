@@ -45,7 +45,7 @@ struct Reuse {
         // Candidates are prefiltered against the complete current route.
         // Capture their heat before this chunk updates the observation history.
         std::vector<std::pair<int, int>> victims;
-        if (idle17 && remaining >= 2 && owners_.size() == 48) {
+        if (idle17 && remaining >= 2 && owners_.size() >= 24 && owners_.size() <= 80) {
             for (int j : *idle17) {
                 const int e = owner(j);
                 if (e >= 0 && (size_t) e < counts.size() && counts[(size_t) e] == 0)

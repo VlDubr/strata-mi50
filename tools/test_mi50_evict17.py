@@ -54,9 +54,9 @@ struct Dev { int id = 0, st = 1; };
 struct Layer {
     int il = 0, n_main = 192, n_slots = 192, pv_n = 192, n_exp = 384, k_exp = 1, prompt_slots, nm = 1;
     size_t blob = 1;
-    bool mtp = false;
-    // Distinct one-byte weights for all original slots and all potential guests.
-    uint8_t raw[192] = {}, shadow[48] = {};
+    bool mtp = false, planned17 = false;
+    // Distinct originals and unique guest IDs. Ownership is checked separately.
+    uint8_t raw[192] = {}, shadow[80] = {};
     uint8_t *vram_base = raw, *prompt_shadow = shadow;
     int vs[384], *vs_pin = vs;
     std::vector<int> host_list;
@@ -117,7 +117,8 @@ struct Trial {
         assert(c.fills == c.restores + c.evictions17);
     }
 
-    void replay(bool enabled, unsigned seed) {
+    void replay(bool enabled, unsigned seed, bool planned = false) {
+        L[0].planned17 = planned;
         Layer& l = L[0];
         const int cap = l.prompt_slots;
         c.evict17 = enabled;
@@ -143,7 +144,7 @@ struct Trial {
                     owner[j] = -1;
                     assert(*prompt_at(l, j) == j + 1);
                 } else if (owner[j] < 0) spare.push_back(j);
-                else if (enabled && cap == 48 && !rows[owner[j]]) victims.emplace_back(heat[owner[j]], j);
+                else if (enabled && (cap == 48 || l.planned17) && !rows[owner[j]]) victims.emplace_back(heat[owner[j]], j);
             }
             std::sort(victims.begin(), victims.end());
             for (auto v : victims) spare.push_back(v.second);
@@ -167,7 +168,7 @@ struct Trial {
             }
             assert(c.evictions17 == evictions && c.fills == fills);
         }
-        assert((evictions > 0) == (enabled && cap == 48));
+        assert((evictions > 0) == (enabled && (cap == 48 || l.planned17)));
         finish();
     }
 
@@ -238,6 +239,7 @@ int main() {
         Trial().replay(true, seed);
         Trial().replay(false, seed);
         Trial(40).replay(true, seed);
+        for (int n : {24, 40, 56, 64, 80}) Trial(n).replay(true, seed, true);
     }
     for (bool issued : {false, true})
         for (bool malformed : {false, true}) Trial().cancel(issued, malformed);

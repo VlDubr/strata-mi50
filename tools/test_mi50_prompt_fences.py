@@ -30,7 +30,7 @@ def harness():
             .replace('@FLAG@', between('bool resident_batch =', '\n'))
             .replace('@STATS@', between('bool flow15 =', 'cudaEvent_t bounds_ready'))
             .replace('@DEVICE@', between('#if defined(STRATA_USE_HIP)',
-                                         'std::fprintf(stderr, "ds4: prompt reuse %d slots', shadow))
+                                         '        if (planned)\n            std::fprintf', shadow))
             .replace('@INIT@', between('c.reuse_enabled = !active_prompt_gate',
                                        'if (c.reuse_enabled && (first'))
             .replace('@PUMP@', between('while (c.n_dma < c.n_read &&', 'if (it.bad.load'))

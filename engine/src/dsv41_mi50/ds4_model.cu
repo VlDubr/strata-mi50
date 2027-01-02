@@ -269,7 +269,7 @@ static bool pin_service17(int cpu, int sibling, const char* mode) {
 }
 // the RAM this process can still get: MemAvailable, and below it the tightest cgroup v2 limit on the way to the root
 // (its limit less what is charged, the page cache counted as free: the kernel takes it back); ~0: not known
-uint64_t ram_avail() {
+uint64_t ram_avail(bool conservative17 = false) {
 #if defined(_WIN32)
     return os::ram_avail();
 #endif
@@ -285,21 +285,30 @@ uint64_t ram_avail() {
     }
     std::string cg = read_file("/proc/self/cgroup");   // "0::/user.slice/..."
     const size_t at = cg.find("0::");
+    if (conservative17 && (at == std::string::npos || avail == ~uint64_t{0})) return 0;
     if (at == std::string::npos) return avail;
     cg = cg.substr(at + 3);
     cg = cg.substr(0, cg.find('\n'));
     for (;;) {
         const std::string dir = "/sys/fs/cgroup" + (cg == "/" ? std::string() : cg);
         const std::string mx = read_file(dir + "/memory.max");
+        if (conservative17 && mx.empty() && cg != "/") return 0;
         if (!mx.empty() && mx.compare(0, 3, "max") != 0) {
             const uint64_t lim = std::strtoull(mx.c_str(), nullptr, 10);
-            const uint64_t cur = std::strtoull(read_file(dir + "/memory.current").c_str(), nullptr, 10);
-            uint64_t file = 0;
+            const std::string current = read_file(dir + "/memory.current");
+            if (conservative17 && current.empty()) return 0;
+            const uint64_t cur = std::strtoull(current.c_str(), nullptr, 10);
+            uint64_t file = 0, shmem = 0, inactive = 0;
             std::istringstream st(read_file(dir + "/memory.stat"));
             std::string k;
             uint64_t v = 0;
-            while (st >> k >> v)
+            while (st >> k >> v) {
                 if (k == "file") file = v;
+                if (k == "shmem") shmem = v;
+                if (k == "inactive_file") inactive = v;
+            }
+            // Optional larger pinned pools must not count tmpfs or hot cache as free.
+            if (conservative17) file = std::min(inactive, file > shmem ? file - shmem : 0);
             const uint64_t used = cur > file ? cur - file : 0;
             avail = std::min(avail, lim > used ? lim - used : 0);
         }
@@ -1054,6 +1063,7 @@ struct Layer {
     // It is independent of the slots and profile used by the decode workers.
     uint8_t* prompt_shadow = nullptr;
     int prompt_slots = 0;
+    bool planned17 = false;
     prompt::Reuse reuse;
     uint8_t* xbase = nullptr;
     size_t xstep = 0;
@@ -5523,6 +5533,22 @@ struct Model::Impl {
             if (member(L0, m).dev == c.dev) return m;
         return 0;
     }
+    // Optional per-group sizes. Never change VRAM placement or virtual slots.
+    // Accept exactly four decimal two-digit counts and cap both slots and bytes.
+    static bool parse_reuse17(const char* p, int (&plan)[4]) {
+        if (!p) return false;
+        int total = 0;
+        for (int i = 0; i < 4; ++i) {
+            if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9') return false;
+            const int n = (p[0] - '0') * 10 + p[1] - '0';
+            if (n < 24 || n > 80 || p[2] != (i == 3 ? '\0' : ',')) return false;
+            plan[i] = n;
+            total += n;
+            p += 3;
+        }
+        return total <= 4 * 64;
+    }
+
     // On the static GGUF path, an unused resident slot can hold a cold expert
     // between chunks. Save its original once at model load. No extra VRAM or
     // change to the routing table, virtual slots or summation order.
@@ -5535,18 +5561,60 @@ struct Model::Impl {
         size_t bytes = 0;
         for (const Layer& l : L) {
             if (l.mtp) continue;
-            if (l.nm != 1 || l.n_main != l.n_slots || l.n_main < slots || !l.vram_base ||
+            if ((size_t) l.dev >= chunks.size() || !chunks[l.dev] ||
+                l.nm != 1 || l.n_main != l.n_slots || l.n_main < slots || !l.vram_base ||
                 l.lay.fmt != gg::kFmtMXFP4 || gg::mx_experts(l.lay) ||
                 !chunks[l.dev]->flow || chunks[l.dev]->borrow || unit(l) != l.blob) return true;
+            if (!l.blob || l.blob > (SIZE_MAX - 64 - bytes) / slots) return true;
             bytes += slots * l.blob;
         }
-        const uint64_t avail = ram_avail();
-        if (avail == ~uint64_t{0} || avail < bytes + (12ull << 30)) {
+        uint8_t* shadow = nullptr;
+        int plan[4] = {};
+        bool planned = false;
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+        const auto try_plan = [&](const char* spec) {
+            const char* evict = std::getenv("DS4_MI50_EVICT17");
+            if (!value || std::strcmp(value, "48") || !evict || std::strcmp(evict, "1") ||
+                env_tri("DS4_MI50_FLOW15") != 1 || !parse_reuse17(spec, plan) ||
+                g.nl != 40 || L.size() != 40 || groups.size() != 4 || chunks.size() != 4) return false;
+            for (size_t d = 0; d < 4; ++d) {
+                cudaDeviceProp prop{};
+                if (groups[d].mem.size() != 1 || groups[d].mem[0] != (int) d || !chunks[d] ||
+                    !chunks[d]->prompt_direct || !chunks[d]->bounds_ready || chunks[d]->direct ||
+                    cudaGetDeviceProperties(&prop, devs[d].id) != cudaSuccess || prop.warpSize != 64 ||
+                    std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+                    (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return false;
+            }
+            size_t need = 0;
+            for (int i = 0; i < 40; ++i) {
+                const Layer& l = L[i];
+                const int n = plan[i / 10];
+                if (l.mtp || l.il != i || l.grp != i / 10 || l.dev != l.grp || l.n_exp != 384 ||
+                    l.pv_n != l.n_main || l.n_main < n || l.blob > (SIZE_MAX - 64 - need) / n) return false;
+                need += n * l.blob;
+            }
+            const uint64_t free = ram_avail(true);
+            if (need / 64 + (need % 64 != 0) > bytes / 48 || free == ~uint64_t{0} ||
+                free < need + 64 || free - need - 64 < (12ull << 30)) return false;
+            if (!halloc(shadow, need, err)) {
+                cudaGetLastError();
+                err.clear();
+                return false;
+            }
+            bytes = need;
+            return true;
+        };
+        if (const char* spec = std::getenv("DS4_MI50_REUSE_PLAN17")) {
+            planned = try_plan(spec);
+            if (!planned) std::fprintf(stderr, "ds4: reuse plan17 unavailable, trying original pool\n");
+        }
+#endif
+        const uint64_t avail = planned ? 0 : ram_avail();
+        if (!planned && (avail == ~uint64_t{0} || avail < bytes || avail - bytes < (12ull << 30))) {
             std::fprintf(stderr, "ds4: insufficient host memory for prompt reuse, disabled\n");
             return true;
         }
-        uint8_t* shadow = nullptr;
-        if (!halloc(shadow, bytes, err)) {
+        if (!planned && !halloc(shadow, bytes, err)) {
             std::fprintf(stderr, "ds4: prompt reuse disabled: %s\n", err.c_str());
             err.clear();
             cudaGetLastError();
@@ -5555,10 +5623,12 @@ struct Model::Impl {
         for (Layer& l : L) {
             if (l.mtp) continue;
             CK(cudaSetDevice(devs[l.dev].id));
+            const int n = planned ? plan[l.grp] : slots;
             l.prompt_shadow = shadow;
-            l.prompt_slots = slots;
-            CK(cudaMemcpy(shadow, l.vram_base + (l.n_main - slots) * l.blob, slots * l.blob, cudaMemcpyDeviceToHost));
-            shadow += slots * l.blob;
+            l.prompt_slots = n;
+            l.planned17 = planned;
+            CK(cudaMemcpy(shadow, l.vram_base + (l.n_main - n) * l.blob, n * l.blob, cudaMemcpyDeviceToHost));
+            shadow += n * l.blob;
         }
 #if defined(STRATA_USE_HIP)
         if (env_tri("DS4_MI50_FLOW15") == 1) {
@@ -5575,8 +5645,12 @@ struct Model::Impl {
             }
         }
 #endif
-        std::fprintf(stderr, "ds4: prompt reuse %d slots per layer, %zu bytes pinned and copied once at load\n",
-                     slots, bytes);
+        if (planned)
+            std::fprintf(stderr, "ds4: reuse plan17 groups=%d,%d,%d,%d bytes=%zu\n",
+                         plan[0], plan[1], plan[2], plan[3], bytes);
+        else
+            std::fprintf(stderr, "ds4: prompt reuse %d slots per layer, %zu bytes pinned and copied once at load\n",
+                         slots, bytes);
 #endif
         return true;
     }
@@ -5601,8 +5675,9 @@ struct Model::Impl {
     static bool prompt_idle17(Chunk& c, const Layer& l, int k, const std::vector<int>& b,
                               size_t start, size_t end, std::vector<int>& idle) {
         if (!c.flow15 || !c.flow || !c.prompt_direct || !c.reuse_enabled || c.direct || c.borrow || c.lm ||
-            !c.bounds_ready || !l.prompt_shadow || !l.vram_base || l.prompt_slots != 48 || l.mtp || l.nm != 1 ||
-            l.n_exp != 384 || l.n_main < 48 || l.n_main != l.n_slots || l.pv_n != l.n_main ||
+            !c.bounds_ready || !l.prompt_shadow || !l.vram_base || (!l.planned17 && l.prompt_slots != 48) || l.mtp || l.nm != 1 ||
+            l.prompt_slots < 24 || l.prompt_slots > 80 || l.n_exp != 384 ||
+            l.n_main < l.prompt_slots || l.n_main != l.n_slots || l.pv_n != l.n_main ||
             l.pv_n + l.host_list.size() != 384 || !l.vs_pin || b.size() != 385 || b.front() != 0 ||
             (size_t) k >= c.fl_T.size() || c.fl_yoco >= 0 || c.fl_T[k] <= 0 || l.k_exp <= 0 ||
             b.back() != (int64_t) c.fl_T[k] * l.k_exp || !std::is_sorted(b.begin(), b.end()) ||
@@ -5620,11 +5695,11 @@ struct Model::Impl {
             } else if (it.v < l.pv_n + c.n_spec || b[it.v] == b[it.v + 1]) return false;
             queued[it.e] = true;
         }
-        for (int j = 0; j < 48; ++j) {
+        for (int j = 0; j < l.prompt_slots; ++j) {
             const int e = l.reuse.owner(j);
             if (e < 0) continue;
             if (e >= 384 || l.reuse.slot(e) != j) return false;
-            const int v = l.vs_pin[e], home = l.n_main - 48 + j;
+            const int v = l.vs_pin[e], home = l.n_main - l.prompt_slots + j;
             if (v < l.pv_n || v >= 384 || b[home] != b[home + 1]) return false;
             if (!queued[e] && v >= l.pv_n + c.n_spec && b[v] == b[v + 1]) idle.push_back(j);
         }
