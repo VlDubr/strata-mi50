@@ -7440,6 +7440,36 @@ struct Model::Impl {
             if (la.mx_file[0] != lb.mx_file[0]) return la.mx_file[0] < lb.mx_file[0];
             return la.mx_off[0] + (uint64_t) a.e * la.mx_stride[0] < lb.mx_off[0] + (uint64_t) b.e * lb.mx_stride[0];
         });
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        // The CPU copy temporarily holds both the arena and the source pages.
+        // On the 108 GiB host ~15 GB of CPU pages were reclaimed before pinning,
+        // including still unread pages. Hint away a completed prefix instead.
+        // Keep at least 32 GiB of source payload for restarts, more on larger hosts.
+        size_t release_prefix17 = 0;
+        const char* load17 = std::getenv("DS4_MI50_LOAD17");
+        const char* load17c = std::getenv("DS4_MI50_LOAD17C");
+        if (load17 && !std::strcmp(load17, "1") && load17c && !std::strcmp(load17c, "1") &&
+            pk.gguf && !pk.direct_reads && !o.expert_cache && !ram_tier && o.ram_stripe.empty() &&
+            o.mmap_experts == 0 && !huge_arena && NH == 1 && g.dim == 5120 && g.ff == 2304 &&
+            g.n_exp == 384 && g.nl == 40 && jobs.size() == hot.size() && avail != ~uint64_t{0}) {
+            uint64_t payload = 0;
+            for (const Job& j : jobs)
+                for (int r = 0; r < 3; ++r) payload += mx_part_bytes(L[(size_t) j.layer], r);
+            // Reserve room for dense pages, other cached files and reclaim headroom.
+            const uint64_t reserve = payload + (20ull << 30);
+            const uint64_t keep = std::max<uint64_t>(32ull << 30, avail > reserve ? avail - reserve : 0);
+            uint64_t left = payload;
+            for (const Job& j : jobs) {
+                const Layer& l = L[(size_t) j.layer];
+                const uint64_t n = mx_part_bytes(l, 0) + mx_part_bytes(l, 1) + mx_part_bytes(l, 2);
+                if (left - n < keep) break;
+                left -= n;
+                ++release_prefix17;
+            }
+            std::fprintf(stderr, "ds4 load17c prefix=%zu total=%zu hint_bytes=%llu keep_bytes=%llu\n",
+                         release_prefix17, jobs.size(), (unsigned long long) (payload - left), (unsigned long long) left);
+        }
+#endif
         std::atomic<size_t> ji{0};
         std::atomic<bool> bad{false};
         std::atomic<int64_t> done_b{0};
@@ -7456,6 +7486,13 @@ struct Model::Impl {
                                             ram_part[(size_t) j.slot][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r]))
                                 bad.store(true);
                     }
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                    if (i < release_prefix17 && !bad.load()) {
+                        for (int r = 0; r < 3; ++r)
+                            os::advise(pk.fds[(size_t) l.mx_file[r]], l.mx_off[r] + (uint64_t) j.e * l.mx_stride[r],
+                                       mx_part_bytes(l, r), false);
+                    }
+#endif
                     const int64_t db = done_b.fetch_add((int64_t) l.blob) + (int64_t) l.blob;
                     if (o.verbose && i % 2048 == 0)
                         std::fprintf(stderr, "ds4: copying experts %zu / %zu (%.1f GB, %.2f GB/s)\n", i, jobs.size(), db / 1e9,
