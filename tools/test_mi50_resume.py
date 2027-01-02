@@ -70,6 +70,8 @@ using namespace strata::ds4;
 struct Chunk {
     @FENCES@
     Fat17Gemm fat17;
+    unsigned long long woa_slab17_calls = 0, wob_slab17_calls = 0;
+    bool woa_refused17 = false, wob_refused17 = false;
     bool flow = true, borrow = false, lm = false, direct = false, prompt_direct = true;
     int cs = 0;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;

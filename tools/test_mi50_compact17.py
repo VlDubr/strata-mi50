@@ -28,7 +28,7 @@ def harness():
             .replace("@FIELDS@", section("struct Chunk {", "    int* bounds_pin"))
             .replace("@LAYOUT@", section("    struct Compact16 {", "    // the default chunk where"))
             .replace("@REQUEST@", section("    int requested_long_chunk16(", "    bool alloc_chunks("))
-            .replace("@COMMIT17@", section("    bool compact_chunks17(int rows)", "    // y[r][c] = x16[r]"))
+            .replace("@COMMIT17@", section("    bool compact_chunks17(int rows)", "    static bool woa_slab17_rows("))
             .replace("@ENABLE@", section("long_chunk16 = requested_long_chunk16(dc);", "// the split: each layer"))
             .replace("@HAND@", section("    size_t x_cap() const", "    // the staging ring's size"))
             .replace("@VISION_LEND@", section("    bool vision_lend(size_t bytes,", "    // after the run (every device")))
