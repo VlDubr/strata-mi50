@@ -65,12 +65,12 @@ struct Scratch { int8_t* mq; float* md; int16_t* ms; };
 Scratch sc;
 Scratch* scratch(cudaStream_t){return &sc;}
 size_t row_stride(const x3::Mat&){return 880;}
-constexpr int kFmtGG=4;
+constexpr int kFmtGG=4,kFmtWq17=5;
 static bool gemm_ok=true;
 static int gems,failed,old_mv,old_finish;
 void fail(const char*){++failed;}
 namespace iq {
-constexpr int kQ5_K=13;
+constexpr int kQ5_K=13,kPackedWq17=-17;
 struct MvJob {
     const uint8_t* w;size_t ld;int type,k,n,ncol;
     const int8_t* xq;const float* xd;const int16_t* xs;

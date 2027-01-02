@@ -79,7 +79,7 @@ int lane;
 float shuffle(float v){if(!lane)leader=v;return leader;}
 #define __shfl_sync(mask,v,k,w) shuffle(v)
 namespace iq {
-constexpr int kMaxJobs=8,kQ5_K=13;
+constexpr int kMaxJobs=8,kQ5_K=13,kPackedWq17=-17;
 template<int> size_t row_bytes_t(int k){return k/256*176;}
 """
 STUB = r"""
@@ -102,7 +102,7 @@ void quant_add(QuantItems& it,const float* x,size_t ld,int t,int k,int8_t* q,flo
     assert(!it.n++ && x && ld==8192 && t>=1 && t<=2 && k==8192 && q==q8 && d==&scale && a==sums);
 }
 void quant_flush(QuantItems& it,int s){assert(it.n==1 && s==7);++iq::flushes;}
-constexpr int kFmtGG=4;
+constexpr int kFmtGG=4,kFmtWq17=5;
 size_t row_stride(const x3::Mat& m){return m.ld;}
 namespace gg {
 """
