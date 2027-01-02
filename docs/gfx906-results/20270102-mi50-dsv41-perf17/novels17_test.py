@@ -4,6 +4,7 @@ from copy import deepcopy
 from io import StringIO
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -11,11 +12,11 @@ import novels17 as audit
 from mi50_engram_long17 import document
 
 
-def worker(t, calls):
-    return [t, 16, calls, calls*144, calls*4096, 0, calls*8192, 0]
+def worker(t, calls, workers=16):
+    return [t, workers, calls, calls*144, calls*4096, 0, calls*8192, 0]
 
 
-def probe(prefix, size=131072):
+def probe(prefix, size=131072, workers=16):
     # Simulate a split leading word and a separate colon token with padding.
     def count(s):
         return 8 + len(s.split()) + int(s.startswith(("South ", "River "))) + int("Marks: x" in s)
@@ -24,10 +25,39 @@ def probe(prefix, size=131072):
                   input_hash=audit.digest(json.dumps([dict(role="user", content=prompt)])))
     a = dict(case="long", valid=True, prompt_n=size, seed=41, prefix_set=prefix, completion_tokens=3,
              ttft=300.5, seconds=301.0, prefill_tps=size/300, prompt_ms=300000.0, **info, **common)
-    c = dict(before=worker(10000, 150), after=worker(10302, 250),
+    c = dict(before=worker(10000, 150, workers), after=worker(10302, 250, workers),
              before_ms=11000, after_ms=312500, **common)
     t = dict(size=size, peak=[73, 85, 78], nvme_peak_mc=58000, pauses=[], seconds=305, nvme_read_mib=2)
     return a, c, t
+
+
+def write_novel(root, tag, size, a, c, therm, requests=None):
+    stem = f"{tag}novel-{size}"
+    (root / (stem + ".jsonl")).write_text(json.dumps(a) + "\n", encoding="utf-8")
+    (root / (stem + "-egcounts.jsonl")).write_text(json.dumps(c) + "\n", encoding="utf-8")
+    (root / (stem + "-thermal.json")).write_text(json.dumps(therm), encoding="utf-8")
+    if requests is not None:
+        (root / (stem + "-requests.json")).write_text(json.dumps(requests), encoding="utf-8")
+
+
+def repeat_probe(prefix, size=131072, workers=16):
+    a, c, therm = probe(prefix, size, workers)
+    c["before"] = worker(11000, 300, workers)
+    c["after"] = worker(11302, 310, workers)
+    c["before_ms"] = 400000
+    c["after_ms"] = 701500
+    return a, c, therm
+
+
+def sample_profiles():
+    return {
+        "p17j": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048"}},
+        "p17k": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048"}},
+        "p17ka": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048", "DS4_PLACE_HASH": "1"}},
+        "p17kb": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048", "DS4_ENGRAM_THREADS": "64"}},
+        "p17kc": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048"}},
+        "p17kd": {"changes_from_perf16e": {"DS4_ENGRAM_CACHE_MB": "2048", "DS4_ENGRAM_THREADS": "16"}},
+    }
 
 
 def record(ms, reads, ram, dup, cached=500):
@@ -206,6 +236,145 @@ class NovelTests(unittest.TestCase):
                 table["p17knovel-131072"+ext] = table["p17jnovel-131072"+ext]
             with self.assertRaises(audit.AuditError):
                 audit.report(audit.HERE, ["p17j", "p17k"], [131072])
+
+    def test_64_worker_profiles_repeats_and_monitors(self):
+        origin = "2027-01-02T00:00:00+03:00"
+        from datetime import datetime
+        base_t = datetime.fromisoformat(origin).timestamp()
+        baseline = audit.notebook(audit.HERE, "p17j", 131072)
+        kb_ordinary = deepcopy(baseline)
+        kb_ordinary["thermal"]["harness_s"] = 20.0
+        j_ordinary = deepcopy(baseline)
+        j_ordinary["thermal"]["harness_s"] = 20.0
+
+        def fake_notebook(_root, tag, _n):
+            return deepcopy(kb_ordinary if tag == "p17kb" else j_ordinary)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "profiles.json").write_text(json.dumps(sample_profiles()), encoding="utf-8")
+            write_novel(root, "p17j", 131072, *probe(0, 131072, 16))
+            write_novel(root, "p17ka", 131072, *probe(1, 131072, 16))
+            write_novel(root, "p17kar", 131072, *repeat_probe(8, 131072, 16),
+                        requests={"requests": 1, "prompt_tokens": 131072})
+            write_novel(root, "p17kb", 131072, *probe(2, 131072, 64))
+            write_novel(root, "p17kbr", 131072, *repeat_probe(7, 131072, 64),
+                        requests={"requests": 1, "prompt_tokens": 131072})
+            write_novel(root, "p17kc", 131072, *probe(3, 131072, 16))
+            write_novel(root, "p17kd", 131072, *probe(4, 131072, 16))
+            (root / "p17kb-131072-thermal.json").write_text("{}", encoding="utf-8")
+            events = {
+                "p17jlive": {"rc": 0, "events": [["00:00:10", "begin p17j-131072"], ["00:00:30", "timing p17j-131072"]]},
+                "p17kblive": {"rc": 0, "events": [["00:00:10", "begin p17kb-131072"], ["00:00:30", "timing p17kb-131072"]]},
+            }
+            (root / "power-events.json").write_text(json.dumps(events), encoding="utf-8")
+            (root / "p17j-egio.jsonl").write_text(
+                "".join(json.dumps(worker(base_t + n, n, 16)) + "\n" for n in (10, 15, 20, 25, 30)),
+                encoding="utf-8")
+            (root / "p17kb-egio.jsonl").write_text(
+                "".join(json.dumps(worker(base_t + n, n, 64)) + "\n" for n in (10, 15, 20, 25, 30)),
+                encoding="utf-8")
+
+            with patch.object(audit, "notebook", side_effect=fake_notebook):
+                groups = audit.report(root, ["p17j", "p17ka", "p17kar", "p17kb", "p17kbr", "p17kc", "p17kd"],
+                                      [131072], midnight=origin)
+            by_tag = {g["tag"]: g for g in groups}
+            self.assertEqual(by_tag["p17j"]["novel"]["engram_workers"], 16)
+            self.assertEqual(by_tag["p17j"]["ordinary"]["monitor"]["engram_workers"], 16)
+            self.assertEqual(by_tag["p17ka"]["novel"]["engram_workers"], 16)
+            self.assertEqual(by_tag["p17kar"]["novel"]["engram_workers"], 16)
+            self.assertIn("vs_first", by_tag["p17kar"])
+            self.assertEqual(by_tag["p17kb"]["novel"]["engram_workers"], 64)
+            self.assertEqual(by_tag["p17kb"]["ordinary"]["monitor"]["engram_workers"], 64)
+            self.assertIn("vs_novel_j", by_tag["p17kb"])
+            self.assertEqual(by_tag["p17kbr"]["novel"]["engram_workers"], 64)
+            self.assertIn("vs_first", by_tag["p17kbr"])
+            self.assertEqual(by_tag["p17kc"]["novel"]["engram_workers"], 16)
+            self.assertEqual(by_tag["p17kd"]["novel"]["engram_workers"], 16)
+
+            # Monitor mismatch on 64-worker tag or 16-worker J must fail (via report and direct ordinary_windows).
+            (root / "p17kb-egio.jsonl").write_text(
+                "".join(json.dumps(worker(base_t + n, n, 16)) + "\n" for n in (10, 15, 20, 25, 30)),
+                encoding="utf-8")
+            with self.assertRaises(audit.AuditError):
+                audit.ordinary_windows(root, "p17kb", origin)
+            with patch.object(audit, "notebook", side_effect=fake_notebook), self.assertRaises(audit.AuditError):
+                audit.report(root, ["p17j", "p17kb"], [131072], midnight=origin)
+            (root / "p17kb-egio.jsonl").write_text(
+                "".join(json.dumps(worker(base_t + n, n, 64)) + "\n" for n in (10, 15, 20, 25, 30)),
+                encoding="utf-8")
+            (root / "p17j-egio.jsonl").write_text(
+                "".join(json.dumps(worker(base_t + n, n, 64)) + "\n" for n in (10, 15, 20, 25, 30)),
+                encoding="utf-8")
+            with patch.object(audit, "notebook", side_effect=fake_notebook), self.assertRaises(audit.AuditError):
+                audit.report(root, ["p17j", "p17kb"], [131072], midnight=origin)
+
+    def test_width_mismatches_bad_aliases_and_corrupt_profiles(self):
+        a64, c64, _ = probe(1, 131072, 64)
+        self.assertEqual(audit.validate(a64, c64, 131072, workers=64)["engram_workers"], 64)
+        with self.assertRaises(audit.AuditError):
+            audit.validate(a64, c64, 131072)
+        with self.assertRaises(audit.AuditError):
+            audit.validate(*self.j[:2], 131072, workers=64)
+
+        baseline = audit.notebook(audit.HERE, "p17j", 131072)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "profiles.json").write_text(json.dumps(sample_profiles()), encoding="utf-8")
+            write_novel(root, "p17j", 131072, *probe(0, 131072, 16))
+            write_novel(root, "p17ka", 131072, *probe(1, 131072, 16))
+            write_novel(root, "p17kar", 131072, *repeat_probe(8, 131072, 16),
+                        requests={"requests": 1, "prompt_tokens": 131072})
+            write_novel(root, "p17kb", 131072, *probe(2, 131072, 64))
+            write_novel(root, "p17kbr", 131072, *repeat_probe(7, 131072, 64),
+                        requests={"requests": 1, "prompt_tokens": 131072})
+
+            with patch.object(audit, "notebook", return_value=baseline):
+                # Orphan or reordered repeats must fail.
+                for bad_tags in (["p17j", "p17kar"], ["p17j", "p17kbr"], ["p17j", "p17kar", "p17ka"],
+                                 ["p17j", "p17r"], ["p17j", "p17jrr"], ["p17j", "p17ka", "p17karr"],
+                                 ["p17j", "p17kax"], ["p17j", "p17l"], ["p17j", "p17lr"]):
+                    with self.subTest(bad_tags=bad_tags), self.assertRaises(audit.AuditError):
+                        audit.report(root, bad_tags, [131072])
+
+                # Wrong worker width on 64-declared base or repeat, or 64 on 16-declared base/repeat.
+                write_novel(root, "p17kbr", 131072, *repeat_probe(7, 131072, 16),
+                            requests={"requests": 1, "prompt_tokens": 131072})
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17kb", "p17kbr"], [131072])
+
+                write_novel(root, "p17kb", 131072, *probe(2, 131072, 16))
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17kb"], [131072])
+
+                write_novel(root, "p17kar", 131072, *repeat_probe(8, 131072, 64),
+                            requests={"requests": 1, "prompt_tokens": 131072})
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17ka", "p17kar"], [131072])
+
+                write_novel(root, "p17kc", 131072, *probe(3, 131072, 64))
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17kc"], [131072])
+
+                # Repeat traffic and prefix-sum rules stay enforced for 3-letter repeats like p17kar.
+                write_novel(root, "p17kar", 131072, *repeat_probe(7, 131072, 16),
+                            requests={"requests": 1, "prompt_tokens": 131072})
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17ka", "p17kar"], [131072])
+                write_novel(root, "p17kar", 131072, *repeat_probe(8, 131072, 16),
+                            requests={"requests": 2, "prompt_tokens": 131072})
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17ka", "p17kar"], [131072])
+
+                # Corrupt profiles.json fails cleanly with AuditError.
+                bad_profiles = sample_profiles()
+                bad_profiles["p17kb"]["changes_from_perf16e"]["DS4_ENGRAM_THREADS"] = "32"
+                (root / "profiles.json").write_text(json.dumps(bad_profiles), encoding="utf-8")
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j", "p17kb"], [131072])
+                (root / "profiles.json").write_text("{corrupt", encoding="utf-8")
+                with self.assertRaises(audit.AuditError):
+                    audit.report(root, ["p17j"], [131072])
 
 
 if __name__ == "__main__":

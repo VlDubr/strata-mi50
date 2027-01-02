@@ -16,9 +16,13 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
+PROFILES = 'profiles.json'
 SIZES = (1024, 8192, 16384)
 CASES = ('A', 'B', 'A2', 'B2')
 MIB = 1024**2
+DEFAULT_WORKERS = 16
+WORKERS = (16, 64)
+ALLOWED_WORKERS = {'16': 16, '64': 64}
 
 
 class AuditError(ValueError):
@@ -50,22 +54,68 @@ def unique(pairs):
     return obj
 
 
-def read(path):
+def _parse_json(s):
     def invalid(_):
         raise ValueError('invalid number')
-    def parse(s):
-        return json.loads(s, object_pairs_hook=unique, parse_constant=invalid)
+    return json.loads(s, object_pairs_hook=unique, parse_constant=invalid)
+
+
+def read(path):
     s = path.read_text(encoding='utf-8-sig')
     if path.suffix == '.jsonl':
         check(s.endswith('\n'), 'missing final newline')
-        return [parse(line) for line in s.splitlines()]
-    return parse(s)
+        return [_parse_json(line) for line in s.splitlines()]
+    return _parse_json(s)
 
 
-def snapshot(r):
+def load_profiles(root):
+    for base in ((root,) if root == HERE else (root, HERE)):
+        path = base / PROFILES
+        try:
+            data = _parse_json(path.read_text(encoding='utf-8-sig'))
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            detail = str(exc) if isinstance(exc, AuditError) else type(exc).__name__
+            raise AuditError(f'{PROFILES} — {detail}') from None
+        check(type(data) is dict, 'profiles schema')
+        return data
+    raise AuditError('missing profiles.json')
+
+
+def resolve_profile(profiles, tag):
+    check(type(tag) is str and bool(re.fullmatch('p17[a-z]+', tag)), 'tag')
+    check(type(profiles) is dict, 'profiles schema')
+    if tag in profiles:
+        return tag, profiles[tag], False
+    if tag.endswith('r') and len(tag) > 4:
+        base = tag[:-1]
+        if base in profiles:
+            return base, profiles[base], True
+    raise AuditError('unknown profile')
+
+
+def profile_workers(profile):
+    check(type(profile) is dict, 'profile schema')
+    changes = profile.get('changes_from_perf16e')
+    check(type(changes) is dict, 'profile changes schema')
+    if 'DS4_ENGRAM_THREADS' not in changes:
+        return DEFAULT_WORKERS
+    raw = changes['DS4_ENGRAM_THREADS']
+    check(type(raw) is str and raw in ALLOWED_WORKERS, 'engram worker width')
+    return ALLOWED_WORKERS[raw]
+
+
+def expected_workers(root, tag):
+    _, profile, _ = resolve_profile(load_profiles(root), tag)
+    return profile_workers(profile)
+
+
+def snapshot(r, workers=DEFAULT_WORKERS):
+    check(type(workers) is int and workers in WORKERS, 'worker width')
     check(type(r) is list and len(r) == 8 and number(r[0]) and r[0] > 0
           and all(type(v) is int and v >= 0 for v in r[1:]), 'counter schema')
-    check(r[1] == 16 and r[3] == r[2] * 144, 'worker count or read size')
+    check(r[1] == workers and r[3] == r[2] * 144, 'worker count or read size')
 
 
 def monotone(a, b):
@@ -88,7 +138,9 @@ def delta(a, b, filtered=False):
                 worker_reads_s=calls/elapsed)
 
 
-def probe(root, tag, size):
+def probe(root, tag, size, workers=None):
+    if workers is None:
+        workers = expected_workers(root, tag)
     prefix = tag + 'eng-' + str(size)
     answers, counters, thermal = [read(root / (prefix + ext)) for ext in
                                  ('.jsonl', '-egcounts.jsonl', '-thermal.json')]
@@ -110,8 +162,8 @@ def probe(root, tag, size):
               and a['ttft'] <= a['seconds']
               and math.isclose(a['prefill_tps'], 1000*size/a['prompt_ms']), 'timings')
         lo, hi = c['before'], c['after']
-        snapshot(lo)
-        snapshot(hi)
+        snapshot(lo, workers)
+        snapshot(hi, workers)
         if previous is not None:
             monotone(previous, lo)
         previous = hi
@@ -144,15 +196,18 @@ def observation(samples, start, end, interior=False):
     return result
 
 
-def monitor(root, tag, midnight):
+def monitor(root, tag, midnight, workers=None):
+    if workers is None:
+        workers = expected_workers(root, tag)
     samples = read(root / (tag + '-egio.jsonl'))
     check(len(samples) >= 2, 'short monitor log')
     for i, s in enumerate(samples):
-        snapshot(s)
+        snapshot(s, workers)
         check(s[5] == 0, 'unexpected monitor filter')
         if i:
             monotone(samples[i-1], s)
     result = observation(samples, samples[0][0], samples[-1][0])
+    result['engram_workers'] = workers
     result['max_sample_gap_s'] = max(b[0]-a[0] for a, b in zip(samples, samples[1:]))
     if midnight is None:
         return result
@@ -182,6 +237,7 @@ def monitor(root, tag, midnight):
                     start = pending.pop(name)
                     if start < t and start <= samples[-1][0] and t >= samples[0][0]:
                         intervals.append(dict(run=key, window=name, rc=run['rc'],
+                                              engram_workers=workers,
                                               **observation(samples, start, t, interior=True)))
     result['windows'] = intervals
     result['event_midnight'] = midnight
@@ -189,18 +245,20 @@ def monitor(root, tag, midnight):
 
 
 def analyze(root, tag, cohort, midnight=None):
-    check(re.fullmatch('p17[a-z]+', tag) and type(cohort) is int and 0 <= cohort < 6,
-          'tag or prefix set')
+    check(type(tag) is str and bool(re.fullmatch('p17[a-z]+', tag))
+          and type(cohort) is int and 0 <= cohort < 6, 'tag or prefix set')
+    workers = expected_workers(root, tag)
     groups = []
     for size in SIZES:
         try:
-            groups.append(probe(root, tag, size))
+            groups.append(probe(root, tag, size, workers))
         except (ValueError, KeyError, TypeError, IndexError, OSError, OverflowError) as exc:
             detail = str(exc) if isinstance(exc, AuditError) else type(exc).__name__
             raise AuditError(f'{tag} size {size} — {detail}') from None
-    result = dict(tag=tag, declared_prefix_set=cohort, seed=41, salt='engram17', sizes=groups)
+    result = dict(tag=tag, declared_prefix_set=cohort, engram_workers=workers,
+                  seed=41, salt='engram17', sizes=groups)
     if (root / (tag + '-egio.jsonl')).exists():
-        result['monitor'] = monitor(root, tag, midnight)
+        result['monitor'] = monitor(root, tag, midnight, workers)
     return result
 
 

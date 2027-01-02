@@ -13,7 +13,9 @@ import random
 import re
 import sys
 
-from engram17 import AuditError, MIB, check, delta, digest, monitor, number, read, snapshot
+from engram17 import (AuditError, DEFAULT_WORKERS, MIB, check, delta, digest,
+                      load_profiles, monitor, number, profile_workers, read,
+                      resolve_profile, snapshot)
 from overview import COLD, HERE, read_cold
 from mi50_engram_long17 import LIMIT, SIZES, STARTS, TASK, note
 
@@ -76,7 +78,7 @@ def rebuild(a, n):
     raise AuditError("header or input hash")
 
 
-def validate(a, c, n):
+def validate(a, c, n, workers=DEFAULT_WORKERS):
     check(a["valid"] is True and a["case"] == "long" and
           all(integer(x) and x == 0 for x in (a["step"], c["step"], a["cache_n"], c["cache_n"]))
           and integer(a["prompt_n"]) and a["prompt_n"] == n, "cold prompt or step")
@@ -93,8 +95,8 @@ def validate(a, c, n):
     check(c["correct"] is exact and a["correct"] is (exact and a["finish"] == "stop"),
           "incorrect retrieval flag")
     before, after = c["before"], c["after"]
-    snapshot(before)
-    snapshot(after)
+    snapshot(before, workers)
+    snapshot(after, workers)
     io = delta(before, after)
     check(a["seconds"] <= io["seconds"] + .00011 and
           io["worker_read_bytes"] <= io["process_read_bytes"] and
@@ -104,7 +106,7 @@ def validate(a, c, n):
         check(integer(lo) and integer(hi) and 0 < lo < hi and
               a["seconds"] - .001 <= (hi-lo)/1000 <= io["seconds"] + .00111,
               "monotonic interval")
-    return dict(case="novel", prompt_tokens=n, prefix_set=a["prefix_set"], seed=a["seed"],
+    return dict(case="novel", prompt_tokens=n, engram_workers=workers, prefix_set=a["prefix_set"], seed=a["seed"],
                 header_padding=extra, body_hash=a["body_hash"], input_hash=a["input_hash"],
                 answer=a["sha256"], expected_answer=expected, correct=a["correct"], finish=a["finish"],
                 output_tokens=length, ttft_s=a["ttft"], request_s=a["seconds"],
@@ -189,12 +191,18 @@ def interior(records, lower, upper, clock=None):
     return result
 
 
-def novel(root, tag, n, records):
+def novel(root, tag, n, records, workers=None, is_repeat=None):
+    if workers is None or is_repeat is None:
+        _, profile, repeat = resolve_profile(load_profiles(root), tag)
+        if workers is None:
+            workers = profile_workers(profile)
+        if is_repeat is None:
+            is_repeat = repeat
     stem = f"{tag}novel-{n}"
     a = one(root / (stem + ".jsonl"))
     c = one(root / (stem + "-egcounts.jsonl"))
-    result = validate(a, c, n)
-    if tag in ("p17jr", "p17kr", "p17lr"):
+    result = validate(a, c, n, workers)
+    if is_repeat:
         totals = read(root / (stem + "-requests.json"))
         check(type(totals) is dict and set(totals) == {"requests", "prompt_tokens"}
               and all(integer(v) for v in totals.values())
@@ -208,10 +216,10 @@ def novel(root, tag, n, records):
     return result
 
 
-def ordinary_windows(root, tag, midnight):
+def ordinary_windows(root, tag, midnight, workers=None):
     if not midnight or not (root / (tag+"-egio.jsonl")).exists():
         return {}
-    observation = monitor(root, tag, midnight)
+    observation = monitor(root, tag, midnight) if workers is None else monitor(root, tag, midnight, workers)
     samples = {s[0]: s[2] for s in read(root / (tag+"-egio.jsonl"))}
     records = counters(root / (tag+"-counters.log"))
     windows = {}
@@ -235,12 +243,20 @@ def change(ref, trial):
 
 def report(root, tags, sizes=SIZES, midnight=None, controls_only=False):
     check(tags and tags[0] == "p17j" and len(set(tags)) == len(tags)
-          and all(re.fullmatch("p17[a-z]{1,2}", t) for t in tags), "start with p17j and use distinct tags")
+          and all(re.fullmatch("p17[a-z]+", t) for t in tags), "start with p17j and use distinct tags")
+    profiles = load_profiles(root)
+    resolved = {}
+    for tag in tags:
+        with context(tag + " profile"):
+            base_tag, profile, is_repeat = resolve_profile(profiles, tag)
+            workers = profile_workers(profile)
+        resolved[tag] = (base_tag, workers, is_repeat)
     result, reference, prefixes, first = [], {}, {}, {}
     for tag in tags:
+        base_tag, workers, is_repeat = resolved[tag]
         with context(tag + " logs"):
             logs = [] if controls_only else counters(root / (tag+"-novel-counters.log"))
-            windows = ordinary_windows(root, tag, midnight)
+            windows = ordinary_windows(root, tag, midnight, workers)
         for n in sizes:
             group = dict(tag=tag, tokens=n)
             if tag == "p17j" or any((root / f"{tag}-{n}{suffix}").exists()
@@ -255,8 +271,10 @@ def report(root, tags, sizes=SIZES, midnight=None, controls_only=False):
             if tag == "p17j":
                 reference[n] = group
             if not controls_only:
+                if is_repeat:
+                    check((base_tag, n) in first, "repeat needs its original run")
                 with context(f"{tag}novel-{n}"):
-                    trial = group["novel"] = novel(root, tag, n, logs)
+                    trial = group["novel"] = novel(root, tag, n, logs, workers, is_repeat)
                 base = reference[n]["novel"]
                 prefix = trial["prefix_set"]
                 if tag == "p17j":
@@ -266,7 +284,7 @@ def report(root, tags, sizes=SIZES, midnight=None, controls_only=False):
                 check(base["body_hash"] == trial["body_hash"] and
                       (tag == "p17j" or trial["input_hash"] != base["input_hash"]), "unmatched novel body")
                 if "traffic" in trial:
-                    previous = first.get((tag[:-1], n))
+                    previous = first.get((base_tag, n))
                     check(previous is not None, "repeat needs its original run")
                     before = previous["worker_bounds"]
                     after = trial["worker_bounds"]
@@ -274,6 +292,7 @@ def report(root, tags, sizes=SIZES, midnight=None, controls_only=False):
                           and before["after"][0] < after["before"][0]
                           and before["monotonic_ms"] and after["monotonic_ms"]
                           and before["monotonic_ms"][1] < after["monotonic_ms"][0]
+                          and before["after"][1] == after["before"][1]
                           and all(x <= y for x, y in zip(before["after"][2:], after["before"][2:])),
                           "prefix, worker lifetime or repeat order")
                     group["vs_first"] = change(previous, trial)
