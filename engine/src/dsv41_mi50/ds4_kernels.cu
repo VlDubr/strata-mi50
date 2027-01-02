@@ -1173,6 +1173,7 @@ __global__ void __launch_bounds__(kThreads) sparse_attn_kernel(const float* __re
 // ---------------------------------------------------------------- contiguous MI50 decode
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_att13.inc"
+#include "ds4_attw17.inc"
 
 static bool mi50_decode_attention(const AttnRows& ar, int heads, int d, int T, int sel_stride, int win_stride) {
     if (ar.gen || T < 1 || T > 2 || heads != 64 || d != 512 || sel_stride <= 0 || win_stride < 0) return false;
@@ -1192,6 +1193,15 @@ static bool mi50_decode_attention(const AttnRows& ar, int heads, int d, int T, i
 static void mi50_decode_attn_launch(const float* q, const uint16_t* win, int win_stride, const AttnScratch* scr,
                                     const AttnRows& a, const float* sink, int T, float scale, float* out, cudaStream_t s) {
     const dim3 grid(64, T);
+    if (mi50_attw17::ready(a, T, scr)) {
+        // The unpack kernels touch only the first T queries. All three
+        // launches use the same stream and share the next free query.
+        float* aux = reinterpret_cast<float*>(scr->rows + T * 512 * 512);
+        strata_ds4_launch(mi50_attw17::dots, dim3(64, 20, T), 128, 0, s, q, win, win_stride, scr->rows, a, scale, aux);
+        strata_ds4_launch(mi50_attw17::norm, grid, 320, 0, s, aux, sink);
+        strata_ds4_launch(mi50_attw17::values, dim3(64, T, 2), 128, 0, s, aux, win, win_stride, scr->rows, a, out);
+        return;
+    }
     if (T == 1)
         strata_ds4_launch((mi50_att13::attention<16, 2>), grid, 256, 0, s, q, win, scr->rows, scr->cap, a,
                           sink, scale, out, win_stride);
