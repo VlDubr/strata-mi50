@@ -26,7 +26,7 @@ RDNA = dict(index=2, arch="gfx1201", name="RDNA4", vram_gb=48.0, vendor="amd")
 @patch.object(setup, "WIN", False)  # These source-build cases exercise the Linux ROCm path.
 class UpstreamIntegration(unittest.TestCase):
     def test_version_and_acceptance_pins(self):
-        self.assertEqual(setup.source_version(), "0.1.99")   # engine string of the merged source (v0.2.47)
+        self.assertEqual(setup.source_version(), "0.1.101")   # engine string of the merged source (v0.2.49)
         self.assertEqual(setup.MIN_ENGINE, (0, 1, 46))
         self.assertEqual(setup.LLAMA_CPP_COMMIT, "3cf03257f219afbe7334045ff7c6a06ac68c627d")
         self.assertEqual(setup.HF_REVISIONS[gfx906_model.REPO], gfx906_model.REVISION)

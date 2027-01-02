@@ -20,14 +20,14 @@
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
 <p align="center">
-  <a href="https://github.com/Niko1221/Strata/releases/tag/v0.2.48"><img src="https://img.shields.io/badge/upstream-Strata_v0.2.48-0ab887" alt="Upstream Strata v0.2.48"></a>
+  <a href="https://github.com/Niko1221/Strata/releases/tag/v0.2.49"><img src="https://img.shields.io/badge/upstream-Strata_v0.2.49-0ab887" alt="Upstream Strata v0.2.49"></a>
   <img src="https://img.shields.io/badge/GPU-MI50_%2F_MI60_(gfx906)-ED1C24?logo=amd&logoColor=white" alt="AMD Instinct MI50 / MI60, gfx906">
   <img src="https://img.shields.io/badge/ROCm-10.0-475569" alt="ROCm 10.0">
   <img src="https://img.shields.io/badge/Qwen-262K_context-6f42c1" alt="262K-token context">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
 </p>
 
-**Upstream base · Strata v0.2.48 / `0ad1f3d24`** · engine 0.1.100 · llama.cpp / ggml pin `3cf03257` ·
+**Upstream base · Strata v0.2.49 / `3a78c82f1`** · engine 0.1.101 · llama.cpp / ggml pin `3cf03257` ·
 branch [`mi50`](https://github.com/VlDubr/strata-mi50/tree/mi50)
 
 [Strata](https://github.com/Niko1221/Strata) serves mixture-of-experts models. This fork extends upstream’s RDNA support to gfx906 with a native `STRATA_HIP_GFX906` build and [deployment scripts](deploy/mi50/).
@@ -611,7 +611,7 @@ flowchart LR
 - **Upstream merges** are reviewed merge commits, never a rebase. In a conflict the fork's gfx906 behaviour wins and is
   rebuilt on upstream's new structure; each conflict and the post-merge checks are recorded in
   [docs/GFX906.md](docs/GFX906.md). Merged so far: v0.1.30 (the original port) through v0.2.0-beta+, v0.2.3.1,
-  v0.2.6, v0.2.10, v0.2.12, v0.2.19, v0.2.24, v0.2.29, v0.2.34, v0.2.47 and v0.2.48.
+  v0.2.6, v0.2.10, v0.2.12, v0.2.19, v0.2.24, v0.2.29, v0.2.34, v0.2.47, v0.2.48 and v0.2.49.
 
 ### Status and limits
 

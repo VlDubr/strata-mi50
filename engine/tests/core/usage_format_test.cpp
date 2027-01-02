@@ -1,4 +1,5 @@
 // tests/core/usage_format_test.cpp - Verify usage() and single-arg fprintf/printf calls cannot crash on unescaped '%' (CPU).
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdio>
@@ -185,7 +186,9 @@ int main() {
     check(static_cast<bool>(in), "open src/program/generate.cpp from engine source dir");
     std::ostringstream buf;
     buf << in.rdbuf();
-    const std::string src = buf.str();
+    // The test can run on Linux against a checkout with Windows line endings.
+    std::string src = buf.str();
+    src.erase(std::remove(src.begin(), src.end(), '\r'), src.end());
 
     const size_t u0 = src.find("void usage() {");
     check(u0 != std::string::npos, "find void usage() in generate.cpp");
