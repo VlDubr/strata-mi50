@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
         };
         auto run = [&] {
             double tq1 = 0, t_r1 = 0, t_q2 = 0;
+            const int lane_rows = 0;
             @ENGINE@
         };
         run();
@@ -104,7 +105,7 @@ class Pipeline(unittest.TestCase):
     @unittest.skipUnless(shutil.which(CXX), "requires C++17")
     def test_pool(self):
         model = (SRC / "ds4_model.cu").read_text(encoding="utf-8")
-        start = model.index("auto gate = [&](int X, int j)", model.index("void cpu_experts_iq("))
+        start = model.index("auto gate_band =", model.index("void cpu_experts_iq("))
         end = model.index("if (cpulog) t_r2", start)
         flags = ["-std=c++17", "-O2", "-I", str(SRC), "-pthread"]
         if os.getenv("UBSAN") == "1":

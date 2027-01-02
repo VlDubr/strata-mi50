@@ -9930,8 +9930,9 @@ struct Model::Impl {
     // them, exact integer sums a block; every CPU tier the same bits): each token's input quantized once, whatever
     // number of entries take it, and each job its band of h straight into the down's int8 input.
     // (ord: the order the entries are computed in - their slots, so the sums, stay the same; null: as they are)
-    void cpu_experts_mx(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord) {
-        if (!gg::mx_experts(l.lay)) return cpu_experts_iq(l, x, ents, ldx, ord);
+    void cpu_experts_mx(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord,
+                        int lane_rows = 0) {
+        if (!gg::mx_experts(l.lay)) return cpu_experts_iq(l, x, ents, ldx, ord, lane_rows);
         constexpr int RB = 64;   // rows a job (whole blocks of h: RB % 32 == 0)
         const int E = g.dim, FF = g.ff, FFh = FF / NH, Eh = E / NH;
         const int GB = (FFh + RB - 1) / RB, DB = (Eh + RB - 1) / RB, ne = (int) ents.size();
@@ -10101,7 +10102,8 @@ struct Model::Impl {
         }
     }
 #endif
-    void cpu_experts_iq(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord) {
+    void cpu_experts_iq(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx, const int* ord,
+                        int lane_rows) {
         constexpr int RB = 64;   // down rows per job
         // At FF=2304 the usual 64 rows leave 36 jobs on 16 cores. 48 rows
         // give 48 independent jobs with the same per-row accumulation order.
@@ -10193,9 +10195,7 @@ struct Model::Impl {
                 }
         }
         double tq1 = now_ms(); if (cpulog) t_q1 += tq1 - tp1;
-        auto gate = [&](int X, int j) {
-            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
-            const int r0 = X * FFh + spread(j % GB, GB) * gate_rows, r1 = std::min(X * FFh + FFh, r0 + gate_rows);
+        auto gate_band = [&](int X, const Ent& en, int r0, int r1) {
             const void* ap[kEntMax];
             float* hp[kEntMax];
             for (int i = 0; i < en.n; ++i) {
@@ -10215,9 +10215,7 @@ struct Model::Impl {
                 gg::iq_cpu_quant(fm.d_act, c_xhd.data() + (size_t) (en.slot0 + i) * FF, FF,
                                  aq + (size_t) (kWin + en.slot0 + i) * E * 4);
         };
-        auto down = [&](int X, int j) {
-            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
-            const int r0 = X * Eh + spread(j % DB, DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
+        auto down_band = [&](int X, const Ent& en, int r0, int r1) {
             const void* hp[kEntMax];
             float* yp[kEntMax];
             for (int i = 0; i < en.n; ++i) {
@@ -10228,6 +10226,50 @@ struct Model::Impl {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && !defined(__HIP_DEVICE_COMPILE__)
             drain15::Scope::poll();
 #endif
+        };
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && defined(__x86_64__) && !defined(__HIP_DEVICE_COMPILE__)
+        // Decode lane only. Halve the last 16 tiles in each phase, preserving
+        // both barriers and each row's arithmetic. Never split the Q8_K pass.
+        static const bool tail17 = [] {
+            auto is = [](const char* name, const char* value) {
+                const char* v = std::getenv(name);
+                return v && !std::strcmp(v, value);
+            };
+            return is("DS4_MI50_CPU_TAIL17", "1") && is("DS4_POOL_BATCH_DONE", "1") &&
+                   is("DS4_GG_IQ256", "1") && is("DS4_GG_Q8K_AVX2", "1") &&
+                   is("DS4_XXS_ZEN2", "1") && is("DS4_QUANT_ROWS", "16,17") &&
+                   is("DS4_Q3K_ZEN17", "2") && !std::getenv("DS4_Q3_ZEN2");
+        }();
+        if (tail17 && ne == 1 && lane_rows >= 1 && lane_rows <= 2 && !ord &&
+            ents[0].n >= 1 && ents[0].n <= lane_rows && NH == 1 && !cpulog && !prof_on && !store &&
+            copy_mode && o.ram_stripe.empty() && (size_t) ents[0].e < l.ram.size() && l.ram[(size_t) ents[0].e] >= 0 &&
+            E == 5120 && FF == 2304 && gate_rows == 48 && RB == 64 && pools[0]->size() == 16 &&
+            (fm.tg == 16 || fm.tg == 17 || fm.tg == 22) && fm.td == 11 && fm.gu_act == 15 && fm.d_act == 15) {
+            const Ent& en = ents[0];
+            // 2304 = 32*48 + 32*24, 5120 = 64*64 + 32*32.
+            pools[0]->run(64, [&](int j) {
+                const int lo = j < 32 ? j * 48 : 1536 + (j - 32) * 24;
+                gate_band(0, en, lo, lo + (j < 32 ? 48 : 24));
+            });
+            quant(en);
+            pools[0]->run(96, [&](int j) {
+                const int lo = j < 64 ? j * 64 : 4096 + (j - 64) * 32;
+                down_band(0, en, lo, lo + (j < 64 ? 64 : 32));
+            });
+            return;
+        }
+#else
+        (void) lane_rows;
+#endif
+        auto gate = [&](int X, int j) {
+            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / GB] : j / GB)];
+            const int r0 = X * FFh + spread(j % GB, GB) * gate_rows, r1 = std::min(X * FFh + FFh, r0 + gate_rows);
+            gate_band(X, en, r0, r1);
+        };
+        auto down = [&](int X, int j) {
+            const Ent& en = ents[(size_t) (ord != nullptr ? ord[j / DB] : j / DB)];
+            const int r0 = X * Eh + spread(j % DB, DB) * RB, r1 = std::min(X * Eh + Eh, r0 + RB);
+            down_band(X, en, r0, r1);
         };
         // A single node has the complete activation after the last gate tile.
         // Keep separate phases for profiling, NUMA partitions and other packs.
@@ -10331,14 +10373,14 @@ struct Model::Impl {
     // DS4_MISS_SPLIT=0: the old order (wait for every read, then compute); default: the entries whose reads are done
     // computed first, the others each as its read lands (the same bits: every entry's rows are independent)
     void cpu_experts(const Layer& l, const float* x, const std::vector<Ent>& ents, size_t ldx = 0,
-                     const int* ord = nullptr) {
+                     const int* ord = nullptr, int lane_rows = 0) {
         if (ldx == 0) ldx = (size_t) g.dim;
         if (l.lay.fmt == gg::kFmtMXFP4) {
             StoreHold hold(this, l, ents);
             static const bool split = std::getenv("DS4_MISS_SPLIT") == nullptr || std::atoi(std::getenv("DS4_MISS_SPLIT")) != 0;
             if (!split || ord != nullptr || !hold.m || ents.size() < 2) {
                 hold.wait_all();
-                return cpu_experts_mx(l, x, ents, ldx, ord);
+                return cpu_experts_mx(l, x, ents, ldx, ord, lane_rows);
             }
             std::vector<Ent> hot, cold;
             for (const Ent& en : ents) (hold.ready(en.e) ? hot : cold).push_back(en);
@@ -11617,7 +11659,7 @@ struct Model::Impl {
                         };
                         drain15::Scope active(drain_resident && ooo_allowed && scan > 1 && T <= 2, progress);
 #endif
-                        cpu_experts(l, &r.x[0][0], ents, (size_t) kMaxDim, po);
+                        cpu_experts(l, &r.x[0][0], ents, (size_t) kMaxDim, po, T);
                         lt.c_ms = now_ms() - tc;
                         lt.n_cpu = (int) ents.size();
                         const int D = g.dim;
