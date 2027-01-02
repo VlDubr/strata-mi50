@@ -61,11 +61,13 @@ HEADERS = r'''
 #include <string>
 #include <thread>
 #include <vector>
+#include "ds4_fat17.hpp"
 using namespace strata::ds4;
 #define CK(call) do { if ((call) != cudaSuccess) { err = "stream error"; return false; } } while (0)
 
 struct Chunk {
     @FENCES@
+    Fat17Gemm fat17;
     bool flow = true, borrow = false, lm = false;
     int cs = 0;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;

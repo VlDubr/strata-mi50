@@ -1,0 +1,315 @@
+"""Run with CXX=g++ or CXX=clang++ python3 tools/test_mi50_fat17_dispatch.py.
+
+Exercise the real dispatch header and both model call sites on the CPU. The
+BLAS doubles check the product contract, without performing matrix arithmetic.
+"""
+
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SRC = Path(__file__).resolve().parents[1] / "engine/src/dsv41_mi50"
+FLAGS = ("STRATA_ROCBLAS_AVAILABLE", "STRATA_USE_HIP", "STRATA_EXPERIMENTAL_GFX906")
+
+STUB_TEST = r"""
+#include "ds4_fat17.hpp"
+#include <cassert>
+int main() {
+    strata::ds4::Fat17Gemm g;
+    int stream;
+    g.prepare(3, &stream, 5120, 2304, "1");
+    assert(!g.run(&stream, 5120, 24, 2304, nullptr, nullptr, nullptr));
+    g.report(3);
+    g.release();
+}
+"""
+
+ROCBLAS = r"""
+#pragma once
+#include <cassert>
+#include <string>
+#include <algorithm>
+#include <climits>
+using hipStream_t = int*;
+using cudaStream_t = hipStream_t;
+struct hipDeviceProp_t { char gcnArchName[128]; };
+struct Handle { hipStream_t stream; };
+using rocblas_handle = Handle*;
+enum { hipSuccess, rocblas_operation_transpose, rocblas_operation_none,
+       rocblas_datatype_f16_r, rocblas_datatype_f32_r, rocblas_gemm_algo_solution_index,
+       rocblas_status_success = 0 };
+constexpr int D = 5120, FF = 2304;
+constexpr const char* build = "5.6.0.8d1ae90eff7";
+int stream1, stream2;
+enum Failure { none, props, version, create, null_handle, bind, gemm };
+struct Mock {
+    const char* arch = "gfx906:sramecc+:xnack-";
+    const char* library = build;
+    Failure fail = none;
+    Handle handle{};
+    bool live = false, fallback_error = false;
+    int probes = 0, versions = 0, creates = 0, binds = 0, destroys = 0;
+    int launches = 0, fallbacks = 0;
+} mock;
+
+int hipGetDeviceProperties(hipDeviceProp_t* p, int device) {
+    assert(device == 3);
+    ++mock.probes;
+    std::strcpy(p->gcnArchName, mock.arch);
+    return mock.fail == props;
+}
+int rocblas_get_version_string(char* v, size_t cap) {
+    ++mock.versions;
+    assert(cap > std::strlen(mock.library));
+    std::strcpy(v, mock.library);
+    return mock.fail == version;
+}
+int rocblas_create_handle(rocblas_handle* h) {
+    assert(!mock.live);
+    ++mock.creates;
+    if (mock.fail == create) return 1;
+    if (mock.fail == null_handle) { *h = nullptr; return 0; }
+    mock.live = true;
+    *h = &mock.handle;
+    return 0;
+}
+int rocblas_set_stream(rocblas_handle h, hipStream_t s) {
+    assert(mock.live && h == &mock.handle && s == &stream1);
+    ++mock.binds;
+    h->stream = s;
+    return mock.fail == bind;
+}
+int rocblas_destroy_handle(rocblas_handle h) {
+    assert(h == &mock.handle && mock.live);
+    ++mock.destroys;
+    mock.live = false;
+    return 0;
+}
+struct Product {
+    int m, n, k, id;
+    const void *w, *x;
+    void* y;
+} want;
+void product(int m, int n, int k, const float* alpha, const void* a, int lda,
+             const void* b, int ldb, const float* beta, void* c, int ldc) {
+    assert(m == want.m && n == want.n && k == want.k);
+    assert(*alpha == 1.f && *beta == 0.f);
+    assert(a == want.w && b == want.x && c == want.y);
+    assert(lda == k && ldb == k && ldc == m);
+}
+int rocblas_gemm_ex(rocblas_handle h, int ta, int tb, int m, int n, int k,
+                    const float* alpha, const void* a, int at, int lda,
+                    const void* b, int bt, int ldb, const float* beta, void* c, int ct,
+                    int ldc, void* d, int dt, int ldd, int compute, int algo, int id, unsigned flags) {
+    assert(mock.live && h == &mock.handle && h->stream == &stream1);
+    assert(ta == rocblas_operation_transpose && tb == rocblas_operation_none);
+    assert(at == rocblas_datatype_f16_r && bt == at);
+    assert(ct == rocblas_datatype_f32_r && dt == ct && compute == ct);
+    assert(c == d && ldd == ldc);
+    assert(algo == rocblas_gemm_algo_solution_index && id == want.id && flags == 0);
+    product(m,n,k,alpha,a,lda,b,ldb,beta,c,ldc);
+    ++mock.launches;
+    return mock.fail == gemm;
+}
+"""
+
+CALLERS = r"""
+#include "ds4_fat17.hpp"
+using strata::ds4::Fat17Gemm;
+enum { CUBLAS_STATUS_SUCCESS, CUBLAS_OP_T, CUBLAS_OP_N, CUDA_R_16F, CUDA_R_32F,
+       CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP };
+int cublasGemmEx(int blas, int ta, int tb, int m, int n, int k, const float* alpha,
+                 const void* a, int at, int lda, const void* b, int bt, int ldb,
+                 const float* beta, void* c, int ct, int ldc, int compute, int algo) {
+    assert(blas == 37 && ta == CUBLAS_OP_T && tb == CUBLAS_OP_N);
+    assert(at == CUDA_R_16F && bt == at && ct == CUDA_R_32F);
+    assert(compute == CUBLAS_COMPUTE_32F && algo == CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+    product(m,n,k,alpha,a,lda,b,ldb,beta,c,ldc);
+    ++mock.fallbacks;
+    return mock.fallback_error;
+}
+namespace x3 {
+struct Layout { int trellis[3]{}; };
+struct SetArgs { Layout lay; float limit = 0; };
+}
+namespace gg {
+int expert_type(const x3::Layout&, int) { return 0; }
+namespace iq {
+bool f16_rows(int, const uint8_t*, int, int, uint16_t*, int, cudaStream_t) { return true; }
+void gather_f16(const uint16_t*, int, const int*, int, int, uint16_t*, cudaStream_t) {}
+void swiglu_f16(const float*, int, int, int, float, uint16_t*, int, cudaStream_t) {}
+}
+}
+struct Chunk {
+    Fat17Gemm fat17;
+    int blas = 37, fat_r = 24, row_tok[64]{};
+    alignas(16) uint16_t fat_w[2*FF*D], fat_x[24*D], x16[64*D], h16[64*FF];
+    alignas(16) float fat_gu[24*2*FF], y[64*D];
+};
+static Chunk c;
+"""
+
+TEST = r"""
+void prepare(Fat17Gemm& g) { g.prepare(3, &stream1, D, FF, "1"); }
+
+void reject_setup() {
+    Fat17Gemm g;
+    prepare(g);
+    assert(!mock.live && !g.enabled && !g.handle);
+    assert(!g.run(&stream1, D, 25, FF, c.fat_w, c.h16, c.y));
+    g.report(3);
+    g.release();
+    assert(mock.launches == 0);
+}
+
+void setup_tests() {
+    Fat17Gemm g;
+    g.prepare(3, &stream1, D, FF, nullptr);
+    for (auto mode : {"", "0", "true", "01", "1 ", "11"}) g.prepare(3, &stream1, D, FF, mode);
+    g.prepare(3, &stream1, D+1, FF, "1");
+    g.prepare(3, &stream1, D, FF-1, "1");
+    assert(!g.enabled && !mock.probes && !mock.creates);
+    for (auto arch : {"", "gfx90", "gfx9060", "gfx906+", "gfx908", "gfx1100"}) {
+        mock = Mock{};
+        mock.arch = arch;
+        reject_setup();
+        assert(mock.probes == 1 && !mock.versions && !mock.creates);
+    }
+    for (auto lib : {"", "5.6.0", "5.6.0.8d1ae90eff", "5.6.0.8d1ae90eff8", "5.6.0.8d1ae90eff7+"}) {
+        mock = Mock{};
+        mock.library = lib;
+        reject_setup();
+        assert(mock.versions == 1 && !mock.creates);
+    }
+    for (auto fail : {props, version, create, null_handle, bind}) {
+        mock = Mock{};
+        mock.fail = fail;
+        reject_setup();
+        assert(mock.creates == (fail == create || fail == null_handle || fail == bind));
+        assert(mock.binds == (fail == bind) && mock.destroys == (fail == bind));
+    }
+}
+
+void rows() {
+    mock = Mock{};
+    mock.arch = "gfx906";
+    Fat17Gemm g;
+    prepare(g);
+    g.prepare(3, &stream2, D, FF, "1");
+    assert(mock.creates == 1 && mock.binds == 1 && mock.probes == 1);
+    auto check = [&](int m, int n, int k, int id) {
+        want = {m,n,k,id,c.fat_w,c.fat_x,c.fat_gu};
+        const int before = mock.launches;
+        assert(g.run(&stream1,m,n,k,c.fat_w,c.fat_x,c.fat_gu) == (id != 0));
+        assert(mock.launches == before + (id != 0));
+    };
+    for (int n = -1; n <= 2048; ++n) {
+        check(D,n,FF, n >= 24 && n <= 481 ? -605559675 : 0);
+        check(2*FF,n,D, n >= 24 && n <= 48 ? -605559662 : n == 1024 ? -605559681 : 0);
+    }
+    for (int n : {INT_MIN, INT_MAX}) { check(D,n,FF,0); check(2*FF,n,D,0); }
+    check(D+1,24,FF,0);
+    check(D,24,FF+1,0);
+    check(2*FF-1,24,D,0);
+    check(2*FF,24,D-1,0);
+    assert(g.gate == 26 && g.down == 458 && !g.refused);
+    const int before = mock.launches;
+    assert(!g.run(&stream2,D,24,FF,c.fat_w,c.h16,c.y));
+    for (int i=1; i<8; ++i) {
+        assert(!g.run(&stream1,D,24,FF,c.fat_w+i,c.h16,c.y));
+        assert(!g.run(&stream1,D,24,FF,c.fat_w,c.h16+i,c.y));
+        if (i < 4) assert(!g.run(&stream1,D,24,FF,c.fat_w,c.h16,c.y+i));
+    }
+    assert(mock.launches == before && g.enabled && !g.refused);
+    check(D,24,FF,-605559675);
+    g.report(3);
+    g.release();
+    g.release();
+    g.report(3);
+    check(D,24,FF,0);
+    assert(mock.destroys == 1 && !mock.live);
+}
+
+void callers(bool gate) {
+    mock = Mock{};
+    c.fat17 = Fat17Gemm{};
+    prepare(c.fat17);
+    std::string err;
+    uint8_t blob{};
+    auto run = [&](int n) {
+        if (gate) {
+            want = {2*FF,std::min(n,c.fat_r),D,-605559662,c.fat_w,c.fat_x,c.fat_gu};
+            return fat_gate_up(c, {}, &blob, 2, n, 1, D, FF, &stream1, err);
+        }
+        want = {D,n,FF,-605559675,c.fat_w,c.h16+FF,c.y+D};
+        return fat_down(c, {}, &blob, 1, n, D, FF, &stream1, err);
+    };
+    assert(run(23) && !mock.launches && mock.fallbacks == 1);
+    const int count = gate ? 2 : 1;
+    assert(run(48) && mock.launches == count && mock.fallbacks == 1);
+    mock.fail = gemm;
+    assert(run(24) && mock.launches == count+1 && mock.fallbacks == 2);
+    assert(!c.fat17.enabled && c.fat17.refused == 1);
+    mock.fail = none;
+    prepare(c.fat17);
+    assert(run(24) && mock.launches == count+1 && mock.fallbacks == 3);
+    mock.fallback_error = true;
+    assert(!run(24) && mock.fallbacks == 4 && !err.empty());
+    c.fat17.report(3);
+    c.fat17.release();
+    assert(mock.destroys == 1 && !mock.live);
+}
+int main() {
+    setup_tests();
+    rows();
+    callers(true);
+    callers(false);
+}
+"""
+
+
+class Fat17Dispatch(unittest.TestCase):
+    def compile_run(self, source, header, flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rocblas").mkdir()
+            (root / "rocblas/rocblas.h").write_text(header)
+            cpp = root / "test.cpp"
+            cpp.write_text(source)
+            exe = root / "test"
+            subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O1",
+                            "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined",
+                            "-fno-sanitize-recover=all", "-I", root, "-I", SRC,
+                            *(f"-D{flag}=1" for flag in flags), cpp, "-o", exe], check=True)
+            result = subprocess.run([exe], capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stderr
+
+    def test_stub(self):
+        for absent in FLAGS:
+            with self.subTest(absent=absent):
+                flags = [f for f in FLAGS if f != absent]
+                self.assertEqual(self.compile_run(STUB_TEST, "#error Unexpected rocBLAS include", flags), "")
+
+    def test_dispatch_and_fallback(self):
+        model = (SRC / "ds4_model.cu").read_text(encoding="utf-8")
+        # Compile the actual methods so the test observes short-circuiting,
+        # offsets, chunk splitting and fallback failures at the caller.
+        methods = []
+        for name in ("fat_gate_up", "fat_down"):
+            start = model.index(f"    bool {name}(")
+            end = model.index("\n    }", start) + len("\n    }")
+            methods.append(model[start:end])
+        stderr = self.compile_run(CALLERS + "\n".join(methods) + TEST, ROCBLAS, FLAGS)
+        self.assertEqual(stderr.splitlines(), [
+            "ds4 fat_blas17 gpu=3 gate=26 down=459 refused=0",
+            "ds4 fat_blas17 gpu=3 gate=2 down=0 refused=1",
+            "ds4 fat_blas17 gpu=3 gate=0 down=1 refused=1",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

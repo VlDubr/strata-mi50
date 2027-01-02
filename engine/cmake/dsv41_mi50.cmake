@@ -32,6 +32,10 @@ if(STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP)
     # strata_prefill: the RDNA3 WMMA dense GEMM (src/prefill/wmma_gemm.cu), which gemm() prefers over hipBLAS on gfx11 (measured
     # 4.97 -> 20-40 TFLOPS on this part: the chunked prompt's dense GEMM is 11.1 s of a 4K prompt at the library's rate)
     target_link_libraries(strata-dsv41 PRIVATE strata_prefill strata_dsv41_kernels ${_strata_gpu_runtime_target} ${_strata_gpu_blas_target})
+    if(STRATA_ROCBLAS_AVAILABLE AND TARGET roc::rocblas)
+      set_property(SOURCE src/dsv41_mi50/ds4_model.cu APPEND PROPERTY COMPILE_DEFINITIONS STRATA_ROCBLAS_AVAILABLE=1)
+      target_link_libraries(strata-dsv41 PRIVATE roc::rocblas)
+    endif()
     find_package(Threads REQUIRED)
     target_link_libraries(strata-dsv41 PRIVATE Threads::Threads)
     if(STRATA_ENABLE_MFLASHKV AND TARGET strata_mflashkv)   # the DeepSeek engine path shares the SSD KV store

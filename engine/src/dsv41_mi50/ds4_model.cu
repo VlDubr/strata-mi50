@@ -60,6 +60,7 @@
 
 #include <cublas_v2.h>
 #include <cuda_runtime.h>
+#include "ds4_fat17.hpp"
 
 #if defined(STRATA_METAL)
 extern "C" void ds4_busy_begin();
@@ -832,6 +833,7 @@ struct Chunk {
     float* fat_gu = nullptr;
     int fat_r = 0;
     bool fat_off = false;
+    Fat17Gemm fat17;
     // host-mapped: a chunk's hand-off to the next group (h | pre | topk | cand), two in flight (slot = chunk % 2), each
     // with its flag, and the next group's members' acknowledgements [slot][member] (32 apart)
     uint8_t* hand[2] = {nullptr, nullptr};
@@ -2228,6 +2230,7 @@ struct Model::Impl {
             if (chunks[i] && chunks[i]->blas) {
                 cudaSetDevice(devs[i].id);
                 if (chunks[i]->bounds_ready) cudaEventDestroy(chunks[i]->bounds_ready);
+                chunks[i]->fat17.release();
                 cublasDestroy(chunks[i]->blas);
             }
         quit.store(true);
@@ -5127,6 +5130,7 @@ struct Model::Impl {
             return false;
         }
         c.fat_r = R;
+        c.fat17.prepare(d.id, d.st, D, FF, std::getenv("DS4_MI50_FAT17"));
         std::fprintf(stderr, "ds4: CUDA%d busy experts (%d rows or more) as FP16 GEMMs, %d rows a piece (%.0f MB)\n", d.id,
                      fat_rows(), R, ((double) 2 * FF * D * 2 + (double) R * D * 2 + (double) R * 2 * FF * 4) / 1e6);
         return true;
@@ -5145,7 +5149,8 @@ struct Model::Impl {
         for (int p0 = 0; p0 < n; p0 += c.fat_r) {
             const int np = std::min(c.fat_r, n - p0);
             gg::iq::gather_f16(c.x16, D, c.row_tok + row + p0, np, D, c.fat_x, s);
-            if (cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 2 * FF, np, D, &one, c.fat_w, CUDA_R_16F, D, c.fat_x,
+            if (!c.fat17.run(s, 2 * FF, np, D, c.fat_w, c.fat_x, c.fat_gu) &&
+                cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 2 * FF, np, D, &one, c.fat_w, CUDA_R_16F, D, c.fat_x,
                              CUDA_R_16F, D, &zero, c.fat_gu, CUDA_R_32F, 2 * FF, CUBLAS_COMPUTE_32F,
                              CUBLAS_GEMM_DEFAULT_TENSOR_OP) != CUBLAS_STATUS_SUCCESS) {
                 err = "the busy experts' path: cublasGemmEx (gate / up) failed";
@@ -5163,7 +5168,8 @@ struct Model::Impl {
             return false;
         }
         const float one = 1.0f, zero = 0.0f;
-        if (cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, D, n, FF, &one, c.fat_w, CUDA_R_16F, FF,
+        if (!c.fat17.run(s, D, n, FF, c.fat_w, c.h16 + (size_t) lr0 * FF, c.y + (size_t) lr0 * D) &&
+            cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, D, n, FF, &one, c.fat_w, CUDA_R_16F, FF,
                          c.h16 + (size_t) lr0 * FF, CUDA_R_16F, FF, &zero, c.y + (size_t) lr0 * D, CUDA_R_32F, D,
                          CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP) != CUBLAS_STATUS_SUCCESS) {
             err = "the busy experts' path: cublasGemmEx (down) failed";
@@ -15510,6 +15516,7 @@ struct Model::Impl {
         if (std::getenv("DS4_FLOW_STATS")) {
             for (size_t di = 0; di < chunks.size(); ++di) {
                 const Chunk& c = *chunks[di];
+                c.fat17.report(devs[di].id);
                 std::fprintf(stderr, "ds4 batch transfers, CUDA%d: requests %zu, H2D %llu bytes, %llu copies, "
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
