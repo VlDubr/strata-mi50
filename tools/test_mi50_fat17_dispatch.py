@@ -22,6 +22,7 @@ int main() {
     int stream;
     g.prepare(3, &stream, 5120, 2304, "1");
     assert(!g.run(&stream, 5120, 24, 2304, nullptr, nullptr, nullptr));
+    assert(!g.query(&stream,32768,0,6528,768,1280,1280,32768,0.f,nullptr,nullptr,nullptr));
     g.report(3);
     g.release();
 }
@@ -98,7 +99,7 @@ void product(int m, int n, int k, const float* alpha, const void* a, int lda,
     assert(m == want.m && n == want.n && k == want.k);
     assert(*alpha == 1.f && *beta == 0.f);
     assert(a == want.w && b == want.x && c == want.y);
-    assert(lda == k && ldb == k && ldc == m);
+    assert(lda == k && ldb == k && ldc == (m == 6528 ? 32768 : m));
 }
 int rocblas_gemm_ex(rocblas_handle h, int ta, int tb, int m, int n, int k,
                     const float* alpha, const void* a, int at, int lda,
@@ -193,6 +194,38 @@ void setup_tests() {
     }
 }
 
+void dense_query() {
+    mock = Mock{};
+    mock.arch = "gfx906";
+    Fat17Gemm g;
+    auto query = [&](int off, int m=6528, int n=768, int k=1280, int ldx=1280, int ldy=32768, float beta=0.f) {
+        return g.query(&stream1,32768,off,m,n,k,ldx,ldy,beta,c.fat_w,c.fat_x,c.y);
+    };
+    for (auto v : {"", "0", "11", " 1", "2"}) {
+        g.prepare(3,&stream1,D,FF,"1",v);
+        assert(!query(0));
+        g.release();
+    }
+    g.prepare(3,&stream1,D,FF,"1","1");
+    want = {6528,768,1280,-605559663,c.fat_w,c.fat_x,c.y};
+    for (int off : {-6528, 1, 128, 32640, INT_MIN, INT_MAX}) assert(!query(off));
+    assert(!query(32640,128));
+    assert(!query(0,6528,767));
+    assert(!query(0,6528,768,1279));
+    assert(!query(0,6528,768,1280,1281));
+    assert(!query(0,6528,768,1280,1280,6528));
+    assert(!query(0,6528,768,1280,1280,32768,1.f));
+    assert(!g.query(&stream2,32768,0,6528,768,1280,1280,32768,0.f,c.fat_w,c.fat_x,c.y));
+    assert(!g.query(&stream1,32768,0,6528,768,1280,1280,32768,0.f,c.fat_w,c.fat_x,c.y+1));
+    assert(!mock.launches);
+    for (int i=0; i<5; ++i) assert(query(i*6528));
+    assert(g.queries == 5 && !g.gate && !g.down);
+    mock.fail = gemm;
+    assert(!query(0) && !g.enabled && g.refused == 1);
+    assert(!query(0) && mock.launches == 6);
+    g.release();
+    assert(!g.dense && !query(0));
+}
 void rows() {
     mock = Mock{};
     mock.arch = "gfx906";
@@ -264,6 +297,7 @@ void callers(bool gate) {
 }
 int main() {
     setup_tests();
+    dense_query();
     rows();
     callers(true);
     callers(false);

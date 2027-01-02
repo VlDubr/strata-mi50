@@ -19,10 +19,10 @@ struct Fat17Gemm {
     // Avoid casting a hipBLAS handle to a rocBLAS implementation detail.
     rocblas_handle handle = nullptr;
     hipStream_t stream = nullptr;
-    unsigned long long gate = 0, down = 0, refused = 0;
-    bool enabled = false;
+    unsigned long long gate = 0, down = 0, refused = 0, queries = 0;
+    bool enabled = false, dense = false;
 
-    void prepare(int device, hipStream_t s, int dim, int ff, const char* mode) {
+    void prepare(int device, hipStream_t s, int dim, int ff, const char* mode, const char* query = nullptr) {
         if (!mode || std::strcmp(mode, "1") || dim != 5120 || ff != 2304 || handle) return;
         hipDeviceProp_t prop{};
         char version[128]{};
@@ -40,6 +40,7 @@ struct Fat17Gemm {
         stream = s;
         handle = h;
         enabled = true;
+        dense = query && !std::strcmp(query, "1");
     }
 
     static int solution(int m, int n, int k) {
@@ -53,15 +54,14 @@ struct Fat17Gemm {
         return 0;
     }
 
-    bool run(hipStream_t s, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y) {
-        if (!enabled || stream != s) return false;
-        const int id = solution(m, n, k);
-        if (!id || ((uintptr_t(w) | uintptr_t(x) | uintptr_t(y)) & 15u)) return false;
+private:
+    bool product(int id, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y, int ldy) {
+        if (!id || !w || !x || !y || ((uintptr_t(w) | uintptr_t(x) | uintptr_t(y)) & 15u)) return false;
         const float one = 1.f, zero = 0.f;
         const auto status = rocblas_gemm_ex(
             handle, rocblas_operation_transpose, rocblas_operation_none, m, n, k, &one,
             w, rocblas_datatype_f16_r, k, x, rocblas_datatype_f16_r, k, &zero,
-            y, rocblas_datatype_f32_r, m, y, rocblas_datatype_f32_r, m, rocblas_datatype_f32_r,
+            y, rocblas_datatype_f32_r, ldy, y, rocblas_datatype_f32_r, ldy, rocblas_datatype_f32_r,
             rocblas_gemm_algo_solution_index, id, 0);
         if (status != rocblas_status_success) {
             // The caller retries the same product with beta=0 on the same stream.
@@ -69,12 +69,31 @@ struct Fat17Gemm {
             enabled = false;
             return false;
         }
+        return true;
+    }
+
+public:
+    bool run(hipStream_t s, int m, int n, int k, const uint16_t* w, const uint16_t* x, float* y) {
+        if (!enabled || stream != s || !product(solution(m,n,k), m,n,k, w,x,y, m)) return false;
         if (m == 4608) ++gate;
         else ++down;
         return true;
     }
 
+    // Five full query tiles share the 32768-column output. The 128-column
+    // tail and every partial slab use the normal library choice.
+    bool query(hipStream_t s, int full, int offset, int m, int n, int k, int ldx, int ldy, float beta,
+               const uint16_t* w, const uint16_t* x, float* y) {
+        if (!dense || !enabled || stream != s || full != 32768 || ldy != full || m != 6528 ||
+            offset < 0 || offset > full - m || offset % m || n != 768 || k != 1280 || ldx != k ||
+            beta != 0.f) return false;
+        if (!product(-605559663, m,n,k, w,x,y, ldy)) return false;
+        ++queries;
+        return true;
+    }
+
     void report(int device) const {
+        if (handle && dense) std::fprintf(stderr, "ds4 dense17 gpu=%d query=%llu\n", device, queries);
         if (handle) std::fprintf(stderr, "ds4 fat_blas17 gpu=%d gate=%llu down=%llu refused=%llu\n",
                                 device, gate, down, refused);
     }
@@ -83,9 +102,12 @@ struct Fat17Gemm {
         if (handle) (void) rocblas_destroy_handle(handle);
         handle = nullptr;
         enabled = false;
+        dense = false;
     }
 #else
-    template<class S> void prepare(int, S, int, int, const char*) {}
+    template<class S> void prepare(int, S, int, int, const char*, const char* = nullptr) {}
+    template<class S> bool query(S, int, int, int, int, int, int, int, float,
+                                const uint16_t*, const uint16_t*, float*) { return false; }
     template<class S> bool run(S, int, int, int, const uint16_t*, const uint16_t*, float*) { return false; }
     void report(int) const {}
     void release() {}

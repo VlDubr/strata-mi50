@@ -5086,6 +5086,8 @@ struct Model::Impl {
                 if (pf && nr >= 64 && ((uintptr_t) input & 15u) == 0 &&
                     strata_pf_gemm_f16_ld(input, ldx, c.w16, m.k, output, nr, nc, m.k, ldy, beta, d.st))
                     continue;
+                if (c.fat17.query(d.st, m.n, c0, nc, nr, m.k, ldx, ldy, beta, c.w16, input, output))
+                    continue;
 #endif
                 const float one = 1.0f;
                 const cublasStatus_t st = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, nc, nr, m.k, &one, c.w16, CUDA_R_16F,
@@ -5133,7 +5135,7 @@ struct Model::Impl {
             return false;
         }
         c.fat_r = R;
-        c.fat17.prepare(d.id, d.st, D, FF, std::getenv("DS4_MI50_FAT17"));
+        c.fat17.prepare(d.id, d.st, D, FF, std::getenv("DS4_MI50_FAT17"), std::getenv("DS4_MI50_DENSE17"));
         std::fprintf(stderr, "ds4: CUDA%d busy experts (%d rows or more) as FP16 GEMMs, %d rows a piece (%.0f MB)\n", d.id,
                      fat_rows(), R, ((double) 2 * FF * D * 2 + (double) R * D * 2 + (double) R * 2 * FF * 4) / 1e6);
         return true;
