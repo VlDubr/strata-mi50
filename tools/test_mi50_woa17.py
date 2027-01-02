@@ -28,7 +28,9 @@ class Parity(unittest.TestCase):
                             "-x", "c++", "-", "-o", str(exe)], input=src+MAIN.replace("@PLAN@",plan), text=True, check=True, timeout=60)
             for value in ("", "2", "1"):
                 env = dict(os.environ, DS4_MI50_WOA17=value)
+                env.pop("DS4_QUANT_SINGLE", None)
                 subprocess.run([exe], env=env, check=True, timeout=45)
+            subprocess.run([exe], env=dict(env, DS4_QUANT_SINGLE=""), check=True, timeout=10)
 
 
 MOCK = r"""
@@ -73,7 +75,7 @@ bool plan(QuantItems& QI, float* unfinished, const Finish* fo, bool wrong=false,
 @PLAN@    return packed;
 }
 int main(){
-    const bool enabled = !std::strcmp(std::getenv("DS4_MI50_WOA17"),"1");
+    const bool enabled = !std::strcmp(std::getenv("DS4_MI50_WOA17"),"1") && !std::getenv("DS4_QUANT_SINGLE");
     for(int id:{1,2,3,4,-1})assert(!woa17_enabled(id));
     assert(woa17_enabled(0)==enabled);
     struct Data {Scratch sc;float x[Dim+2*Pad];};

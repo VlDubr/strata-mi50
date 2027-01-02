@@ -64,7 +64,7 @@ __global__ void __launch_bounds__(256) kernel(float* x, const float* freq, int r
 bool woa17_enabled(int id) {
     static const bool enabled = [] {
         const char* v = std::getenv("DS4_MI50_WOA17");
-        return v && !std::strcmp(v, "1");
+        return v && !std::strcmp(v, "1") && !std::getenv("DS4_QUANT_SINGLE");
     }();
     if (!enabled || id < 0) return false;
     static thread_local int last = -1;
