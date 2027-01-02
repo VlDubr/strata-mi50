@@ -67,7 +67,7 @@ struct Chunk {
         int stage = -1, resident = -1;
     };
     std::deque<Item> items;
-    bool direct = false, reuse_enabled = false, lm = false, prompt_direct = true;
+    bool direct = false, reuse_enabled = false, lm = false, prompt_direct = true, evict17 = false;
     int ring_n, spec_k = -1, n_spec = 0;
     size_t base = 0, n_read = 0, n_dma = 0, n_comp = 0, spec_begin = 0;
     uint64_t it_spec = 0, it_spec_unused = 0;
@@ -89,13 +89,13 @@ struct Trial {
     }
     static Chunk::Item& fit(Chunk& c, size_t i) { return c.items.at(i - c.base); }
 
-    void enable(const char* arch) {
+    void enable(const char* arch, int slots = 48) {
         struct cudaDeviceProp { const char* gcnArchName; };
         struct { int id; } devs[] = {{0}};
         constexpr int cudaSuccess = 0;
         auto cudaGetDeviceProperties = [&](cudaDeviceProp* p, int) { p->gcnArchName = arch; return cudaSuccess; };
         std::vector<Chunk*> chunks{&c};
-        c.flow15 = false;
+        c.flow15 = c.evict17 = false;
         @DEVICE@
     }
 
@@ -263,7 +263,9 @@ struct Trial {
         constexpr bool enabled = false;
 #endif
         enable("gfx9060");
-        assert(!c.flow15);
+        assert(!c.flow15 && !c.evict17);
+        enable("gfx906", 40);
+        assert(!c.evict17);
         c.prompt_direct = false;
         enable("gfx906");
         assert(!c.flow15);
@@ -291,6 +293,9 @@ struct Trial {
             run(cursor, false, -1, 8);
             enable("gfx906:sramecc-:xnack-");
             assert(c.flow15 == enabled);
+#if defined(__linux__)
+            assert(c.evict17 == enabled);
+#endif
             c.reuse_enabled = true;
             run(cursor, enabled, 3, 29);
             run(cursor, enabled, -1, 12);
@@ -342,7 +347,7 @@ class PromptFenceTest(unittest.TestCase):
                     subprocess.run([CXX, *flags, *define, '-x', 'c++', '-', '-o', str(binary)],
                                    input=harness(), text=True, check=True)
                     subprocess.run([str(binary)], cwd=tmp, timeout=30, check=True,
-                                   env={**os.environ, 'DS4_FLOW_STATS': '1'})
+                                   env={**os.environ, 'DS4_FLOW_STATS': '1', 'DS4_MI50_EVICT17': '1'})
 
 
 if __name__ == '__main__':

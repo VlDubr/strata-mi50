@@ -41,9 +41,20 @@ struct Reuse {
     // across chunks predicts another transfer better than many rows in one
     // chunk. Give recent appearances half weight for each intervening chunk.
     std::vector<std::pair<int, int>> choose(const std::vector<int>& counts, const std::vector<int>& spare,
-                                            int remaining) {
+                                            int remaining, const std::vector<int>* idle17 = nullptr) {
+        // Candidates are prefiltered against the complete current route.
+        // Capture their heat before this chunk updates the observation history.
+        std::vector<std::pair<int, int>> victims;
+        if (idle17 && remaining >= 2 && owners_.size() == 48) {
+            for (int j : *idle17) {
+                const int e = owner(j);
+                if (e >= 0 && (size_t) e < counts.size() && counts[(size_t) e] == 0)
+                    victims.emplace_back(experts_[(size_t) e].heat, j);
+            }
+            std::sort(victims.begin(), victims.end());
+        }
         std::vector<std::pair<int, int>> offers, result;
-        const bool can_fill = remaining >= 2 && !spare.empty() && !owners_.empty();
+        const bool can_fill = remaining >= 2 && (!spare.empty() || !victims.empty()) && !owners_.empty();
         for (size_t e = 0; e < experts_.size(); ++e) {
             Expert& x = experts_[e];
             const int rows = e < counts.size() ? counts[e] : 0;
@@ -63,6 +74,15 @@ struct Reuse {
             used[(size_t) j] = true;
             result.emplace_back(offers[result.size()].second, j);
             if (result.size() == offers.size()) break;
+        }
+        // Empty slots always win. Keep ownership intact until the caller
+        // attaches the replacement to its one actual, unissued DMA item.
+        for (const auto& candidate : victims) {
+            if (result.size() == offers.size()) break;
+            const int j = candidate.second;
+            if (used[(size_t) j]) continue;
+            used[(size_t) j] = true;
+            result.emplace_back(offers[result.size()].second, j);
         }
         return result;
     }

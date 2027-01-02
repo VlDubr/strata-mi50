@@ -73,6 +73,8 @@ struct Chunk {
     bool flow = true, borrow = false, lm = false;
     int cs = 0;
     int wire = 0, hits = 0, copies = 0, fills = 0, restores = 0;
+    bool evict17 = false, reuse_enabled = false;
+    uint64_t evictions17 = 0;
     int ring_n = 0, spec_k = -1, n_spec = 0;
     size_t base = 0, n_read = 0, n_dma = 0, n_comp = 0;
     uint64_t it_spec = 0, it_spec_unused = 0;

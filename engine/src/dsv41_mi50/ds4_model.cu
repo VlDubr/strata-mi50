@@ -858,6 +858,7 @@ struct Chunk {
         int il = 0, k = 0, e = 0, v = 0, stage = -1;   // layer, chunk, expert, virtual slot, staging slot (-1: RAM)
         int mi = 0;                                    // the device's member index in the layer's group
         bool direct = false;                           // (Metal) read straight into its ring slot: no staging, no DMA
+        bool evict17 = false;
         bool resident_batch = false;                   // at a batch's tail: every member is a direct hit from a prior chunk
         const uint8_t* src[3] = {nullptr, nullptr, nullptr};   // where its gate / up / down (its parts) lie once read
         const uint8_t* reuse_from = nullptr;  // optional device-local source, never a speculative item
@@ -897,6 +898,8 @@ struct Chunk {
     bool bounds_blocking17 = false;
     bool bounds_idle17 = false;
     uint64_t wire = 0, hits = 0, fills = 0, restores = 0, copies = 0;
+    bool evict17 = false;
+    uint64_t evictions17 = 0;
     bool reuse_enabled = false;
     int reuse_after = 0;    // later chunks in other prompts that can use this stage's resident weights
     bool prompt_direct = false;
@@ -5567,6 +5570,10 @@ struct Model::Impl {
                 chunks[di]->flow15 = cudaGetDeviceProperties(&prop, devs[di].id) == cudaSuccess &&
                     std::strncmp(prop.gcnArchName, "gfx906", 6) == 0 &&
                     (!prop.gcnArchName[6] || prop.gcnArchName[6] == ':');
+#if defined(__linux__)
+                const char* evict = std::getenv("DS4_MI50_EVICT17");
+                chunks[di]->evict17 = slots == 48 && chunks[di]->flow15 && evict && !std::strcmp(evict, "1");
+#endif
             }
         }
 #endif
@@ -5587,6 +5594,43 @@ struct Model::Impl {
         ++c.copies;
         ++c.restores;
         return true;
+    }
+
+    // layer_chunk has synchronized bounds_ready on d.st. Thus every
+    // earlier direct read has completed, including the wait for any newly
+    // admitted positive-row guest. Both streams drain between runs. This
+    // layer's speculative prefix may already be in flight on c.cs.
+    static bool prompt_idle17(Chunk& c, const Layer& l, int k, const std::vector<int>& b,
+                              size_t start, size_t end, std::vector<int>& idle) {
+        if (!c.flow15 || !c.flow || !c.prompt_direct || !c.reuse_enabled || c.direct || c.borrow || c.lm ||
+            !c.bounds_ready || !l.prompt_shadow || !l.vram_base || l.prompt_slots != 48 || l.mtp || l.nm != 1 ||
+            l.n_exp != 384 || l.n_main < 48 || l.n_main != l.n_slots || l.pv_n != l.n_main ||
+            l.pv_n + l.host_list.size() != 384 || !l.vs_pin || b.size() != 385 || b.front() != 0 ||
+            (size_t) k >= c.fl_T.size() || c.fl_yoco >= 0 || c.fl_T[k] <= 0 || l.k_exp <= 0 ||
+            b.back() != (int64_t) c.fl_T[k] * l.k_exp || !std::is_sorted(b.begin(), b.end()) ||
+            c.spec_il != l.il || c.spec_k != k || c.n_spec < 0 || (size_t) c.n_spec > l.host_list.size() ||
+            c.spec_begin != c.n_comp || c.base > c.n_comp || c.n_comp > c.n_dma || c.n_dma > c.n_read ||
+            c.n_read > start || start > end) return false;
+        bool queued[384] = {};
+        for (size_t i = c.spec_begin; i < end; ++i) {
+            const auto& it = fit(c, i);
+            if (it.il != l.il || it.k != k || it.mi != 0 || (unsigned) it.e >= 384 || queued[it.e] ||
+                it.v < l.pv_n || it.v >= 384 || l.vs_pin[it.e] != it.v || it.stage != -1 || it.direct ||
+                it.reuse_to || !it.src[0] || !it.src[1] || !it.src[2]) return false;
+            if (i < start) {
+                if (it.reuse_from || it.v != l.pv_n + (int) (i - c.spec_begin)) return false;
+            } else if (it.v < l.pv_n + c.n_spec || b[it.v] == b[it.v + 1]) return false;
+            queued[it.e] = true;
+        }
+        for (int j = 0; j < 48; ++j) {
+            const int e = l.reuse.owner(j);
+            if (e < 0) continue;
+            if (e >= 384 || l.reuse.slot(e) != j) return false;
+            const int v = l.vs_pin[e], home = l.n_main - 48 + j;
+            if (v < l.pv_n || v >= 384 || b[home] != b[home + 1]) return false;
+            if (!queued[e] && v >= l.pv_n + c.n_spec && b[v] == b[v + 1]) idle.push_back(j);
+        }
+        return !idle.empty();
     }
 
     // The host knows this layer's bounds. A slot in use must contain its
@@ -5610,10 +5654,18 @@ struct Model::Impl {
             const int j = l.reuse.slot(it.e);
             if (j >= 0) it.reuse_from = prompt_at(l, j);
         }
-        for (const auto& a : l.reuse.choose(counts, spare, remaining)) {
+        std::vector<int> idle;
+        const bool replace = c.evict17 && remaining >= 2 && prompt_idle17(c, l, k, b, start, end, idle);
+        for (const auto& a : l.reuse.choose(counts, spare, remaining, replace ? &idle : nullptr)) {
             for (size_t i = start; i < end; ++i) {
                 auto& it = fit(c, i);
                 if (it.e != a.first) continue;
+                if (replace && l.reuse.owner(a.second) >= 0) {
+                    // Same physical slot, same immutable shadow. The incoming
+                    // fill retains the ordinary ring_fill wait on d.st.
+                    it.evict17 = true;
+                    l.reuse.release(a.second);
+                }
                 it.reuse_to = prompt_at(l, a.second);
                 l.reuse.admit(a.first, a.second);
                 break;
@@ -5979,6 +6031,7 @@ struct Model::Impl {
             }
             if (it.reuse_to) {
                 ++c.fills;
+                if (it.evict17) ++c.evictions17;
                 if (!c.prompt_direct)
                     CK(cudaMemcpyAsync(it.reuse_to, dst, l.blob, cudaMemcpyDeviceToDevice, c.cs));
             }
@@ -14395,7 +14448,7 @@ struct Model::Impl {
             // reusable state is the local expert mapping. Never carry token
             // positions, routing bounds or KV across prompt boundaries.
             const bool first = run.handoff_base == 0;
-            if (first) c.wire = c.hits = c.fills = c.restores = c.copies = 0;
+            if (first) c.wire = c.hits = c.fills = c.restores = c.copies = c.evictions17 = 0;
             c.reuse_after = run.reuse_chunks ? run.reuse_chunks - run.event_base - nk : 0;
             // Decode needs its resident experts intact at every layer boundary.
             c.reuse_enabled = !active_prompt_gate && !c.lm && run.yoco < 0 && std::max(nk, run.reuse_chunks) >= 4;
@@ -15826,6 +15879,9 @@ struct Model::Impl {
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
                              (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
+                if (c.evict17 && c.reuse_enabled)
+                    std::fprintf(stderr, "ds4 evict17 gpu=%d evictions=%llu balanced=%d\n", devs[di].id,
+                                 (unsigned long long) c.evictions17, c.fills == c.restores + c.evictions17);
                 if (c.trace_fences) c.fences.report(devs[di].id);
             }
         }
@@ -16075,6 +16131,9 @@ struct Model::Impl {
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, n, (unsigned long long) c.wire, (unsigned long long) c.copies,
                              (unsigned long long) c.hits, (unsigned long long) c.fills, (unsigned long long) c.restores);
+                if (c.evict17 && c.reuse_enabled)
+                    std::fprintf(stderr, "ds4 evict17 gpu=%d evictions=%llu balanced=%d\n", devs[di].id,
+                                 (unsigned long long) c.evictions17, c.fills == c.restores + c.evictions17);
                 if (c.trace_fences) c.fences.report(devs[di].id);
                 char lcs[160] = "";
                 if (c.lm)
