@@ -36,7 +36,10 @@ intervals. Each run used 105 W per GPU.
 For these two bodies, retaining rows in RAM saved almost all reads.
 The 128K gain was 1.89 s. The 256K gain was 40.19 s, of which
 [35.16 s](p17jnovel-262040-thermal.json) coincided with a cooling pause
-in the first run. Subtracting that pause leaves 5.03 s of difference.
+in the first run. The [progress samples](p17jnovel-262040-progress.json)
+bracket the entire pause between 158,444 and 164,538 prompt tokens
+processed (361 and 409 s elapsed). The pause total includes the time
+to pause and resume the container. Subtracting it leaves 5.03 s.
 That difference includes other variation, since the changed header
 can change routing. Even the repeat took 46.49 s longer than the ordinary
 262,040-token input. A single pair cannot separate all causes.

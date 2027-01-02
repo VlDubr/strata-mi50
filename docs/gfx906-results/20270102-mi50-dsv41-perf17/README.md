@@ -46,6 +46,33 @@ a run from the choice of rows to keep across a restart. The
 [long retrieval tests](novels17.md) track actual worker reads, cooling
 pauses and answers for documents with thousands of distinct records.
 
+## Which GPU should own each layer?
+
+The [partition replay](split17.py) sums five timed intervals per layer
+over the interior chunks of each [J run](p17j-counters.log). For each
+of 85 ordered splits of 40 consecutive layers, with 8 to 12 layers per
+GPU, the slowest stage sets the estimated cycle time. Keeping ten layers
+on each card wins all four comparisons.
+
+| Prompt tokens | Interior chunks × tokens | Current peak s | Next best peak s | Increase | Ideal fractional reduction |
+|---:|---:|---:|---:|---:|---:|
+| 131,072 | 41 × 3,049 | 236.727 | 243.848 | 3.01% | 2.61% |
+| 131,072 with side requests | 41 × 3,049 | 233.180 | 248.200 | 6.44% | 1.06% |
+| 196,608 | 62 × 3,072 | 366.313 | 375.336 | 2.46% | 2.50% |
+| 262,040 | 84 × 3,047 | 499.121 | 500.909 | 0.36% | 2.85% |
+
+The times include waits within the measured intervals. They exclude
+pipeline fill and drain. Three alternatives tie for second place.
+All give layer 29 to GPU3. The last column divides total work by
+four, allowing arbitrary subdivision at zero communication cost.
+These estimates assume each layer costs the same after a move.
+The model excludes changes in power, expert placement and transfers.
+Only the equal split ran on hardware.
+
+```sh
+python3 split17.py --layers
+```
+
 ## From the first installation to J
 
 [The original HTTP protocol](../20261230-mi50x4-v0247-dsv41/README.md)

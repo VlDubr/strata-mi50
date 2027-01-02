@@ -12,6 +12,9 @@ and lists each separately, including interrupt/resume, without adding them.
 Eviction rows only exist when reuse was enabled. A null count means absent.
 H2D includes restores. Deltas are replay minus actual, in bytes or counts.
 moveB is a hypothetical device-copy opportunity already included in H2D.
+live_slots is a scalar for uniform reuse, four counts for group reuse or
+four vectors of ten counts in layer order for shadow_layers17. Keep all four
+shadow_layers17 lines before the reuse plan. Its groups are requested limits.
 The copy-count check assumes one coalesced copy per reusable expert.
 """
 import argparse
@@ -53,10 +56,49 @@ EVICT = re.compile(r"ds4 evict17 gpu=(\d+) evictions=(\d+) balanced=([01])")
 HEADER = "ds4: MI50 cold prompts "
 REUSE = "ds4: prompt reuse "
 PLAN = "ds4: reuse plan17 groups="
+SHADOW = "ds4 shadow_layers17"
+LAYER_PLAN = (48, 64, 64, 48)
 SIM = ("ds4 simslots17 ", "ds4 simheat17 ", "ds4 simcap17 ")
 DECODE = "ds4 index15 check phase=decode "
-MARKERS = (HEADER, REUSE, PLAN, DECODE, "ds4 meta16 ", "ds4 stage17 ", "ds4 layer17 ",
+MARKERS = (HEADER, REUSE, PLAN, SHADOW, DECODE, "ds4 meta16 ", "ds4 stage17 ", "ds4 layer17 ",
            "ds4 batch transfers,", "ds4 prompt transfers,", "ds4 evict17") + SIM
+
+
+def shadow_bytes(gpu, counts):
+    # perf3/types.txt, two gate-sized matrices and one down per expert.
+    def width(i):
+        if i in (17, 25, 30):
+            return 12_625_920
+        if i in (9, 12, 23, 24, 26, 27, 31, 38):
+            return 11_888_640
+        return 11_151_360
+    return sum(n * width(i) for i, n in enumerate(counts, 10 * gpu))
+
+
+def read_plan(events, i):
+    layers = []
+    where, line = events[i]
+    if line.startswith(SHADOW):
+        for gpu in GPUS:
+            m = re.fullmatch(r"ds4 shadow_layers17 gpu=([0-3]) slots=(\d\d(?:,\d\d){9}) bytes=([1-9]\d*)", line)
+            require(m and int(m[1]) == gpu, f"{where}: missing or malformed layer plan for GPU{gpu}")
+            counts = tuple(map(int, m[2].split(",")))
+            require(all(n in range(24, 81, 8) for n in counts) and
+                    shadow_bytes(gpu, counts) == int(m[3]) <= shadow_bytes(gpu, (LAYER_PLAN[gpu],)*10),
+                    f"{where}: inconsistent layer shadow or over budget")
+            layers.append(counts)
+            i += 1
+            require(i < len(events), f"{where}: truncated layer plan")
+            where, line = events[i]
+    m = re.fullmatch(r"ds4: reuse plan17 groups=(\d\d,\d\d,\d\d,\d\d) bytes=([1-9]\d*)", line)
+    require(m, f"{where}: missing or malformed plan")
+    requested = tuple(map(int, m[1].split(",")))
+    require(min(requested) >= 24 and max(requested) <= 80 and sum(requested) <= 256
+            and (not layers or requested == LAYER_PLAN), f"{where}: bad group pool")
+    live = layers or [(n,)*10 for n in requested]
+    require(sum(shadow_bytes(g, live[g]) for g in GPUS) == int(m[2]),
+            f"{where}: wrong shadow bytes or missing layer plan")
+    return i, tuple(layers) or requested
 
 
 def groups(path, extra=()):
@@ -75,11 +117,9 @@ def groups(path, extra=()):
             match = re.search(r"use chunks up to (\d+)\b", line)
             require(match and not samples, f"{where}: bad header or interrupted run")
             size = int(match[1])
-        elif line.startswith(PLAN):
-            match = re.fullmatch(r"ds4: reuse plan17 groups=(\d\d,\d\d,\d\d,\d\d) bytes=([1-9]\d*)", line)
-            require(match and not samples, f"{where}: malformed or interrupted plan")
-            slots = tuple(map(int, match[1].split(",")))
-            require(min(slots) >= 24 and max(slots) <= 80 and sum(slots) <= 256, f"{where}: bad group pool")
+        elif line.startswith((PLAN, SHADOW)):
+            require(not samples and (slots is None or size is not None), f"{where}: duplicate or interrupted plan")
+            i, slots = read_plan(events, i)
             size = None
         elif line.startswith(REUSE):
             match = re.match(r"ds4: prompt reuse (\d+) slots per layer", line)
@@ -181,6 +221,10 @@ def report(root, tag, expect_evict=False):
 def summarize(tag, replay, actual, evictions, size, capacity, chunks, rows_count=None):
     out = {"tag": tag, "probe": "evict17" if evictions else None, "rows": rows_count or 131072, "chunks": chunks,
            "chunk_size": size, "live_slots": capacity, "actual": totals(actual), "replay": []}
+    if isinstance(capacity, tuple) and isinstance(capacity[0], tuple):
+        out["requested_group_slots"] = LAYER_PLAN
+        out["shadow_bytes_by_gpu"] = [shadow_bytes(g, capacity[g]) for g in GPUS]
+        out["shadow_bytes"] = sum(out["shadow_bytes_by_gpu"])
     if rows_count:
         out["H2D_by_gpu"] = [actual[g]["H2D"] for g in GPUS]
     if not replay:

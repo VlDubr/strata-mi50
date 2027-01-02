@@ -188,7 +188,7 @@ def report(root, selector, detail=False, optional=False, expect_evict=False):
             continue
         require(not spans or (spans[0]["pos"] == 0 and spans[0]["rows"] == rows), "wrong J window")
         require(size == 3072 and (capacity or optional), "bad cold chunk size")
-        require(not (expect_evict or isinstance(capacity, tuple) or tag.split("-")[0] in ("p17i", "p17j"))
+        require(not (expect_evict or isinstance(capacity, tuple) or tag.split("-")[0] in ("p17i", "p17j", "p17k"))
                 or len(evicted) == 4, "missing evictions")
         chunks = (rows+size-1)//size
         stages, layers = {}, {}
@@ -214,6 +214,7 @@ def report(root, selector, detail=False, optional=False, expect_evict=False):
         cards = []
         for g in GPUS:
             stage = stages[g]
+            # A layered shadow reports ten live counts in layer order.
             card = dict(gpu=g, slots=capacity[g] if isinstance(capacity, tuple) else capacity,
                         middle_ms=stage["middle_ms"], handoff_ms=stage["handoff_ms"],
                         moe_ms=sum(layers[i]["moe"] for i in range(10*g, 10*g+10)),
