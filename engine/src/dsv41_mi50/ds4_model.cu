@@ -27,6 +27,7 @@
 #include "ds4_prompt_reuse.hpp"
 #include "ds4_prompt_meta16.hpp"
 #include "ds4_prompt_gate.hpp"
+#include "ds4_egpipe17.hpp"
 #include "ds4_engram_io.hpp"
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_egbridge17.hpp"
@@ -15092,7 +15093,8 @@ struct Model::Impl {
         int handoff_base = 0, event_base = 0;
         int reuse_chunks = 0;   // pooled weight cache lifetime, zero for independent runs
         std::function<bool(int, int)> allow_chunk;   // stop at the same chunk on every device
-        const std::atomic<bool>* failed = nullptr;
+        std::atomic<bool>* failed = nullptr;
+        int egpipe17n = 0;
         std::vector<Check> saved;    // workers write disjoint layer ranges, before reusing snapshot scratch
         std::vector<int64_t> p0;
         std::vector<int> T;
@@ -15117,6 +15119,47 @@ struct Model::Impl {
         bool kv_only(int k, int il) const { return yoco >= 0 && k < cut_k && il == yoco; }
         int r0(int k, int il) const { return yoco >= 0 && k == cut_k && il >= yoco ? cut_r : 0; }   // the first row
     };
+    // EGPIPE17N: prompt_batch already checked the four single-member flow
+    // stages, no borrowing, YOCO, MTP or images. Decide once before dispatch.
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    int eg_policy17n(const Run& r) {
+        const char* v = std::getenv("DS4_MI50_EGPIPE17");
+        if (!v || (*v != '1' && *v != '2') || v[1]) return 0;
+        if (!pk.gguf || !eg_compact || pk.eg_hd != 256 || pk.eg_layers != 2 ||
+            (pk.eg_ngram - 1) * pk.eg_heads != 24 || eg_fmt.size() != 2 ||
+            eg_fmt[0] != 2 || eg_fmt[1] != 2 || g.eg_layers.size() != 2 ||
+            g.eg_layers[0] != 1 || g.eg_layers[1] != 14 || r.yoco >= 0 ||
+            !r.failed || !r.allow_chunk || r.prompt_seq < 0 || !eg_io.threads()) return 0;
+        int rows = 0, largest = 0;
+        for (int t : r.T) {
+            if (t <= 0 || t > 4096 || rows > 262144 - t) return 0;
+            rows += t;
+            largest = std::max(largest, t);
+        }
+        if (rows < 32768) return 0;
+        for (int di = 0; di < 2; ++di) {
+            const Layer& l = L[(size_t) g.eg_layers[di]];
+            const Chunk& c = *chunks[di];
+            if (l.dev != di || l.eg != di || l.mtp || l.nm != 1 || !c.has_eg || c.C < largest ||
+                !c.eg_host[0] || !c.eg_host[1] || !c.eg_ev[0] || !c.eg_ev[1]) return 0;
+        }
+        // Never knowingly change CLOCK victim selection on a full cache.
+        // Leave another 262144 keys for side traffic. No reservation/growth.
+        const size_t need = size_t(rows) * 48 + 262144;
+        size_t free_rows;
+        {
+            std::lock_guard<std::mutex> lk(eg_cache_mu);
+            free_rows = eg_cache.capacity() - eg_cache.size();
+        }
+        const uint64_t avail = ram_avail(true);
+        const bool ok = free_rows >= need && avail != ~uint64_t{0} &&
+                        avail >= (1ull << 30) + need * 192ull;
+        if (std::getenv("DS4_FLOW_STATS"))
+            std::fprintf(stderr, "ds4 egpipe17 admission=%d rows=%d free_rows=%zu need=%zu avail_mib=%llu\n",
+                         ok ? *v - '0' : 0, rows, free_rows, need, (unsigned long long) (avail >> 20));
+        return ok ? *v - '0' : 0;
+    }
+#endif
     // layer L0 over chunk k per a long prompt's skip (Run): its kv_only, or its rows from Run::r0 on - the chunk's
     // buffers seen from that row (the yoco layer: its kv_only over the rows before it first)
     bool run_layer(Layer& L0, int mi, int64_t p0, int T, const WinPlan& wp, Streamer& S, std::string& err,
@@ -15394,7 +15437,25 @@ struct Model::Impl {
                 engram_rows(run.p0[(size_t) k], run.T[(size_t) k], li, c.eg_host[k % 2] + (size_t) li * c.C * eg_per, run.prompt_seq);
         };
         std::future<void> eg_next;
-        if (!egs.empty()) eg_next = std::async(std::launch::async, read_eg, 0);
+        std::unique_ptr<EgPipeline17n> egp;
+        double eg_wait17 = 0, eg_first17 = 0;
+        if (run.egpipe17n == 1 && egs.size() == 1) {
+            try {
+                egp.reset(new EgPipeline17n);
+                egp->start(nk, *run.failed, [&, eg_per](int k) {
+                    if (!k && cudaSetDevice(d.id) != cudaSuccess) return false;
+                    if (k >= 2 && cudaEventSynchronize(c.eg_ev[k % 2]) != cudaSuccess) return false;
+                    const int li = egs.front();
+                    engram_rows(run.p0[(size_t) k], run.T[(size_t) k], li,
+                                c.eg_host[k % 2] + (size_t) li * c.C * eg_per, run.prompt_seq);
+                    return true;
+                });
+            } catch (const std::exception&) {
+                run.failed->store(true);
+                err = "failed to launch Engram prefill worker";
+                return false;
+            }
+        } else if (!egs.empty()) eg_next = std::async(std::launch::async, read_eg, 0);
         for (int k = 0; k < nk; ++k) {
             if (run_yields) {
                 const int back = k - ((int) groups.size() + kYieldSlack);
@@ -15414,11 +15475,16 @@ struct Model::Impl {
             const int transport = run.handoff_base + k;
             const int T = run.T[(size_t) k], slot = transport % 2;
             const bool last_k = k + 1 == nk;
-            if (!egs.empty()) {   // chunk k's rows ready, chunk k + 1's on their way
+            if (egp) egp->admit(k);
+            else if (!egs.empty()) {   // chunk k's rows ready, chunk k + 1's on their way
                 const double te = now_ms();
                 eg_next.get();
                 if (d.mi == 0) {
                     const double elapsed = now_ms() - te;
+                    if (run.egpipe17n == 2) {
+                        if (!k) eg_first17 = elapsed;
+                        eg_wait17 += elapsed;
+                    }
                     std::lock_guard<std::mutex> lk(prof_mu);
                     st.engram_ms += elapsed;
                 }
@@ -15505,6 +15571,16 @@ struct Model::Impl {
                                              (size_t) nr, cudaMemcpyDeviceToHost, s));
                     }
                 }
+                if (egp && L0.eg >= 0) {
+                    if (!egp->collect()) {
+                        err = "Engram prefill worker could not populate its host slot";
+                        return false;
+                    }
+                    const double elapsed = egp->wait * 1e-6;
+                    std::lock_guard<std::mutex> lk(prof_mu);
+                    st.engram_ms += elapsed - eg_wait17;
+                    eg_wait17 = elapsed;
+                }
                 if (!run_layer(L0, mi, p0, T, wp, S, err, run, k, il)) return false;
                 if (dump_l != nullptr && mi == 0) dump_layer(d, c.h, il, p0, T);
                 const bool last = il + 1 == g.nl || L[(size_t) il + 1].grp != L0.grp;
@@ -15543,6 +15619,10 @@ struct Model::Impl {
                 }
             }
         }
+        if (run.egpipe17n && !egs.empty() && std::getenv("DS4_FLOW_STATS"))
+            std::fprintf(stderr, "ds4 egpipe17 gpu=%d mode=%d chunks=%d pending=%d first_ms=%.3f exposed_ms=%.3f hidden_ms=%.3f\n",
+                         d.id, egp ? 1 : 2, nk, egp ? egp->pending : -1,
+                         egp ? egp->first * 1e-6 : eg_first17, eg_wait17, egp ? egp->hidden * 1e-6 : 0.0);
 #if defined(STRATA_EXPERIMENTAL_GFX906)
         if (c.meta16 && c.meta_samples < 4 && env_tri("DS4_MI50_META16_CHECK") == 1) {
             std::fprintf(stderr, "ds4 meta16 sample=%u device=%d chunks=%d bounds=%llu/%llu slots=%llu/%llu light=%llu/%llu\n",
@@ -16444,6 +16524,9 @@ struct Model::Impl {
             }
             events += (int) r.T.size();
             r.seq.resize(r.T.size());
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (nr == 1 && (!decode || side)) r.egpipe17n = eg_policy17n(r);
+#endif
             for (const auto& m : inner[i]) {
                 if (m.first <= (r.snap_pos.empty() ? from : r.snap_pos.back()) || m.first >= n - 1) return false;
                 r.snap_pos.push_back(m.first);
