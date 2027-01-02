@@ -245,8 +245,8 @@ bool swig17(int id, const float* g, const float* u, int t, float lim, float* h,
             int8_t* q, float* d, int16_t* sums, cudaStream_t s);
 bool qopt17_enabled(int id);
 bool qopt17(int id, float* x, int t, const Finish& f, int8_t* q, float* d, int16_t* sums, cudaStream_t s);
-bool woa17_enabled(int id);
-bool woa17(float* x, const Finish& f, int8_t* q, float* d, int16_t* sums, cudaStream_t s);
+bool woa17_enabled(int id, int t);
+bool woa17(float* x, int t, const Finish& f, int8_t* q, float* d, int16_t* sums, cudaStream_t s);
 /// 64 heads x 512, 128 FP8 ring rows. Either T contiguous positions in rm.ring[0]
 /// or one per independent ring (multi). False leaves all inputs untouched.
 bool qkring17(float* q, const float* kvr, const float* norm, const float* freq, uint16_t* ext,

@@ -1405,10 +1405,10 @@ bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Fin
 
 bool mv(const x3::MvJob* jobs, int n, cudaStream_t s) {
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
-    return mv_woa17(jobs, n, s, -1, nullptr, nullptr);
+    return mv_woa17(jobs, n, s, -1, nullptr, nullptr, 0);
 }
 
-bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo) {
+bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo, int t) {
 #endif
     if (n <= 0 || n > x3::kMaxMvJobs) return false;
 #if defined(STRATA_METAL)
@@ -1500,17 +1500,19 @@ bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfin
     // quantizer plan before replacing the two consecutive launches.
     bool packed = false;
     if (fo) {
-        if (!unfinished || fo->vpp != 64) return false;
+        if (!unfinished || fo->vpp != 64 || (t != 1 && t != 2)) return false;
         constexpr size_t slot = (size_t) x3::kMaxMvCols * kMaxQK;
-        bool valid = woa17_enabled(id) && slot == 16 * 32768 && n == 8 && nij == 8 && QI.n == 8 &&
+        bool valid = woa17_enabled(id, t) && slot == 16 * 32768 && n == 8 && nij == 8 && QI.n == 8 &&
                      QI.q[0] && QI.d[0] && QI.s[0];
         for (int i = 0; valid && i < n; ++i) {
-            valid = IJ[i].type == iq::kQ5_K && IJ[i].n == 1024 && QI.k[i] == 4096 && QI.rows[i] == 1 &&
-                    QI.x[i] == unfinished + i * 4096 && QI.q[i] == QI.q[0] + i * slot &&
-                    QI.d[i] == QI.d[0] + i * (slot / 32) && QI.s[i] == QI.s[0] + i * (slot / 16);
+            valid = IJ[i].type == iq::kQ5_K && IJ[i].n == 1024 && IJ[i].k == 4096 && IJ[i].ncol == t &&
+                    IJ[i].ycs == 8192 && jobs[i].xf_cs == 32768 && QI.k[i] == 4096 && QI.rows[i] == t &&
+                    QI.ldx[i] == (t == 1 ? 4096u : 32768u) && QI.x[i] == unfinished + i * 4096 &&
+                    QI.q[i] == QI.q[0] + i * slot && QI.d[i] == QI.d[0] + i * (slot / 32) &&
+                    QI.s[i] == QI.s[0] + i * (slot / 16);
         }
-        if (valid) packed = woa17(unfinished, *fo, QI.q[0], QI.d[0], QI.s[0], s);
-        if (!packed) finish(unfinished, 64, 512, 512, *fo, s);
+        if (valid) packed = woa17(unfinished, t, *fo, QI.q[0], QI.d[0], QI.s[0], s);
+        if (!packed) finish(unfinished, t * 64, 512, 512, *fo, s);
     }
     if (!packed)
 #endif

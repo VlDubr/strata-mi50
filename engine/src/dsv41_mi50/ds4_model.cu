@@ -16916,7 +16916,7 @@ struct Model::Impl {
     // KV rows finished and the rings updated in one launch apiece, the compressors' completed groups pooled together,
     // the indexers' weights read once for all the rows, the attention over every row's own window and selection -
     // what the per-run attn_core loop does a run at a time, for rows that are runs of one (layer() checks)
-    bool attn_core_multi(Layer& L0, int mi, Dev& d, int T, const WinPlan& wp, std::string& err, bool ring_ready) {
+    bool attn_core_multi(Layer& L0, int mi, Dev& d, int T, const WinPlan& wp, std::string& err, bool ring_ready, Finish* pending) {
         Layer& l = member(L0, mi);
         cudaStream_t s = d.st;
         const int D = g.dim, HD = g.hd, NHL = l.ahn;
@@ -17127,7 +17127,8 @@ struct Model::Impl {
             fo.quant = 1;
             fo.use_pos_row = 1;
             for (int t = 0; t < T; ++t) fo.pos_row[t] = (int) wp.rpos[t];
-            finish(d.o, T * NHL, HD, HD, fo, s);
+            if (pending) *pending = fo;
+            else finish(d.o, T * NHL, HD, HD, fo, s);
         }
         return true;
     }
@@ -18060,10 +18061,12 @@ struct Model::Impl {
         Finish* pending = nullptr;
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
         Finish woa_finish;
-        if (T == 1 && (wp.nrow == 0 || wp.nrow == 1) && pk.gguf && !g.glm5 && !dump_s && !l.mtp &&
+        if ((T == 1 || T == 2) && (wp.nrow == 0 || wp.nrow == T) && pk.gguf && !g.glm5 && !dump_s && !l.mtp &&
             nm == 1 && D == 5120 && H == 4 && NHL == 64 && HD == 512 && OG == 8 && g.o_lora == 1024 &&
-            d.o && (wp.nrow ? wp.rpos[0] : p0) >= 0 && (wp.nrow ? wp.rpos[0] : p0) <= INT32_MAX &&
-            woa17_enabled(d.id)) {
+            d.o && woa17_enabled(d.id, T) &&
+            (wp.nrow == 0 ? (p0 >= 0 && p0 <= INT32_MAX - (T - 1))
+                          : (wp.rpos[0] >= 0 && wp.rpos[0] <= INT32_MAX &&
+                             (T == 1 || (wp.rpos[1] >= 0 && wp.rpos[1] <= INT32_MAX))))) {
             pending = &woa_finish;
             for (int i = 0; i < OG; ++i)
                 if (l.wo_a[i].fmt != gg::kFmtGG) pending = nullptr;
@@ -18082,6 +18085,9 @@ struct Model::Impl {
                 const int nn = (int) ((wp.rpos[t] + 1) / l.ratio);
                 if (l.uses_cand && (nn + g.cand_blk - 1) / g.cand_blk > g.cand_topk) batch = false;
             }
+        // Only one attention call may defer the full output. A per-run
+        // loop can issue two separate finishes at unrelated row offsets.
+        if (T == 2 && wp.nrow != 0 && !batch) pending = nullptr;
         bool ring_ready = false;
         if (NHL > 0) {
             if (!wqb_ready && !mv(d, {job(l.wq_b, d.qr, d.q, T, g.q_lora, HQ)}, err)) return false;
@@ -18130,7 +18136,7 @@ struct Model::Impl {
         } else {   // (--parallel: each row its own conversation's attention, then its new rows to the other groups -
                    //  a conversation's run of rows, a verify window's, as that window: the k-th run's snapshot k)
             if (batch) {
-                if (!attn_core_multi(L0, mi, d, T, wp, err, ring_ready)) return false;
+                if (!attn_core_multi(L0, mi, d, T, wp, err, ring_ready, pending)) return false;
             } else {
                 for (int t = 0, k = 0; t < T; ++k) {
                     int u = t + 1;
@@ -18148,7 +18154,7 @@ struct Model::Impl {
                 j[gi] = job(l.wo_a[gi], d.o + (size_t) gi * per, d.oa + (size_t) gi * g.o_lora, T, HQ, (size_t) OG * g.o_lora);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
             if (pending) {
-                if (!gg::mv_woa17(j, OG, s, d.id, d.o, pending)) {
+                if (!gg::mv_woa17(j, OG, s, d.id, d.o, pending, T)) {
                     err = "wo_a mv failed";
                     return false;
                 }

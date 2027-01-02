@@ -24,7 +24,7 @@ def source():
     src += function_body(cu, "__global__ void swiglu_kernel")
     src += part(gg, "constexpr int kQuantItems =", "int quant_add(")
     woa = (SRC / "ds4_woa17.inc").read_text(encoding="utf-8")
-    src += part(woa, "namespace woa17_detail {", "__global__ void __launch_bounds__(256) kernel") + "}\n"
+    src += part(woa, "namespace woa17_detail {", "template<bool Pair>") + "}\n"
     src += (SRC / "ds4_swig17.inc").read_text(encoding="utf-8")
     src += STUB
     src += function_body(gg, "static void iq_job(")

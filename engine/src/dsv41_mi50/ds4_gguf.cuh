@@ -71,7 +71,7 @@ bool mv(const x3::MvJob* jobs, int n, cudaStream_t s);
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 bool try_swig17(const x3::MvJob& q, cudaStream_t s, int id, const float* gate, const float* up,
                 float lim, float* sh, bool& launched);
-bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo);
+bool mv_woa17(const x3::MvJob* jobs, int n, cudaStream_t s, int id, float* unfinished, const Finish* fo, int t);
 // On success with launched=false the input is unchanged and the caller uses finish + mv.
 bool try_qopt17(const x3::MvJob& q, cudaStream_t s, int id, float* qr, const Finish& fq, bool& launched);
 #endif

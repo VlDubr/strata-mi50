@@ -133,16 +133,18 @@ bool run(int T, int nrow, bool spec_win, int ratio, std::string mode) {
         trace += 'A';
         return true;
     };
-    auto attn_core_multi = [&](int, int, Dev&, int T, auto&, std::string&, bool ring_ready) {
+    auto attn_core_multi = [&](int, int, Dev&, int T, auto&, std::string&, bool ring_ready, Finish*) {
         Seq As[3];
         for (int t = 0; t < T; ++t) As[t] = attn_seq(L0, mi, wp.rseq[t]);
         @MULTI@
         trace += 'B';
         return true;
     };
-    Finish* pending = nullptr;
+    Finish deferred;
+    Finish* pending = T == 2 ? &deferred : nullptr;
     bool wqb_ready = false;
     @LAYER@
+    if (T == 2) assert((pending != nullptr) == (nrow == 0 || batch));
     if (ring_ready) {
         assert(actual.q == d.q && actual.kvr == d.kvr && actual.ext == d.ext);
         assert(actual.norm == &norm && actual.freq == freqs && actual.T == T && actual.rd == g.rd);
