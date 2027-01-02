@@ -120,7 +120,7 @@ class RunDsv41LauncherTests(unittest.TestCase):
             "FAKE_DOCKER_LOG": str(self.log),
         }
 
-    def run_launcher(self, containers=None, missing_images=(), fail=(), lag=None, env=None):
+    def run_launcher(self, containers=None, missing_images=(), fail=(), lag=None, env=None, script=LAUNCHER):
         self.log.unlink(missing_ok=True)
         state = {
             "containers": containers or {},
@@ -132,7 +132,7 @@ class RunDsv41LauncherTests(unittest.TestCase):
         full_env = dict(self.env)
         full_env.update(env or {})
         proc = subprocess.run(
-            ["sh", str(LAUNCHER)],
+            ["sh", str(script)],
             cwd=str(ROOT),
             env=full_env,
             capture_output=True,
@@ -297,6 +297,51 @@ class RunDsv41LauncherTests(unittest.TestCase):
         inspected = [c[2] for c in calls if c[0] == "image" and len(c) >= 3 and c[1] == "inspect"]
         self.assertEqual(len(inspected), 1)
         self.assertEqual(run[-1], inspected[0])
+
+    def test_engram_shared_tmpfs(self):
+        # Feed the production path check synthetic stat and mountinfo data.
+        # The real /run, mount table and Docker daemon stay untouched.
+        source = "/run/strata-mi50-egwarm17"
+        bind = source + ":/run/strata-egwarm:rw"
+        mount = (f"71 20 0:44 / {source} rw,nosuid,nodev,noexec,relatime shared:42 "
+                 "- tmpfs tmpfs rw,size=1064960k,mode=700,inode64,noswap")
+        parent, directory = "directory:0:0:755", "directory:0:0:700"
+        launcher = LAUNCHER.read_text(encoding="utf-8")
+        self.assertEqual(launcher.count("/proc/self/mountinfo"), 1)
+        script = self.home / "run.sh"
+        fixture = self.home / "mountinfo"
+        script.write_text(
+            'stat() { case "$3" in /run) echo "$PARENT" ;; ' + source
+            + ') echo "$DIR_STAT" ;; *) return 1 ;; esac; }\n'
+            + launcher.replace("/proc/self/mountinfo", '"$HOME/mountinfo"'),
+            encoding="utf-8",
+        )
+        variants = [
+            ("valid", mount, parent, directory),
+            ("parent symlink", mount, "symbolic link:0:0:755", directory),
+            ("other owner", mount, parent, "directory:1:0:700"),
+            ("symlink", mount, parent, "symbolic link:0:0:700"),
+            ("public", mount, parent, "directory:0:0:755"),
+            ("absent", "", parent, ""),
+            ("plain directory", "", parent, directory),
+            ("nested", mount + "\n" + mount.replace(source, source + "/sub"), parent, directory),
+            ("readonly bind", mount.replace(" rw,", " ro,"), parent, directory),
+            ("readonly fs", mount.replace("rw,size", "ro,size"), parent, directory),
+            ("duplicate", mount + "\n" + mount, parent, directory),
+        ]
+        for flag in ("noswap", "nosuid", "nodev", "noexec", "size=1064960k", "tmpfs", " / "):
+            variants.append((flag, mount.replace(flag, flag + "x"), parent, directory))
+        for label, mounts, owner, mode in variants:
+            with self.subTest(case=label):
+                fixture.write_text(mounts + "\n", encoding="utf-8")
+                proc, calls, _ = self.run_launcher(env={"PARENT": owner, "DIR_STAT": mode}, script=script)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                run, = self.calls_to(calls, "run")
+                self.assertEqual(run.count(bind), int(label == "valid"))
+                if label == "valid":
+                    self.assertEqual(run[run.index(bind)-1], "-v")
+                self.assertEqual(run[run.index("--tmpfs")+1],
+                                 "/root/.cache/comgr:rw,nosuid,nodev,size=128m,mode=0700")
 
     def test_env_forwarding_extra_args_and_mflashkv_device(self):
         name = "dsv41-envtest"

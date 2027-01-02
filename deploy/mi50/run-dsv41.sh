@@ -36,10 +36,36 @@ if docker container inspect "$NAME" >/dev/null 2>&1; then
   docker rm "$NAME" >/dev/null
 fi
 i=0; while docker inspect "$NAME" >/dev/null 2>&1 && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done   # removal can lag
+# The host opts in by mounting a dedicated 1040 MiB tmpfs. GNU stat
+# examines the final component without following a symbolic link.
+egwarm=/run/strata-mi50-egwarm17
+egwarm_ready() {
+  [ "$(LC_ALL=C stat -c '%F:%u:%g:%a' /run 2>/dev/null)" = directory:0:0:755 ] || return 1
+  [ "$(LC_ALL=C stat -c '%F:%u:%g:%a' "$egwarm" 2>/dev/null)" = directory:0:0:700 ] || return 1
+  awk -v path="$egwarm" '
+    function has(opts, key) { return index("," opts ",", "," key ",") != 0 }
+    index($5, path "/") == 1 { nested++ }
+    $5 == path {
+      mounts++
+      for (i = 7; i <= NF && $i != "-"; i++) {}
+      ok = ($4 == "/" && $(i+1) == "tmpfs" &&
+            has($6, "rw") && has($6, "nosuid") && has($6, "nodev") && has($6, "noexec") &&
+            has($(i+3), "rw") && has($(i+3), "noswap") && has($(i+3), "size=1064960k"))
+    }
+    END { exit !(mounts == 1 && !nested && ok) }
+  ' /proc/self/mountinfo
+}
+set --
+if egwarm_ready; then
+  # The short bind syntax lets Docker recreate an absent source after reboot.
+  # The engine checks ownership, mode, tmpfs and noswap again before writing.
+  set -- -v "$egwarm:/run/strata-egwarm:rw"
+fi
 docker run -d --name "$NAME" --restart unless-stopped --stop-timeout 60 \
   --device=/dev/kfd --device=/dev/dri --group-add video ${RENDER_GID:+--group-add=$RENDER_GID} \
   --ipc=host --ulimit memlock=-1 --security-opt seccomp=unconfined \
   --cap-add SYS_ADMIN --cap-add IPC_LOCK \
+  --tmpfs /root/.cache/comgr:rw,nosuid,nodev,size=128m,mode=0700 "$@" \
   -p 8095:8080 \
   -v "$HOME/strata-data:/data" \
   -e GLM5_CONFIG="$CFG" \
