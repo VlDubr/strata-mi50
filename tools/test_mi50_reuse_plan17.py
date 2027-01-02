@@ -14,6 +14,10 @@ SOURCE = Path(__file__).resolve().parents[1] / "engine/src/dsv41_mi50/ds4_model.
 
 
 HEAD = r"""
+#include <atomic>
+#include <thread>
+#include <system_error>
+#include <unistd.h>
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -31,6 +35,35 @@ std::string read_file(const std::string& p){return files[p];}
 MOCK = r"""
 struct cudaDeviceProp {const char* gcnArchName="gfx906:sramecc+";int warpSize=64;};
 enum {cudaSuccess=0,cudaMemcpyDeviceToHost=1};
+double now_ms(){return 0;}
+int pins=0,unpins=0,maps=0;
+bool bad_register=false, bad_map=false;
+std::atomic<int> calls{0};
+int fail_call=0;
+#define MADV_POPULATE_WRITE 23
+int madvise(void* addr,size_t bytes,int flag){
+    assert(flag==23 && bytes%4096==0);
+    if(++calls==fail_call){errno=ENOMEM;return -1;}
+    memset(addr,0,bytes); return 0;
+}
+namespace os {
+void* anon_alloc(size_t bytes,int,int){
+    if(bad_map)return nullptr;
+    ++maps;
+    auto* p=new uint8_t[bytes];
+    memset(p,0xa5,bytes);
+    return p;
+}
+void anon_free(void* p,size_t){--maps;delete[] (uint8_t*)p;}
+}
+enum {cudaHostRegisterPortable=42};
+int cudaHostRegister(void* p,size_t bytes,int flags){
+    assert(flags==42 && bytes && !(bytes%4096) && maps==1);
+    for(size_t j=0;j<bytes;j+=4096) assert(!((uint8_t*)p)[j]);
+    if(bad_register)return 3;
+    ++pins;return 0;
+}
+int cudaHostUnregister(void*){++unpins;return 0;}
 int cudaGetLastError(){return 0;}
 int cudaSetDevice(int){return 0;}
 bool wrong=false;
@@ -142,6 +175,38 @@ int main(){
     }
     setenv(key,value,1);
 #if defined(STRATA_USE_HIP)
+    const char* flag="DS4_MI50_SHADOW_ANON17";
+    setenv(flag,"timing",1);
+    {Model m;m.check(true);assert(!pins && !maps);}
+    setenv(flag,"1",1);
+    {Model m;assert(m.init_prompt_shadow(m.err) && m.attempts.empty() && maps==1 && pins==1);
+     size_t off=0;
+     for(auto& l:m.L){
+         size_t n=l.prompt_slots;
+         assert(l.planned17 && l.prompt_shadow==m.shadow_anon17+off);
+         assert(!memcmp(l.prompt_shadow,l.raw+(l.n_main-n)*l.blob,n*l.blob));
+         off+=n*l.blob;
+     }
+     assert(m.shadow_len17>=off+64 && m.shadow_len17<off+64+4096 && dma==40);
+     m.release_shadow_anon17();m.release_shadow_anon17();assert(unpins==1 && !maps);}
+    {Model m;bad_register=true;m.check(true);bad_register=false;
+     assert(!maps && pins==1 && unpins==1 && m.attempts.size()==1);}
+    {Model m;broken=3;assert(!m.init_prompt_shadow(m.err) && m.err=="DMA");
+     m.release_shadow_anon17();assert(!maps && unpins==2);}
+    {Model m;uint8_t* p=nullptr;
+     assert(!m.alloc_shadow_anon17(p,SIZE_MAX,21*G));
+     assert(!m.alloc_shadow_anon17(p,4*G,21*G));
+     assert(!m.alloc_shadow_anon17(p,4096,~uint64_t{0}));
+     assert(!maps && !p);}
+    {Model m;uint8_t* p=nullptr;
+     assert(m.alloc_shadow_anon17(p,(16u<<20)+17,21*G));
+     assert(m.shadow_len17==(16u<<20)+4096 && maps==1 && pins==3);
+     m.release_shadow_anon17();assert(!maps && unpins==3);}
+    {Model m;uint8_t* p=nullptr;calls=0;fail_call=2;
+     assert(!m.alloc_shadow_anon17(p,(16u<<20)+17,21*G));
+     assert(calls==2 && !maps && !p && pins==3);fail_call=0;}
+    {Model m;bad_map=true;m.check(true);bad_map=false;assert(!maps && pins==3);}
+    unsetenv(flag);
     {Model m;m.check(true);assert(m.attempts.size()==1);for(auto p:m.chunks)assert(p->evict17);}
     setenv(key,"48,64,64,48",1);
     const int expected[40]={
@@ -150,6 +215,27 @@ int main(){
             72, 48, 64, 80, 48, 64, 72, 56, 72, 64,
             40, 48, 64, 40, 56, 64, 32, 32, 56, 48,
     };
+    setenv(layered,"1",1);
+    setenv(flag,"1",1);
+    for(int scenario=0;scenario<4;++scenario){
+        Model m; for(auto& l:m.L)l.blob=1;
+        calls=0; fail_call=scenario?1:0; m.failed=scenario?scenario-1:0;
+        assert(m.init_prompt_shadow(m.err) && m.err.empty());
+        const int group[4]={48,64,64,48};
+        size_t used=0;
+        auto* base=scenario?m.shadow.data():m.shadow_anon17;
+        assert(base && calls==1 && maps==(scenario==0));
+        for(auto& l:m.L){
+            int n=scenario==3?48:scenario==2?group[l.grp]:expected[l.il];
+            assert(l.prompt_slots==n && l.planned17==(scenario!=3));
+            assert(l.prompt_shadow==base+used);
+            assert(!memcmp(l.prompt_shadow,l.raw+(l.n_main-n)*l.blob,n*l.blob));
+            used+=n*l.blob;
+        }
+        assert(dma==40 && m.attempts.size()==(size_t)scenario);
+        m.release_shadow_anon17();assert(!maps);
+    }
+    fail_call=0; unsetenv(flag);
     for(int scenario=0;scenario<8;++scenario){
         setenv(layered,scenario==0?"0":scenario==1?"01":scenario==2?"1 ":"1",1);
         Model m;
@@ -221,7 +307,7 @@ def harness():
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which(CXX), "requires Linux and C++17")
 class ReusePlan17Test(unittest.TestCase):
     def exercise(self, hip):
-        flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-O1", "-DSTRATA_EXPERIMENTAL_GFX906"]
+        flags = ["-std=c++17", "-pthread", "-Wall", "-Wextra", "-Werror", "-O1", "-DSTRATA_EXPERIMENTAL_GFX906"]
         if hip:
             flags += ["-DSTRATA_USE_HIP"]
         if os.environ.get("UBSAN") == "1":

@@ -42,6 +42,7 @@
 #include "ds4_os.hpp"
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include <cerrno>
+#include <system_error>
 #include <sys/resource.h>
 #endif
 #include "ds4_pcie.cuh"
@@ -2416,6 +2417,9 @@ struct Model::Impl {
             for (int sl = 0; sl < kPipeSlots; ++sl)
                 if (pipe_ev[sl]) cudaEventDestroy(pipe_ev[sl]);
         }
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        release_shadow_anon17();
+#endif
         for (void* p : host_allocs) cudaFreeHost(p);
         for (Layer& l : L)
             for (uint8_t* b : l.host)
@@ -5802,6 +5806,88 @@ struct Model::Impl {
     // On the static GGUF path, an unused resident slot can hold a cold expert
     // between chunks. Save its original once at model load. No extra VRAM or
     // change to the routing table, virtual slots or summation order.
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // An alternative to the large HIP shmem allocation only. This writable
+    // anonymous mapping is never used for file-backed CPU expert registration.
+    uint8_t* shadow_anon17 = nullptr;
+    size_t shadow_len17 = 0;
+    void release_shadow_anon17() {
+        if (!shadow_anon17) return;
+        const auto status = cudaHostUnregister(shadow_anon17);
+        if (status != cudaSuccess) {
+            std::fprintf(stderr, "ds4 shadowanon17 unregister_failed=%d mapping_retained=1\n", (int) status);
+            return;
+        }
+        os::anon_free(shadow_anon17, shadow_len17);
+        shadow_anon17 = nullptr;
+        shadow_len17 = 0;
+    }
+
+    bool alloc_shadow_anon17(uint8_t*& out, size_t need, uint64_t room) {
+        constexpr size_t page = 4096;
+        constexpr size_t reserve = 17ull << 30;
+        if (shadow_anon17 || !need || need > SIZE_MAX - 64 - (page - 1) ||
+            ::sysconf(_SC_PAGESIZE) != (long) page) return false;
+        const size_t bytes = (need + 64 + page - 1) & ~(page - 1);
+        if (room == ~uint64_t{0} || room < bytes || room - bytes < reserve) return false;
+        const double begin = now_ms();
+        auto* p = (uint8_t*) os::anon_alloc(bytes, -1, 1);
+        if (!p) {
+            std::fprintf(stderr, "ds4 shadowanon17 mapping_failed=1\n");
+            return false;
+        }
+        // Populate writable pages in bounded runs. madvise can fail after
+        // partial progress. Join all workers before releasing the entire VMA.
+        std::atomic<int> fault{0};
+        constexpr size_t step = 16ull << 20;
+        std::atomic<size_t> cursor{0};
+        const auto touch = [&] {
+            for (;;) {
+                const size_t start = cursor.fetch_add(step, std::memory_order_relaxed);
+                if (start >= bytes || fault.load(std::memory_order_relaxed)) return;
+#if defined(MADV_POPULATE_WRITE)
+                if (::madvise(p + start, std::min(step, bytes - start), MADV_POPULATE_WRITE) != 0)
+                    fault.store(errno ? errno : EIO, std::memory_order_relaxed);
+#else
+                fault.store(ENOTSUP, std::memory_order_relaxed);
+#endif
+            }
+        };
+        std::thread workers[5];
+        try {
+            for (auto& worker : workers) worker = std::thread(touch);
+        } catch (const std::system_error&) {
+            std::fprintf(stderr, "ds4 shadowanon17 reduced_workers=1\n");
+        }
+        touch();
+        for (auto& worker : workers) if (worker.joinable()) worker.join();
+        if (fault.load()) {
+            os::anon_free(p, bytes);
+            std::fprintf(stderr, "ds4 shadowanon17 populate_errno=%d\n", fault.load());
+            return false;
+        }
+        const double touched = now_ms();
+        const auto left = ram_avail(true);
+        if (left == ~uint64_t{0} || left < reserve) {
+            os::anon_free(p, bytes);
+            std::fprintf(stderr, "ds4 shadowanon17 low_after_touch=1\n");
+            return false;
+        }
+        const auto status = cudaHostRegister(p, bytes, cudaHostRegisterPortable);
+        if (status != cudaSuccess) {
+            const auto pending = cudaGetLastError();
+            std::fprintf(stderr, "ds4 shadowanon17 register_failed=%d last_error=%d\n", (int) status, (int) pending);
+            os::anon_free(p, bytes);
+            return false;
+        }
+        std::fprintf(stderr, "ds4 shadowanon17 mapped=%zu touch_ms=%.2f pin_ms=%.2f\n",
+                     bytes, touched - begin, now_ms() - touched);
+        shadow_len17 = bytes;
+        out = shadow_anon17 = p;
+        return true;
+    }
+#endif
+
     bool init_prompt_shadow(std::string& err) {
 #if defined(STRATA_EXPERIMENTAL_GFX906)
         const char* value = std::getenv("DS4_PROMPT_REUSE");
@@ -5832,6 +5918,11 @@ struct Model::Impl {
             40, 48, 64, 40, 56, 64, 32, 32, 56, 48,
         };
         bool layered17 = false;
+        const char* mode17 = std::getenv("DS4_MI50_SHADOW_ANON17");
+        const bool anon17 = mode17 && !std::strcmp(mode17, "1");
+        bool attempted17 = false;
+        const bool measure17 = anon17 || (mode17 && !std::strcmp(mode17, "timing"));
+        const double start17 = measure17 ? now_ms() : 0;
         const auto try_plan = [&](const char* spec, bool layered) {
             const char* evict = std::getenv("DS4_MI50_EVICT17");
             if (!value || std::strcmp(value, "48") || !evict || std::strcmp(evict, "1") ||
@@ -5866,6 +5957,17 @@ struct Model::Impl {
             const uint64_t free = ram_avail(true);
             if (need / 64 + (need % 64 != 0) > bytes / 48 || free == ~uint64_t{0} ||
                 free < need + 64 || free - need - 64 < (12ull << 30)) return false;
+            if (anon17 && !attempted17) {
+                attempted17 = true;
+                if (alloc_shadow_anon17(shadow, need, free)) {
+                    bytes = need;
+                    return true;
+                }
+                std::fprintf(stderr, "ds4 shadowanon17 fallback=1\n");
+                const uint64_t retry = ram_avail(true);
+                if (retry == ~uint64_t{0} || retry < need + 64 || retry - need - 64 < (12ull << 30))
+                    return false;
+            }
             if (!halloc(shadow, need, err)) {
                 cudaGetLastError();
                 err.clear();
@@ -5895,6 +5997,9 @@ struct Model::Impl {
             cudaGetLastError();
             return true;
         }
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+        const double allocated17 = measure17 ? now_ms() : 0;
+#endif
         for (Layer& l : L) {
             if (l.mtp) continue;
             CK(cudaSetDevice(devs[l.dev].id));
@@ -5908,6 +6013,12 @@ struct Model::Impl {
             CK(cudaMemcpy(shadow, l.vram_base + (l.n_main - n) * l.blob, n * l.blob, cudaMemcpyDeviceToHost));
             shadow += n * l.blob;
         }
+#if defined(__linux__) && defined(STRATA_USE_HIP)
+        if (measure17)
+            std::fprintf(stderr, "ds4 shadowanon17 active=%d planned=%d layered=%d bytes=%zu alloc_ms=%.2f d2h_ms=%.2f\n",
+                         (int) (shadow_anon17 != nullptr), (int) planned, (int) layered17, bytes,
+                         allocated17 - start17, now_ms() - allocated17);
+#endif
 #if defined(STRATA_USE_HIP)
         if (env_tri("DS4_MI50_FLOW15") == 1) {
             for (size_t di = 0; di < chunks.size(); ++di) {
