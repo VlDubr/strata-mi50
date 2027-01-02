@@ -6,8 +6,10 @@
 #include "ds4_engram_io.hpp"
 #include "ds4_egwarm17.hpp"
 
+#include <algorithm>
 #include <array>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -16,6 +18,7 @@ using strata::ds4::EgRowCache;
 using Key = uint64_t;
 constexpr size_t chunk = 3072, tables = 2, order = 4, columns = 24, heads = 8;
 constexpr uint32_t max_length = 262144;
+constexpr uint64_t max_footprint_bits = 1ull << 30;  // 128 MiB cap (~92 MiB for 2 x ~384M tables)
 
 void need(bool good) {
     if (!good) throw std::runtime_error("invalid trace input");
@@ -130,27 +133,125 @@ struct Trace {
         std::fflush(stdout);
     }
 };
+
+struct Footprint {
+    struct Span {
+        uint64_t begin, end, base;
+    };
+    std::array<std::vector<Span>, tables> spans;
+    std::array<std::vector<uint64_t>, tables> bits;
+    uint64_t total_bits = 0;
+    size_t unique_rows = 0;
+
+    explicit Footprint(const Index& index) {
+        std::array<uint64_t, tables> layer_bits{};
+        for (size_t layer = 0; layer < tables; ++layer) {
+            std::array<Span, columns> raw{};
+            for (size_t c = 0; c < columns; ++c) {
+                const size_t j = layer * columns + c;
+                const uint64_t begin = static_cast<uint64_t>(index.offset[j]);
+                const uint64_t end = begin + static_cast<uint64_t>(index.mod[j]);
+                raw[c] = {begin, end, 0};
+            }
+            std::sort(raw.begin(), raw.end(), [](const Span& a, const Span& b) {
+                return a.begin < b.begin || (a.begin == b.begin && a.end < b.end);
+            });
+            auto& out = spans[layer];
+            out.reserve(columns);
+            for (const Span& s : raw) {
+                if (out.empty() || s.begin > out.back().end) out.push_back(s);
+                else if (s.end > out.back().end) out.back().end = s.end;
+            }
+            uint64_t base = 0;
+            for (Span& s : out) {
+                s.base = base;
+                const uint64_t len = s.end - s.begin;
+                need(len > 0 && len <= max_footprint_bits - total_bits - base);
+                base += len;
+            }
+            need(base > 0);
+            layer_bits[layer] = base;
+            total_bits += base;
+        }
+        for (size_t layer = 0; layer < tables; ++layer)
+            bits[layer].assign(static_cast<size_t>((layer_bits[layer] + 63) / 64), 0);
+    }
+
+    void reset() noexcept {
+        for (auto& plane : bits) std::fill(plane.begin(), plane.end(), uint64_t{0});
+        unique_rows = 0;
+    }
+
+    bool mark(Key k) {
+        const size_t layer = static_cast<size_t>(k & 7);
+        need(layer < tables);
+        const uint64_t id = k >> 3;
+        const auto& sp = spans[layer];
+        uint64_t bit = 0;
+        if (sp.size() == 1) {
+            need(id >= sp[0].begin && id < sp[0].end);
+            bit = id - sp[0].begin;
+        } else {
+            const auto it = std::upper_bound(
+                sp.begin(), sp.end(), id,
+                [](uint64_t v, const Span& s) { return v < s.end; });
+            need(it != sp.end() && id >= it->begin);
+            bit = it->base + (id - it->begin);
+        }
+        uint64_t& word = bits[layer][static_cast<size_t>(bit >> 6)];
+        const uint64_t mask = uint64_t{1} << (bit & 63);
+        if (word & mask) return false;
+        word |= mask;
+        ++unique_rows;
+        return true;
+    }
+
+    void run(const Index& index, const std::vector<int32_t>& ids, size_t request) {
+        size_t lookups = 0, added = 0;
+        const size_t before = unique_rows;
+        for (size_t layer = 0; layer < tables; ++layer) {
+            for (size_t i = 0; i < ids.size(); ++i) {
+                index.visit(ids, layer, i, [&](Key k) {
+                    ++lookups;
+                    if (mark(k)) ++added;
+                });
+            }
+        }
+        need(lookups == ids.size() * columns * tables);
+        need(unique_rows == before + added && unique_rows <= total_bits);
+        std::printf("{\"index\":%zu,\"tokens\":%zu,\"lookups\":%zu,\"new_rows\":%zu,\"unique_rows\":%zu}\n",
+                    request, ids.size(), lookups, added, unique_rows);
+        std::fflush(stdout);
+    }
+};
 }  // namespace
 
 int main(int argc, char** argv) try {
     const uint16_t endian = 1;
-    // Optional --recent17 after engram.bin, before all capacity arguments.
-    const bool recent = argc > 2 && !std::strcmp(argv[2], "--recent17");
+    // Optional --footprint17 (instead of capacities) or --recent17 before capacity arguments.
+    const bool footprint = argc > 2 && !std::strcmp(argv[2], "--footprint17");
+    const bool recent = !footprint && argc > 2 && !std::strcmp(argv[2], "--recent17");
     const int first = recent ? 3 : 2;
-    need(argc > first && argc <= first + 4 && *reinterpret_cast<const uint8_t*>(&endian) == 1);
+    need(*reinterpret_cast<const uint8_t*>(&endian) == 1);
+    need(footprint ? argc == 3 : (argc > first && argc <= first + 4));
     FILE* f = std::fopen(argv[1], "rb");
     need(f != nullptr);
     Index index(f);
     std::fclose(f);
+    std::unique_ptr<Footprint> measure;
     std::vector<Trace> traces;
-    traces.reserve(static_cast<size_t>(argc - 2));
-    unsigned long total = 0;
-    for (int i = first; i < argc; ++i) {
-        char* end = nullptr;
-        const unsigned long mib = std::strtoul(argv[i], &end, 10);
-        need(*argv[i] && !*end && mib > 0 && mib <= 4096 && total + mib <= 8192);
-        total += mib;
-        traces.emplace_back(mib, recent);
+    if (footprint) {
+        measure = std::make_unique<Footprint>(index);
+    } else {
+        traces.reserve(static_cast<size_t>(argc - first));
+        unsigned long total = 0;
+        for (int i = first; i < argc; ++i) {
+            char* end = nullptr;
+            const unsigned long mib = std::strtoul(argv[i], &end, 10);
+            need(*argv[i] && !*end && mib > 0 && mib <= 4096 && total + mib <= 8192);
+            total += mib;
+            traces.emplace_back(mib, recent);
+        }
     }
     // Little-endian frames. Each nonempty frame contains a length and
     // uint32 token IDs. Reserved lengths model a cold or warm process reset.
@@ -162,7 +263,8 @@ int main(int argc, char** argv) try {
             return 0;
         }
         if (n == UINT32_MAX || n == UINT32_MAX - 1) {
-            for (Trace& trace : traces) trace.reset(n == UINT32_MAX);
+            if (measure) measure->reset();
+            else for (Trace& trace : traces) trace.reset(n == UINT32_MAX);
             continue;
         }
         need(n <= max_length);
@@ -172,7 +274,8 @@ int main(int argc, char** argv) try {
             need(id >= 0);
             id = static_cast<size_t>(id) < index.remap.size() ? index.remap[id] : 0;
         }
-        for (Trace& trace : traces) trace.run(index, ids, j);
+        if (measure) measure->run(index, ids, j);
+        else for (Trace& trace : traces) trace.run(index, ids, j);
     }
     return 2;
 } catch (const std::exception&) {
