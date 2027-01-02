@@ -154,6 +154,45 @@ class TurnTest(unittest.TestCase):
                 turn.wave(Fake(a,fail=failure),a,0)
             self.assertNotIn("do_not_print",str(raised.exception))
 
+    def test_finished_exit(self):
+        for release in (64, 72, 80, 96, 104):
+            a = turn.parse(["--release", str(release), "--record-finished"])
+            self.assertEqual(a.release, release)
+        self.assertEqual(turn.parse([]).release, 96)
+        a = turn.parse(["--release", "72", "--record-finished"])
+        complete = turn.wave(Fake(a, miss=True), a, 0)
+        # The fake signals on its last fragment before the worker records DONE.
+        complete["rows"][8]["end"] = complete["rows"][8]["last"]
+        overlap = turn.wave(Fake(a), a, 0)
+        self.assertEqual(turn.window(complete, a), "finished")
+        self.assertEqual(turn.window(overlap, a), "overlap")
+
+        def status(waves):
+            out, err = io.StringIO(), io.StringIO()
+            with patch.object(turn, "parse", return_value=a), patch.object(sat, "Local", Fake), \
+                    patch.object(turn, "wave", side_effect=[dict(copy.deepcopy(g), repeat=i)
+                                                          for i, g in enumerate(waves)]), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = turn.main()
+            if code == 3:
+                self.assertEqual(json.loads(err.getvalue())["exit_code"], 3)
+                self.assertEqual([json.loads(l)["window_ok"] for l in out.getvalue().splitlines()], [False]*2)
+            return code
+
+        self.assertEqual(status([complete]*2), 3)
+        self.assertEqual(status([overlap]*2), 0)
+        self.assertEqual(status([overlap, complete]), 1)
+        for key, value in (("missed", ["first_tail_already_finished", "long_already_finished"]),
+                           ("window_ok", True), ("first_fragments_at_second", 0), ("release", 64)):
+            self.assertEqual(status([dict(complete, **{key: value})]*2), 1)
+        for i, key, value in ((8, "end", complete["rows"][9]["start"]+1),
+                              (7, "end", complete["rows"][9]["start"]+1), (7, "sha256", "0"*64)):
+            bad = copy.deepcopy(complete)
+            bad["rows"][i][key] = value
+            self.assertEqual(status([complete, bad]), 1)
+        a.record_finished = False
+        self.assertEqual(status([complete]*2), 1)
+
     def test_limits(self):
         for flag,value in (("--repeat","4"),("--tokens","1024"),("--release","32"),
                            ("--after","13"),("--timeout","301"),("--port","0"),("--budget","1801")):

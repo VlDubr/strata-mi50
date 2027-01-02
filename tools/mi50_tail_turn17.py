@@ -10,6 +10,11 @@ The 96-token release at fragment 12 leaves about 84 ordinary steps versus
 roughly 84 prompt + 32 generated compact steps. SSE fragments need not be
 tokens. A client overlap is necessary but cannot prove engine admission.
 The first tail can still be ingesting its prompt when the second arrives.
+Exit 0 requires overlap in every wave. --record-finished also distinguishes
+a complete series where 8 finished through DONE before 9 started every time.
+It writes the original window_ok=false records and returns 3 for this separate
+category. Mixed windows and other misses fail with 1. References must overlap
+and use the same release and trigger. Use --release 72 for a fresh pair of runs.
 Cache counts are reported separately from input, answer and token parity.
 """
 import argparse
@@ -29,13 +34,14 @@ def parse(argv=None):
     p.add_argument("--config", type=Path, default=Path.home() / "strata-data/config/dsv41.json")
     p.add_argument("--port", type=int, default=8095)
     p.add_argument("--tokens", type=int, choices=(384, 512), default=384)
-    p.add_argument("--release", type=int, choices=(96, 104), default=96)
+    p.add_argument("--release", type=int, choices=(64, 72, 80, 96, 104), default=96)
     p.add_argument("--after", type=int, choices=range(8, 13), default=12)
     p.add_argument("--repeat", type=int, choices=(2, 3), default=2)
     p.add_argument("--timeout", type=int, default=180)
     p.add_argument("--budget", type=int, default=900)
     p.add_argument("--warm", action="store_true")
     p.add_argument("--reference", type=Path)
+    p.add_argument("--record-finished", action="store_true", help="exit 3 for a uniform completed-first series")
     args = p.parse_args(argv)
     if not (1 <= args.port <= 65535 and 1 <= args.timeout <= 300 and 1 <= args.budget <= 1800):
         p.error("port or time limit out of range")
@@ -167,12 +173,30 @@ def audit(result, first, reference):
     return result["wave0_match"] is not False and result["reference_match"] is not False
 
 
+def window(result, args):
+    rows = result["rows"]
+    sat.check(len(rows) == 10 and result["release"] == args.release and result["tokens"] == args.tokens and
+              result["after"] == args.after, "scenario")
+    r, a, b = rows[7:]
+    if not (result["trigger"] <= a["start"] < r["last"] <= r["end"] <= b["start"] <
+            min(row["last"] for row in rows[:7]) and
+            args.after <= result["release_fragments_at_first"] < r["chunks"]):
+        return "invalid"
+    n = result["first_fragments_at_second"]
+    if result["window_ok"] is True and result["missed"] == [] and b["start"] < a["last"] and 0 <= n < a["chunks"]:
+        return "overlap"
+    if (result["window_ok"] is False and result["missed"] == ["first_tail_already_finished"] and
+            a["last"] <= a["end"] <= b["start"] and n == a["chunks"]):
+        return "finished"
+    return "invalid"
+
+
 def run(args):
     refs = [None]*args.repeat
     if args.reference:
         sat.check(args.reference.stat().st_size <= 2 << 20, "reference_size")
         refs = [json.loads(line) for line in args.reference.read_text(encoding="utf-8").splitlines()]
-        sat.check(len(refs) == args.repeat and all(r["window_ok"] for r in refs), "reference_waves")
+        sat.check(len(refs) == args.repeat and all(window(r, args) == "overlap" for r in refs), "reference_waves")
     client = sat.Local(args)
     sat.check(sat.MODEL in [r["id"] for r in client.get("/v1/models")["data"]], "model")
     gen = client.get("/metrics")["engine"]["gen"]
@@ -182,7 +206,7 @@ def run(args):
         client.idle(drain=True)
         sat.check(gen == client.get("/metrics")["engine"]["gen"], "restart")
     first = None
-    good = True
+    windows = set()
     for rep, ref in enumerate(refs):
         client.idle()
         result = wave(client, args, rep)
@@ -191,10 +215,13 @@ def run(args):
         ok = audit(result, first, ref)
         print(json.dumps(result, allow_nan=False, separators=(",", ":")), flush=True)
         sat.check(ok, "hash_usage_or_reference_mismatch")
-        good &= result["window_ok"]
+        windows.add(window(result, args))
         if first is None:
             first = result
-    sat.check(good, "missed_turn_window")
+    if args.record_finished and windows == {"finished"}:
+        return 3
+    sat.check(windows == {"overlap"}, "missed_turn_window")
+    return 0
 
 
 def main():
@@ -203,8 +230,7 @@ def main():
 
     def task():
         try:
-            run(args)
-            status.put(None)
+            status.put(run(args))
         except Exception as exc:
             status.put(str(exc) if isinstance(exc, sat.Failure) else type(exc).__name__)
 
@@ -215,6 +241,9 @@ def main():
         error = "suite_timeout"
     except KeyboardInterrupt:
         error = "interrupted"
+    if error == 3:
+        print(json.dumps(dict(category="first_tail_already_finished", exit_code=3)), file=sys.stderr)
+        return 3
     if error:
         print(json.dumps(dict(error=error)), file=sys.stderr)
         return 1
