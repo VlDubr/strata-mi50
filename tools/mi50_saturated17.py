@@ -5,6 +5,8 @@ python3 tools/mi50_saturated17.py --warm --repeat 3 >sat.jsonl
 python3 tools/mi50_saturated17.py --mode series --levels 1 8 --length 512 --warm --repeat 3 >long.jsonl
 python3 tools/mi50_saturated17.py --mode series --levels 2 4 8 --length 1024 --repeat 2 >waves.jsonl
 python3 tools/mi50_saturated17.py --warm --repeat 3 --reference sat.jsonl >candidate.jsonl
+python3 tools/mi50_saturated17.py --warm --repeat 3 --tail-system --tail-words 36 --tail-delay-ms 0 >pair.jsonl
+python3 tools/mi50_saturated17.py --warm --repeat 3 --tail-system --tail-words 36 --tail-delay-ms 200 --reference pair.jsonl
 
 Each serial wave drains before the next. Default synthetic inputs match
 mi50_gaps17 and decode13. --records 96/208 selects perf4-style longer inputs
@@ -12,6 +14,8 @@ for the initial eight in saturated mode only. Tails arrive during decode,
 after every initial client sees --after nonempty SSE events (not tokens).
 Times are client seconds. Per-row start/end relative to earliest group send.
 Gap quantiles use nearest rank and exclude TTFT and the trailer.
+The delay is measured from the first tail's client start. Compare runs with
+the same prompts and limits via --reference. Cache residency may differ.
 """
 import argparse
 import hashlib
@@ -50,8 +54,17 @@ def prompt(i, records=0):
     return text
 
 
-def request(i, limit, records):
-    messages = [dict(role="user", content=prompt(i, records))]
+def request(i, limit, records, *, system=False, words=0):
+    messages = []
+    if system:
+        messages.append(dict(role="system", content="You are a technical writer."))
+    text = prompt(i, records)
+    if words:
+        extra = ("Keep the language plain and define each term before you use it. "
+                 "Explain how each main part works and why the design matters. "
+                 "Include a short example of how to test the machine safely in practice.").split()
+        text += " " + " ".join((extra * math.ceil(words / len(extra)))[:words])
+    messages.append(dict(role="user", content=text))
     body = json.dumps(dict(model=MODEL, messages=messages, max_tokens=limit, stream=True,
                            temperature=0, seed=42, reasoning_effort="none",
                            stream_options={"include_usage": True})).encode()
@@ -156,36 +169,64 @@ class Local:
             time.sleep(.1)
 
 
+def wait_until(target, deadline, stop):
+    check(target < deadline, "tail_delay_timeout")
+    while True:
+        left = target - clock()
+        if left <= 0:
+            return
+        check(not stop.wait(left), "cancelled")
+
+
 def group(client, args, case, n, limit, repeat):
     sat = case == "saturated"
     count = n + 2 if sat else n
     barrier = threading.Barrier(count)
+    first_started = threading.Event()
+    first_start = None
     progress = [threading.Event() for _ in range(n)]
     stop = threading.Event()
     q = queue.Queue()
     deadline = clock() + args.timeout
 
     def worker(i):
+        nonlocal first_start
         try:
             tail = i >= n
             tokens = args.tail if tail else limit
-            body, input_hash = request(i, tokens, args.records if sat and not tail else 0)
+            body, input_hash = request(i, tokens, args.records if sat and not tail else 0,
+                                       system=tail and args.tail_system,
+                                       words=args.tail_words if tail else 0)
             def tick(k):
                 if stop.is_set():
                     raise Failure("cancelled")
                 if sat and not tail and k == args.after:
                     progress[i].set()
             barrier.wait(timeout=min(10, args.timeout))
-            if tail:
+            if tail and i == n+1 and args.tail_delay_ms is not None:
+                # Both bodies are ready at the barrier. Only tail 1 waits for
+                # all eight clients. Tail 2 uses its actual start as the epoch.
+                check(first_started.wait(max(0, deadline-clock())), "tail_start_timeout")
+                check(not stop.is_set(), "cancelled")
+                wait_until(first_start + args.tail_delay_ms / 1000, deadline, stop)
+            elif tail:
                 for event in progress:
                     check(event.wait(max(0, deadline-clock())), "trigger_timeout")
             check(not stop.is_set() and clock() < deadline, "cancelled")
             start = clock()
+            if tail and i == n and args.tail_delay_ms is not None:
+                first_start = start
+                first_started.set()
             stamps, row = client.post(body, tokens, tick, deadline)
             end = clock()
             check(end <= deadline, "deadline")
             if sat and not tail:
                 check(len(stamps) > args.after, "too_few_fragments")
+            if tail:
+                check(row["usage"]["completion_tokens"] == row["timings"]["predicted_n"] == args.tail,
+                      "tail_completion_tokens")
+                if args.tail_words:
+                    check(68 <= row["usage"]["prompt_tokens"] <= 94, "tail_prompt_tokens")
             row.update(i=i, input_hash=input_hash, start=start, end=end, ttft=stamps[0]-start,
                        seconds=end-start, decode=(tokens-1)/(stamps[-1]-stamps[0]),
                        role="tail" if tail else "initial", chunks=len(stamps))
@@ -208,6 +249,8 @@ def group(client, args, case, n, limit, repeat):
             pairs.append((row, stamps))
     finally:
         stop.set()
+        first_started.set()
+        barrier.abort()
         for event in progress:
             event.set()
     pairs.sort(key=lambda pair: pair[0]["i"])
@@ -231,6 +274,9 @@ def group(client, args, case, n, limit, repeat):
         first_last = min(s[-1] for _, s in pairs[:n])-t0
         tails = rows[n:]
         check(all(trigger <= r["start"] < first_last for r in tails), "no_overlap")
+        if args.tail_delay_ms is not None or args.tail_system or args.tail_words:
+            out.update(tail_delay_ms=args.tail_delay_ms, tail_system=args.tail_system,
+                       tail_words=args.tail_words, tail_tokens=args.tail)
         primary_wall = max(r["end"] for r in rows[:n])
         out.update(after=args.after, trigger=trigger, initial_wall=primary_wall,
                    initial_aggregate=n*limit/primary_wall,
@@ -248,6 +294,10 @@ def parse(argv=None):
     p.add_argument("--mode", choices=("saturated", "series", "all"), default="saturated")
     p.add_argument("--tokens", type=int, default=512, help="Initial eight, 384..512")
     p.add_argument("--tail", type=int, default=32, help="Each late client, 24..32")
+    p.add_argument("--tail-delay-ms", type=int, help="Delay tail 2 from tail 1 submission in ms, below the group timeout")
+    p.add_argument("--tail-system", action="store_true", help="Prepend a shared system message to both tails")
+    p.add_argument("--tail-words", type=int, default=0,
+                   help="Extra user words per tail (try 36). Nonzero requires 68..94 measured prompt tokens")
     p.add_argument("--after", type=int, default=12)
     p.add_argument("--records", type=int, choices=(0, 96, 208), default=0)
     p.add_argument("--length", type=int, default=512, help="Series output, 512..1024")
@@ -259,6 +309,8 @@ def parse(argv=None):
     p.add_argument("--reference", type=Path, help="JSONL from this script, same ordered scenarios")
     a = p.parse_args(argv)
     if not (1 <= a.port <= 65535 and 384 <= a.tokens <= 512 and 24 <= a.tail <= 32
+            and (a.tail_delay_ms is None or 0 <= a.tail_delay_ms < 1000*a.timeout)
+            and 0 <= a.tail_words <= 94
             and 1 <= a.after <= a.tokens//2 and 512 <= a.length <= 1024
             and 1 <= a.repeat <= 5 and 1 <= a.timeout <= 300 and 1 <= a.budget <= 1800
             and len(set(a.levels)) == len(a.levels) and set(a.levels) <= {1, 2, 4, 8}):
@@ -280,7 +332,8 @@ def schedule(a):
 
 def signature(result):
     return (result["model"], result["case"], result["n"], result["repeat"], result.get("after"),
-            [(r["i"], r["input_hash"], r["usage"]["prompt_tokens"], r["usage"]["completion_tokens"], r["sha256"])
+            [(r["i"], r["input_hash"], r["usage"]["prompt_tokens"], r["usage"]["completion_tokens"],
+              r["usage"]["total_tokens"], r["sha256"])
              for r in result["rows"]])
 
 
@@ -288,7 +341,8 @@ def audit(result, seen, ref):
     mismatches = []
     for row in result["rows"]:
         key = (row["input_hash"], row["usage"]["completion_tokens"])
-        if seen.setdefault(key, row["sha256"]) != row["sha256"]:
+        value = row["sha256"], row["usage"]["prompt_tokens"], row["usage"]["total_tokens"]
+        if seen.setdefault(key, value) != value:
             mismatches.append(row["i"])
     result["hash_mismatch_rows"] = mismatches
     result["reference_match"] = None if ref is None else signature(result) == signature(ref)
