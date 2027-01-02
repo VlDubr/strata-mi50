@@ -155,6 +155,21 @@ public:
     }
 
 private:
+    friend struct EgBurst17;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // Only the optional extension uses private mappings. Ordinary blocks
+    // retain new[] ownership and move with staged warm-cache imports.
+    struct Dispose {
+        void (*release)(void*) = nullptr;
+        template<class T> void operator()(T* p) const noexcept {
+            if (release) release(p);
+            else delete[] p;
+        }
+    };
+    template<class T> using CompactBlock = std::unique_ptr<T[], Dispose>;
+#else
+    template<class T> using CompactBlock = std::unique_ptr<T[]>;
+#endif
     static constexpr uint32_t kBlock = 4096;
     static constexpr size_t kMaxCompactSlots = (size_t) 0xfffffffeu;
     static constexpr uint32_t kNoSlot = 0xffffffffu;
@@ -214,6 +229,16 @@ private:
             }
         return nullptr;
     }
+    void compact_unlink(uint32_t s) noexcept {
+        const CompactSlot& old = cslot(s);
+        if (old.prev != kNoSlot) cslot(old.prev).next = old.next;
+        else {
+            // A linked entry always has an existing bucket chunk.
+            const uint32_t b = (uint32_t) (hash_key(old.key) & bmask_);
+            bucket_chunks_[b >> kBucketChunkBits][b & (kBucketChunkSize - 1)] = old.next;
+        }
+        if (old.next != kNoSlot) cslot(old.next).prev = old.prev;
+    }
     uint8_t* compact_put(uint64_t key) {
         if (ccap_ == 0 || cbytes_ == 0) return nullptr;
         const uint64_t h = hash_key(key);
@@ -224,7 +249,7 @@ private:
         uint32_t s;
         if (csize_ < ccap_) {
             s = (uint32_t) csize_;
-            if ((size_t) s % kBlock == 0) {
+            if ((size_t) s % kBlock == 0 && s / kBlock == cslot_blocks_.size()) {
                 const size_t n = std::min<size_t>(kBlock, ccap_ - (size_t) s);
                 cslot_blocks_.emplace_back(new CompactSlot[n]);
                 cpay_blocks_.emplace_back(new uint8_t[n * cbytes_]);
@@ -238,11 +263,7 @@ private:
             }
             s = (uint32_t) chand_;
             chand_ = (uint32_t) ((uint32_t) chand_ + 1 == ccap_ ? 0 : chand_ + 1);
-            CompactSlot& old = cslot(s);
-            const uint32_t ob = (uint32_t) (hash_key(old.key) & bmask_);
-            if (old.prev != kNoSlot) cslot(old.prev).next = old.next;
-            else bucket_head_for_insert(ob) = old.next;
-            if (old.next != kNoSlot) cslot(old.next).prev = old.prev;
+            compact_unlink(s);
         }
         CompactSlot& e = cslot(s);
         uint32_t& head = bucket_head_for_insert(b);
@@ -267,8 +288,8 @@ private:
     size_t nbuckets_ = 0;
     uint64_t bmask_ = 0;
     std::vector<std::unique_ptr<uint32_t[]>> bucket_chunks_;
-    std::vector<std::unique_ptr<CompactSlot[]>> cslot_blocks_;
-    std::vector<std::unique_ptr<uint8_t[]>> cpay_blocks_;
+    std::vector<CompactBlock<CompactSlot>> cslot_blocks_;
+    std::vector<CompactBlock<uint8_t>> cpay_blocks_;
     std::vector<std::unique_ptr<uint64_t[]>> cref_blocks_;
 };
 

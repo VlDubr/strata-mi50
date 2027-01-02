@@ -31,6 +31,7 @@
 #include "ds4_engram_io.hpp"
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_egbridge17.hpp"
+#include "ds4_egburst17.hpp"
 #endif
 
 #include "ds4_gguf.cuh"
@@ -1556,6 +1557,7 @@ struct Model::Impl {
     EgRowCache eg_cache;
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
     EgWarmStart17 eg_warm17;
+    std::unique_ptr<EgBurst17> eg_burst17;
 #endif
     bool eg_compact = false;   // (DS4_MI50_EG17: IQ4_NL rows cached as their own bytes, no separate scales)
     std::mutex eg_cache_mu;
@@ -2344,6 +2346,9 @@ struct Model::Impl {
     }
 
     ~Impl() {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        eg_burst17.reset();
+#endif
         mark17.report();
         quit.store(true);
         if (warm_bg.joinable()) warm_bg.join();   // (the warm-up uses the BLAS handles destroyed below)
@@ -3127,6 +3132,9 @@ struct Model::Impl {
 
     // ---- loading
     bool load(const Options& opt, std::string& err) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        eg_burst17.reset();
+#endif
         o = opt;
         const double t0 = now_ms();
         if (!pk.load(o.pack, err)) return false;
@@ -4517,6 +4525,12 @@ struct Model::Impl {
         try_short_seqs17();
 #endif
         start_warm();
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        // The fixed startup cap is still in force through placement and import.
+        eg_burst17 = EgBurst17::start(eg_cache, eg_cache_mu,
+            pk.gguf && eg_compact && pk.eg_layers == 2 && pk.eg_hd == 256,
+            [] { return EgBurst17::room(ram_avail(true), read_file); });
+#endif
         return true;
     }
 
@@ -15145,6 +15159,8 @@ struct Model::Impl {
         }
         // Never knowingly change CLOCK victim selection on a full cache.
         // Leave another 262144 keys for side traffic. No reservation/growth.
+        // An active burst can only have <=4096 free rows at a time, so it
+        // never qualifies and a concurrent trim cannot revoke this grant.
         const size_t need = size_t(rows) * 48 + 262144;
         size_t free_rows;
         {
