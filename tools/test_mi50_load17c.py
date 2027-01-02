@@ -9,8 +9,10 @@ import unittest
 
 root = Path(__file__).resolve().parents[1]
 src = (root / "engine/src/dsv41_mi50/ds4_model.cu").read_text(encoding="utf-8")
-a = src.index("#if defined(__linux__)", src.index("        std::sort(jobs.begin()", src.index("    bool copy_experts(")))
-b = src.index("        for (const Job& j : jobs) L[", a)
+# Exercise the stock copy and the anonymous retry. The registered path
+# and the failures leading to this same retry have a separate host harness.
+a = src.rindex("#if defined(__linux__)", 0, src.index("        size_t release_prefix17 = 0;"))
+b = src.rindex("#if defined(__linux__)", a, src.index("        if (use_file17) {", a))
 cpp = r"""
 #include <algorithm>
 #include <array>
@@ -64,6 +66,7 @@ bool run(int mode, std::string& err) {
     [[maybe_unused]] const bool ram_tier = mode==4, huge_arena = mode==5;
     [[maybe_unused]] const uint64_t avail = mode==6 ? 150*G : mode==7 ? ~uint64_t{0} : mode==8 ? 110*G : 100*G;
     const int NH=1;
+    constexpr bool use_file17=false;
     const double t0=0;
     o.expert_cache=mode==1;
     o.mmap_experts=mode==2;
