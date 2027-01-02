@@ -2245,6 +2245,7 @@ struct Model::Impl {
     }
 
     ~Impl() {
+        mark17.report();
         quit.store(true);
         if (warm_bg.joinable()) warm_bg.join();   // (the warm-up uses the BLAS handles destroyed below)
         warm_end();
@@ -9248,12 +9249,51 @@ struct Model::Impl {
     int64_t src_rows(const Src& s, int64_t at = -1) const { return (at < 0 ? pos : at) / std::max(1, s.ratio); }
 
     // the slot's bytes: the header, the tokens, every layer's ring and partial group, every source's rows, the end
-    size_t slot_bytes(int64_t at = -1) const {
-        const int64_t ep = at < 0 ? pos : at;
+    // DS4SLOT1 already permits an anchor without role 1. Keep the anchor:
+    // a later feed replaces role 1. latest_point prefers 0 over both, and
+    // either over any mark. pin() without role 1 leaves the anchor intact.
+    struct Mark17Stats {
+        std::atomic<unsigned long long> saves{0}, same_pos{0}, count{0}, bytes{0};
+        void report() const {
+            if (saves.load())
+                std::fprintf(stderr, "ds4 mark17 saves=%llu same_pos=%llu count=%llu bytes=%llu\n",
+                             saves.load(), same_pos.load(), count.load(), bytes.load());
+        }
+    } mark17;
+
+    static bool mark17_enabled() {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const char* v = std::getenv("DS4_MI50_MARK17");
+        return v && !std::strcmp(v, "1");
+#else
+        return false;
+#endif
+    }
+
+    bool same_anchor17() const {
+        const Check& a = ck[1];
+        const Check& b = ck[2];
+        if (a.pos <= 0 || a.pos != b.pos || a.win.size() != L.size() || b.win.size() != L.size() ||
+            a.comp.size() != 2 * L.size() || b.comp.size() != 2 * L.size()) return false;
+        const size_t wb = (size_t) g.win * win_rb();
+        for (size_t i = 0; i < L.size(); ++i) {
+            const Layer& l = L[i];
+            if (!wb || !l.win || l.k_state || l.i_kg || a.win[i].size() != wb || b.win[i].size() != wb ||
+                std::memcmp(a.win[i].data(), b.win[i].data(), wb)) return false;
+            const size_t n = l.c_kv ? (size_t) l.ratio * g.hd : 0;
+            for (size_t j : {2*i, 2*i+1}) {
+                if (a.comp[j].size() != n || b.comp[j].size() != n ||
+                    (n && std::memcmp(a.comp[j].data(), b.comp[j].data(), n * sizeof(float)))) return false;
+            }
+        }
+        return true;
+    }
+
+    size_t slot_bytes(int64_t ep, size_t count) const {
         size_t n = 8 + 8 + slot_identity().size() + 8 + (size_t) ep * 4;
         for (const Layer& l : L) n += 8 + (size_t) g.win * win_rb() + 8 + (l.c_kv ? 2 * (size_t) l.ratio * g.hd * 4 : 0);
         for (const Src& s : srcs) n += 8 + (size_t) src_rows(s, ep) * (ckv_rb() + ik_rb());
-        n += 8 + slot_checks(ep).size() * check_bytes();   // (the checkpoints: what the slot can be taken back at)
+        n += 8 + count * check_bytes();   // (the checkpoints: what the slot can be taken back at)
         return n + 8;
     }
 
@@ -9294,7 +9334,18 @@ struct Model::Impl {
             return 0;
         }
         const std::string id = slot_identity();
-        out.assign(slot_bytes(at), 0);
+        for (Dev& d : devs) {   // (the devices' work ends before their state is read)
+            cudaSetDevice(d.id);
+            cudaStreamSynchronize(d.st);
+        }
+        auto cs = slot_checks(ep);
+        const bool enabled = mark17_enabled();
+        const bool same_pos = enabled && ck[1].pos > 0 && ck[1].pos == ck[2].pos && ck[1].pos <= ep &&
+                              std::find(cs.begin(), cs.end(), 1) != cs.end() &&
+                              std::find(cs.begin(), cs.end(), 2) != cs.end();
+        const bool omit = same_pos && same_anchor17();
+        if (omit) cs.erase(std::find(cs.begin(), cs.end(), 1));
+        out.assign(slot_bytes(ep, cs.size()), 0);
         uint8_t* p = out.data();
         size_t off = 0;
         const auto put = [&](const void* s, size_t b) {
@@ -9307,10 +9358,6 @@ struct Model::Impl {
         put(id.data(), (size_t) il);
         put(&n, 8);
         put(toks.data(), (size_t) n * 4);
-        for (Dev& d : devs) {   // (the devices' work ends before their state is read)
-            cudaSetDevice(d.id);
-            cudaStreamSynchronize(d.st);
-        }
         for (size_t i = 0; i < L.size(); ++i) {
             const Layer& l = L[i];
             const Dev& d = devs[(size_t) l.dev];
@@ -9360,7 +9407,6 @@ struct Model::Impl {
             off += cb + ib;
         }
         {
-            const std::vector<int> cs = slot_checks(ep);
             const uint64_t nc = cs.size();
             put(&nc, 8);
             for (int k : cs) {   // (a role: 0, 1, the anchor 2; a mark 3, a shared start's mark 4)
@@ -9382,6 +9428,15 @@ struct Model::Impl {
             return 0;
         }
         put(&kSlotMagic, 8);
+        // Counts successful serializations, including RAM-only snapshots.
+        if (enabled && std::getenv("DS4_FLOW_STATS")) {
+            mark17.saves.fetch_add(1, std::memory_order_relaxed);
+            if (same_pos) mark17.same_pos.fetch_add(1, std::memory_order_relaxed);
+            if (omit) {
+                mark17.count.fetch_add(1, std::memory_order_relaxed);
+                mark17.bytes.fetch_add(check_bytes(), std::memory_order_relaxed);
+            }
+        }
         if (at < 0) slot_held = true;   // (a slot of an earlier point leaves the conversation as it is)
         return (uint64_t) off;
     }
