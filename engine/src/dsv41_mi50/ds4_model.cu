@@ -845,6 +845,8 @@ struct Chunk {
     int fat_r = 0;
     bool fat_off = false;
     Fat17Gemm fat17;
+    unsigned long long woa_slab17_calls = 0, wob_slab17_calls = 0;
+    bool woa_refused17 = false, wob_refused17 = false;
     // host-mapped: a chunk's hand-off to the next group (h | pre | topk | cand), two in flight (slot = chunk % 2), each
     // with its flag, and the next group's members' acknowledgements [slot][member] (32 apart)
     uint8_t* hand[2] = {nullptr, nullptr};
@@ -5112,6 +5114,114 @@ struct Model::Impl {
         return true;
 #else
         (void) rows;
+        return false;
+#endif
+    }
+
+    static bool woa_slab17_rows(int rows) {
+        return rows == 3049 || rows == 3047;
+    }
+
+    static int woa_slab17_ready(const Chunk& c, const x3::Mat* w, int rows, cudaStream_t s) {
+#if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && \
+    hipblasVersionMajor == 3 && hipblasVersionMinor == 6 && hipblasVersionPatch == 0
+        static const int mode = [] {
+            const char* v = std::getenv("DS4_MI50_WOA_SLAB17");
+            return v && !std::strcmp(v, "1") ? 1 : v && !std::strcmp(v, "2") ? 2 : 0;
+        }();
+        // fat_ready allocates three distinct buffers before prepare verifies
+        // device, rocBLAS build, D=5120 and FF=2304. Never allocate here.
+        if (!mode || c.woa_refused17 || !woa_slab17_rows(rows) || !c.fat17.enabled || !c.fat17.handle ||
+            !s || s != c.fat17.stream || !c.blas || !c.flow || c.borrow || c.lm || !c.own ||
+            c.C != 3072 || c.A != 768 || c.HQ != 32768 || c.OG != 8 || c.FF != 2304 ||
+            c.w16_elems != (size_t(8) << 20) || c.fat_off || c.fat_r != 1024 ||
+            !c.fat_w || !c.fat_gu || !c.fat_x || !c.o16 || !c.oa ||
+            ((uintptr_t(c.fat_w) | uintptr_t(c.fat_gu) | uintptr_t(c.fat_x) |
+              uintptr_t(c.o16) | uintptr_t(c.oa)) & 255u))
+            return 0;
+        for (int i = 0; i < 8; ++i)
+            if (w[i].fmt != gg::kFmtGG || w[i].K != gg::iq::kQ5_K || w[i].n != 1024 ||
+                w[i].k != 4096 || w[i].ld != 16 * 176 || !w[i].raw)
+                return 0;
+        return mode;
+#else
+        (void)c; (void)w; (void)rows; (void)s;
+        return 0;
+#endif
+    }
+
+    // Independent WO_B column tiles can share their decoded weights across
+    // four slabs. Keep the two validation lengths independently removable.
+    static bool wob_slab17_rows(int rows) {
+        return rows == 3049 || rows == 3047;
+    }
+
+    static int wob_slab17_ready(const Chunk& c, const x3::Mat& w, int rows, cudaStream_t s) {
+#if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && \
+    hipblasVersionMajor == 3 && hipblasVersionMinor == 6 && hipblasVersionPatch == 0
+        static const int mode = [] {
+            const char* v = std::getenv("DS4_MI50_WOB_SLAB17");
+            return v && !std::strcmp(v, "1") ? 1 : v && !std::strcmp(v, "2") ? 2 : 0;
+        }();
+        // Fat17Gemm::prepare verifies gfx906 wave64 and the exact rocBLAS
+        // build. Leave the first unprepared layer and any refusal alone.
+        if (!mode || c.wob_refused17 || !wob_slab17_rows(rows) || !c.fat17.enabled || !c.fat17.handle ||
+            !s || s != c.fat17.stream || !c.blas || !c.flow || c.borrow || c.lm || !c.own ||
+            c.C != 3072 || c.A != 768 || c.HQ != 32768 || c.OG != 8 || c.FF != 2304 ||
+            c.w16_elems != (size_t(8) << 20) || w.fmt != gg::kFmtGG || w.K != gg::iq::kQ5_K ||
+            w.n != 5120 || w.k != 8192 || w.ld != 32 * 176 || !w.raw)
+            return 0;
+        // The compact16 and compact17 layouts both place o16 and oa in
+        // q. acc aliases the finished index scratch. It must remain distinct
+        // from the live attention buffers and the GEMM weight tile.
+        constexpr uintptr_t mib = uintptr_t(1) << 20;
+        const uintptr_t a = uintptr_t(c.acc), q = uintptr_t(c.q);
+        auto apart = [](uintptr_t x, size_t nx, uintptr_t y, size_t ny) {
+            return x && y && !((x | y) & 255u) && (x <= y ? y - x >= nx : x - y >= ny);
+        };
+        return uintptr_t(c.o16) == q && uintptr_t(c.oa) == q + 48*mib &&
+               apart(a, 60*mib, q, 96*mib) && apart(a, 60*mib, uintptr_t(c.o), 96*mib) &&
+               apart(a, 60*mib, uintptr_t(c.w16), 16*mib) && apart(q, 96*mib, uintptr_t(c.w16), 16*mib) ? mode : 0;
+#else
+        (void)c; (void)w; (void)rows; (void)s;
+        return 0;
+#endif
+    }
+
+    // Each 1024-row WO_B tile uses a single measured solution across the
+    // concatenated OA16 slabs. Keep the 768-row hipBLAS calls on refusal.
+    bool wob_tiled17(Chunk& c, const x3::Mat& w, const uint16_t* x, int rows, cudaStream_t s, std::string& err) {
+#if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && \
+    hipblasVersionMajor == 3 && hipblasVersionMinor == 6 && hipblasVersionPatch == 0
+        const float one = 1.0f, zero = 0.0f;
+        for (int col = 0; col < 5120; col += 1024) {
+            gg::rows(gg::view(w, col, 1024), c.w16, false, s);
+            float* y = c.q + col;
+            if (!c.wob_refused17) {
+                const auto rc = rocblas_gemm_ex(c.fat17.handle, rocblas_operation_transpose, rocblas_operation_none,
+                    1024, rows, 8192, &one, c.w16, rocblas_datatype_f16_r, 8192, x, rocblas_datatype_f16_r, 8192,
+                    &zero, y, rocblas_datatype_f32_r, 5120, y, rocblas_datatype_f32_r, 5120, rocblas_datatype_f32_r,
+                    rocblas_gemm_algo_solution_index, -605559663, 0);
+                if (rc == rocblas_status_success) continue;
+                if (rc != rocblas_status_not_implemented) {
+                    err = "WO_B rocBLAS status " + std::to_string((int) rc);
+                    return false;
+                }
+                c.wob_refused17 = true;
+            }
+            for (int t = 0; t < rows; t += 768) {
+                const auto rc = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 1024, std::min(rows-t, 768),
+                    8192, &one, c.w16, CUDA_R_16F, 8192, x + t * 8192, CUDA_R_16F, 8192, &zero,
+                    y + t * 5120, CUDA_R_32F, 5120, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                if (rc != CUBLAS_STATUS_SUCCESS) {
+                    err = "WO_B GEMM status " + std::to_string((int) rc);
+                    return false;
+                }
+            }
+        }
+        return true;
+#else
+        (void)c; (void)w; (void)x; (void)rows; (void)s; (void)err;
         return false;
 #endif
     }
@@ -14093,6 +14203,12 @@ struct Model::Impl {
         }
         if (kv_only) return true;
         prof_mark(d, 7);
+        const int keep_woa17 = pk.gguf && !g.glm5 && !dump_s && !dump_l && !l.mtp && nm == 1 &&
+            D == 5120 && H == 4 && NHL == 64 && HD == 512 && OG == 8 && g.o_lora == 1024 && FF == 2304 ?
+            woa_slab17_ready(c, l.wo_a, T, s) : 0;
+        const int defer_wob17 = pk.gguf && !g.glm5 && !dump_s && !dump_l && !l.mtp && nm == 1 &&
+            D == 5120 && H == 4 && NHL == 64 && HD == 512 && OG == 8 && g.o_lora == 1024 ?
+            wob_slab17_ready(c, l.wo_b, T, s) : 0;
         // the attention in slabs: q, the sparse attention, wo_a, wo_b (this member's share) into acc
         if (NHL == 0) CK(cudaMemsetAsync(c.acc, 0, (size_t) T * D * sizeof(*c.acc), s));   // (no heads)
         for (int a0 = 0; a0 < T && NHL > 0; a0 += c.A) {
@@ -14133,17 +14249,78 @@ struct Model::Impl {
             if (a0 == 0 && na == T) dump_sub(d, "o_fin", l.il, p0, T, c.o, (size_t) T * HQ * 4);
             x3::rows_f16(c.o, HQ, nullptr, na, HQ, c.o16, s);
             const int per = HQ / OG;
-            for (int gi = 0; gi < OG; ++gi)
+            for (int gi = 0; gi < OG;) {
+#if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && \
+    hipblasVersionMajor == 3 && hipblasVersionMinor == 6 && hipblasVersionPatch == 0
+                if (keep_woa17) {
+                    // run_set writes these next on the same stream, after HC.
+                    // Five, two and one 8 MiB slices fit in 45, 18 and 10 MiB.
+                    // Q and WO_B use w16 throughout, including deferred WO_B.
+                    constexpr size_t tile = 1024u * 4096;
+                    auto* weight = gi < 5 ? c.fat_w + gi * tile :
+                                   gi < 7 ? reinterpret_cast<uint16_t*>(c.fat_gu) + (gi - 5) * tile : c.fat_x;
+                    const int count = keep_woa17 == 2 && !c.woa_refused17 ? (gi == 0 ? 5 : gi == 5 ? 2 : 1) : 1;
+                    for (int j = 0; j < count; ++j) {
+                        if (!a0) gg::rows(l.wo_a[gi + j], weight + j * tile, false, s);
+                    }
+                    const float one = 1.0f, zero = 0.0f;
+                    if (count > 1) {
+                        // Each product writes its own 1024 columns of a shared 8192-wide row.
+                        const auto rc = cublasGemmStridedBatchedEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 1024, na, 4096,
+                            &one, weight, CUDA_R_16F, 4096, tile, c.o16 + gi * 4096, CUDA_R_16F, 32768, 4096,
+                            &zero, c.oa + gi * 1024, CUDA_R_32F, 8192, 1024, count,
+                            CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                        if (rc == CUBLAS_STATUS_SUCCESS) {
+                            gi += count;
+                            continue;
+                        }
+                        if (rc != HIPBLAS_STATUS_NOT_SUPPORTED) {
+                            err = "WO_A batched GEMM status " + std::to_string((int) rc);
+                            return false;
+                        }
+                        c.woa_refused17 = true;
+                    }
+                    for (int j = 0; j < count; ++j) {
+                        const auto rc = cublasGemmEx(c.blas, CUBLAS_OP_T, CUBLAS_OP_N, 1024, na, 4096,
+                            &one, weight + j * tile, CUDA_R_16F, 4096, c.o16 + (gi + j) * 4096, CUDA_R_16F, 32768,
+                            &zero, c.oa + (gi + j) * 1024, CUDA_R_32F, 8192, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP);
+                        if (rc != CUBLAS_STATUS_SUCCESS) {
+                            err = "WO_A GEMM status " + std::to_string((int) rc);
+                            return false;
+                        }
+                    }
+                    gi += count;
+                    continue;
+                }
+#endif
                 if (!gemm(d, c, l.wo_a[gi], c.o16 + (size_t) gi * per, HQ, na, c.oa + (size_t) gi * g.o_lora,
                           OG * g.o_lora, 0.0f, err))
                     return false;
-            x3::rows_f16(c.oa, OG * g.o_lora, nullptr, na, OG * g.o_lora, c.oa16, s);
-            if (!gemm(d, c, l.wo_b, c.oa16, OG * g.o_lora, na, c.acc + (size_t) a0 * D, D, 0.0f, err)) return false;
+                ++gi;
+            }
+            if (keep_woa17 && a0 + na == T) ++c.woa_slab17_calls;
+            if (defer_wob17) {
+                // acc has 60 MiB. The four OA16 slabs need at most 48 MiB.
+                // After the final cast, oa and o16 are dead and q has 96 MiB
+                // for the 60 MiB result. Keep the same stream and beta=0.
+                auto* all_oa = reinterpret_cast<uint16_t*>(c.acc);
+                x3::rows_f16(c.oa, 8192, nullptr, na, 8192, all_oa + (size_t) a0 * 8192, s);
+                if (a0 + na == T) {
+                    if (defer_wob17 == 2) {
+                        if (!wob_tiled17(c, l.wo_b, all_oa, T, s, err)) return false;
+                    } else if (!gemm(d, c, l.wo_b, all_oa, 8192, T, c.q, D, 0.0f, err, c.A))
+                        return false;
+                    ++c.wob_slab17_calls;
+                }
+            } else {
+                x3::rows_f16(c.oa, OG * g.o_lora, nullptr, na, OG * g.o_lora, c.oa16, s);
+                if (!gemm(d, c, l.wo_b, c.oa16, OG * g.o_lora, na, c.acc + (size_t) a0 * D, D, 0.0f, err)) return false;
+            }
             if (a0 == 0 && na == T) dump_sub(d, "ao", l.il, p0, T, c.acc, (size_t) T * D * 4);
         }
         if (nm > 1) allreduce(c.acc, T * D, ab, mi, ++c.arb_seq, d.xcnt, s);
         dump_sub(d, "h_in", l.il, p0, T, c.h, (size_t) T * H * D * 4);
-        hc_post_inplace(c.acc, c.h, c.a_post, c.a_comb, D, H, T, s);
+        hc_post_inplace(defer_wob17 ? c.q : c.acc, c.h, c.a_post, c.a_comb, D, H, T, s);
         if (dump_l != nullptr && mi == 0) dump_layer(d, c.h, 1000 + l.il, p0, T);   // (after the attention, as the window path)
         prof_mark(d, 1);
         // the MoE
@@ -16075,6 +16252,12 @@ struct Model::Impl {
             for (size_t di = 0; di < chunks.size(); ++di) {
                 const Chunk& c = *chunks[di];
                 c.fat17.report(devs[di].id);
+                if (c.woa_slab17_calls || c.woa_refused17)
+                    std::fprintf(stderr, "ds4 woa_slab17 gpu=%d calls=%llu refused=%d\n", devs[di].id,
+                                 c.woa_slab17_calls, (int) c.woa_refused17);
+                if (c.wob_slab17_calls || c.wob_refused17)
+                    std::fprintf(stderr, "ds4 wob_slab17 gpu=%d calls=%llu refused=%d\n", devs[di].id,
+                                 c.wob_slab17_calls, (int) c.wob_refused17);
                 std::fprintf(stderr, "ds4 batch transfers, CUDA%d: requests %zu, H2D %llu bytes, %llu copies, "
                                      "%llu local hits, %llu fills, %llu restores\n",
                              devs[di].id, nr, (unsigned long long) c.wire, (unsigned long long) c.copies,
