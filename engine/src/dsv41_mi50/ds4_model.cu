@@ -896,7 +896,14 @@ struct Chunk {
     struct FenceStats {
         uint64_t waits = 0, wrapped = 0, fills = 0, issued = 0, releases = 0, consumed = 0;
         uint64_t fill_waits = 0, active_batches = 0;
+        uint64_t early = 0, early_bytes = 0; unsigned reason17[10]{};
         void report(int id) const {
+            const auto& r = reason17;
+            if (early || r[3] || r[4] || r[5] || r[6] || r[7] || r[8] || r[9])
+                std::fprintf(stderr, "ds4 early_restore17 gpu=%d copies=%llu bytes=%llu first=%u later=%u gate=%u "
+                                     "flow=%u outer=%u spec=%u cursor=%u shape=%u no_wait=%u\n", id,
+                             (unsigned long long) early, (unsigned long long) early_bytes,
+                             r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9]);
             std::fprintf(stderr, "ds4 ring fences, CUDA%d: free_wait %llu/%llu, fill_record %llu/%llu, "
                                  "free_record %llu/%llu (issued/per-slot), fill_wait %llu/%llu active batches\n",
                          id, (unsigned long long) waits, (unsigned long long) wrapped,
@@ -5843,15 +5850,88 @@ struct Model::Impl {
         return !idle.empty();
     }
 
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // Called after the bounds barrier, before any pump of this layer's
+    // non-speculative queue. Previous users and their admissions have
+    // finished. Only the shared projections may still be running on st.
+    enum Restore17 { Off17, First17, Later17, Gate17, Flow17, Outer17, Spec17, Cursor17, Shape17, NoWait17 };
+    static Restore17 early_restore17(const Dev& d, Chunk& c, const Layer& l, int k, const std::vector<int>& b) {
+        const char* flag = std::getenv("DS4_MI50_EARLY_RESTORE17");
+        if (!flag || std::strcmp(flag, "1")) return Off17;
+        // SIDE17 arms both after enabling reuse. Poll sites are outside
+        // flow_layer. Park drains cs and st before granting decode access.
+        // On resume decode streams have drained too. Reject unpaired hooks.
+        if (!!active_prompt_gate != !!active_prompt_park || (active_prompt_park && !*active_prompt_park))
+            return Gate17;
+        if (!c.flow15 || !c.meta16 || !c.flow || !c.prompt_direct || !c.reuse_enabled || c.direct || c.borrow ||
+            c.lm || c.reuse_after || c.fl_yoco >= 0 || !c.bounds_ready || !c.fills || !c.cs || !d.st || c.cs == d.st ||
+            c.ring_n != 8 || c.free_head.size() != 8 || c.ring_fill.size() != 8) return Flow17;
+        if (k <= 0 || (size_t) k + 1 >= c.fl_T.size()) return Outer17;
+        if (c.n_spec) return Spec17;
+        if (c.spec_k != k || c.spec_il != l.il || c.spec_begin != c.n_comp ||
+            c.n_comp != c.n_dma || c.n_dma != c.n_read || c.base > c.n_comp) return Cursor17;
+        if (!l.prompt_shadow || !l.vram_base || !l.blob || l.mtp || l.nm != 1 || l.n_exp != 384 ||
+            l.n_main < l.prompt_slots || l.n_main != l.n_slots || l.n_main != l.pv_n || !l.vs_pin ||
+            l.prompt_slots < 24 || l.prompt_slots > 80 || l.pv_n + l.host_list.size() != 384 ||
+            c.fl_T[k] <= 0 || l.k_exp <= 0 || b.size() != 385 || b.front() != 0 ||
+            b.back() != (int64_t) c.fl_T[k] * l.k_exp || !std::is_sorted(b.begin(), b.end())) return Shape17;
+
+        // Follow flow_layer's fixed groups, including the wrap. Earlier
+        // run_vram shares must stop before the entire borrowed region.
+        // Their streamed groups cannot use a restored slot: ownership is
+        // released before lookup and active homes are never admitted.
+        const size_t at = c.n_comp - c.base;
+        if (at > c.items.size() || c.items.size() - at > l.host_list.size()) return Cursor17;
+        const size_t count = c.items.size() - at;
+        int last = l.pv_n - 1;
+        for (size_t pos = 0; pos < count;) {
+            const size_t done = (size_t) l.pv_n * pos / count;
+            if (done > (size_t) (l.n_main - l.prompt_slots)) break;
+            const size_t width = std::min({count - pos, (size_t) 4, 8 - (c.n_comp + pos) % 8});
+            bool miss = false;
+            for (size_t i = 0; i < width; ++i) {
+                const auto& it = c.items[at + pos + i];
+                if (it.k != k || it.il != l.il || it.mi != 0 || (unsigned) it.e >= 384 || it.v <= last || it.v >= 384 ||
+                    l.vs_pin[it.e] != it.v || b[it.v] >= b[it.v + 1] || it.stage != -1 || it.direct ||
+                    it.reuse_from || it.reuse_to || it.resident_batch || !it.src[0] || !it.src[1] || !it.src[2])
+                    return Shape17;
+                last = it.v;
+                if (l.reuse.slot(it.e) < 0) miss = true;
+            }
+            // A miss cannot turn into reuse_from. New admissions set only
+            // reuse_to. Its positive group waits for a new FIFO ring_fill
+            // recorded after every restore. On cancellation fills > 0
+            // ensures restore_prompt_stage drains cs even with no owners.
+            if (miss) return pos ? Later17 : First17;
+            pos += width;
+        }
+        return NoWait17;
+    }
+#endif
+
     // The host knows this layer's bounds. A slot in use must contain its
     // original before run_vram. Speculative reads may be in flight already,
     // so only touch items appended by flow_rest, before their first pump.
     bool prompt_plan(Dev& d, Chunk& c, Layer& l, int k, const std::vector<int>& b, std::string& err) {
         const int remaining = (int) c.fl_T.size() - k - 1 + c.reuse_after;
         std::vector<int> spare, counts((size_t) l.n_exp, 0);
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        const auto choice17 = early_restore17(d, c, l, k, b);
+#endif
         for (int j = l.prompt_slots - 1; j >= 0; --j) {
             const int v = l.n_main - l.prompt_slots + j;
             if (b[v + 1] != b[v]) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                if (choice17 != Off17 && c.trace_fences && l.reuse.owner(j) >= 0) ++c.fences.reason17[choice17];
+                if ((choice17 == First17 || choice17 == Later17) && l.reuse.owner(j) >= 0) {
+                    if (!prompt_restore(c, l, j, c.cs, err)) return false;
+                    if (c.trace_fences) {
+                        ++c.fences.early;
+                        c.fences.early_bytes += l.blob;
+                    }
+                    continue;
+                }
+#endif
                 if (l.reuse.owner(j) >= 0 && !prompt_restore(c, l, j, d.st, err)) return false;
             } else if (l.reuse.owner(j) < 0) spare.push_back(j);
         }
@@ -16050,7 +16130,7 @@ struct Model::Impl {
         // Every poll site is outside flow_layer: no planned ring item still
         // refers to a borrowed slot, and all writes to one were issued on
         // this stage's cs. Ownership can be released while its restore is
-        // still queued (prompt_plan's on st, the final chunk's on cs), so a
+        // still queued (prompt_plan's on st or cs, final chunk's on cs), so a
         // stage with reuse always fences: drain cs and st, copy the owned
         // originals on st, drain st and cs again. Neither st nor decode_st
         // can then see a borrowed or half-restored weight. Later chunks
