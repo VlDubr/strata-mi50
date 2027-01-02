@@ -14734,9 +14734,19 @@ struct Model::Impl {
             fo.freqs = freqs;
             fo.inverse = 1;
             fo.quant = 1;
-            finish(c.o, na * NHL, HD, HD, fo, s);
-            if (a0 == 0 && na == T) dump_sub(d, "o_fin", l.il, p0, T, c.o, (size_t) T * HQ * 4);
-            x3::rows_f16(c.o, HQ, nullptr, na, HQ, c.o16, s);
+            bool fused17m = false;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            // c.o16 may alias Q, but sparse_attn finished reading Q on this same stream.
+            fused17m = pk.gguf && !g.glm5 && !dump_s && !dump_l && !l.mtp && nm == 1 && D == 5120 && H == 4 &&
+                  NHL == 64 && HD == 512 && HQ == 32768 && OG == 8 && c.A == 768 && T > 2304 && T <= 3072 &&
+                  devs.size() == 4 && p0 >= 0 && p0 <= INT32_MAX - a0 &&
+                  prompt17m(d.id, c.o, c.o16, na, fo, s);
+#endif
+            if (!fused17m) {
+                finish(c.o, na * NHL, HD, HD, fo, s);
+                if (a0 == 0 && na == T) dump_sub(d, "o_fin", l.il, p0, T, c.o, (size_t) T * HQ * 4);
+                x3::rows_f16(c.o, HQ, nullptr, na, HQ, c.o16, s);
+            }
             const int per = HQ / OG;
             for (int gi = 0; gi < OG;) {
 #if defined(STRATA_ROCBLAS_AVAILABLE) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906) && \

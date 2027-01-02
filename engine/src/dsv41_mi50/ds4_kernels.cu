@@ -2849,6 +2849,7 @@ void embed(const uint16_t* rows, int T, float* h, int dim, int hc, cudaStream_t 
 
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
 #include "ds4_qslice17.inc"
+#include "ds4_prompt17m.inc"
 #endif
 void finish(float* x, int n_vec, int len, long long stride, const Finish& f, cudaStream_t s) {
     if (len > kFinMax * kThreads) {
