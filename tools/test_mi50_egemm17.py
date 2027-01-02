@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-only parity, tails, aliasing, capacity and reconstruction-count checks for DS4_MI50_EGEMM17.
+"""Host parity, batching, aliasing and IQ4_NL row maps for EGEMM17 and EGUNIQUE17.
 
 CXX=g++ UBSAN=1 python3 tools/test_mi50_egemm17.py
 CXX=clang++ UBSAN=1 python3 tools/test_mi50_egemm17.py
@@ -31,6 +31,8 @@ def harness():
 
 TEST = r"""
 #include "ds4_egemm17.hpp"
+#include "ds4_egunique17.hpp"
+#include <random>
 #include "ds4_fat17.hpp"
 #include <algorithm>
 #include <cassert>
@@ -88,6 +90,23 @@ float f16_to_f32(uint16_t h) {
     float f;
     std::memcpy(&f, &u, 4);
     return f;
+}
+
+struct Projection {
+    enum Failure { None, Copy, Event, Gemm };
+    Failure failure = None;
+    const uint8_t* host = nullptr;
+    uint8_t* device = nullptr;
+    float* hidden = nullptr;
+    std::vector<uint8_t> expected;
+    std::vector<int> visits, batches;
+    int projected = 0, inputs = 0, gated = 0, copies = 0, events = 0;
+} proj;
+constexpr size_t kPer = kCols * (kEhd + kEhd / 32);
+int index17(const uint8_t* src, int t, int which) {
+    uint16_t value;
+    std::memcpy(&value, src + (t+1)*kPer - 4 + 2*which, sizeof(value));
+    return value;
 }
 
 struct Ev {
@@ -205,6 +224,7 @@ int cublasGemmEx(int handle, int ta, int tb, int nc, int nr, int k, const float*
     const int in_row = (int) (ielem / (uint64_t) ldx);
     assert(in_row >= 0 && in_row <= 512 && in_row + nr <= 768);
     trace.evs.push_back(Ev{'g', kind, trace.last_col, nc, nr, k, ldx, ldy, in_row, out_row, *beta});
+    if (proj.failure == Projection::Gemm) return 7;
     // Only the columns engram_gate reads are computed; every row is written.
     for (int r = 0; r < nr; ++r) {
         const uint16_t* in = input + (size_t) r * (size_t) ldx;
@@ -245,14 +265,14 @@ void rows_f16(const float* x, int ldx, const int* idx, int nrows, int ncols, uin
 }  // namespace x3
 
 void engram_dequant_tok(const uint8_t* src, size_t per, int cols, int T, int hd, float* out, int st, int fmt) {
-    (void) st; (void) fmt;
+    (void) st;
     assert(cols == kCols && hd == kEhd && T > 0 && T <= 256);
     assert(per == (size_t) kCols * (size_t) (kEhd + kEhd / 32));
     for (int t = 0; t < T; ++t)
         for (int c = 0; c < cols; ++c)
             for (int e = 0; e < hd; ++e)
                 out[((size_t) t * (size_t) cols + (size_t) c) * (size_t) hd + (size_t) e] =
-                    (float) src[(size_t) t * per + (size_t) c * (size_t) hd + (size_t) e] * 0.5f + 1.0f;
+                    (float) src[(size_t) t * per + (size_t) c * (size_t) hd + (size_t) (fmt == 2 ? e % 144 : e)] * 0.5f + 1.0f;
 }
 
 std::vector<int> gate_sizes;
@@ -273,6 +293,38 @@ void engram_gate(float* h, const float* kv, const float* w, int hc, int dim, int
         }
 }
 
+// Read the device maps, never the oracle, to emulate gather and scatter.
+// Match the same sampled columns and token-specific gate as the reference.
+void eg_input17(const uint8_t* src, int first, int count, uint16_t* out, int st) {
+    assert(src == proj.device && proj.events == 1 && st == 0);
+    assert(first == proj.inputs && first == proj.gated && first < proj.projected);
+    assert(count == std::min(768, proj.projected-first) && count % 256 == 0);
+    assert((uintptr_t) out == trace.x_base[1]);
+    for (int i = 0; i < count; ++i) {
+        const int from = index17(src, first+i, 1);
+        assert(from < (int)proj.visits.size());
+        for (int j = 0; j < kWidth; ++j) {
+            const size_t off = from*kPer + (j/256)*256 + (j%256)%144;
+            out[i*kWidth+j] = f32_to_f16(src[off] * 0.5f + 1.0f);
+        }
+    }
+    proj.inputs += count;
+}
+
+void eg_gate17(float* h, const float* kv, const float* w, int T, float eps, const uint8_t* src,
+               int first, int count, int st) {
+    assert(src == proj.device && h == proj.hidden && (uintptr_t)kv == trace.y_base[1]);
+    assert(T == (int)proj.visits.size() && st == 0 && first == proj.gated && first+count == proj.inputs);
+    proj.batches.push_back(count);
+    proj.gated += count;
+    for (int t = 0; t < T; ++t) {
+        const int id = index17(src,t,0);
+        if (id < first || id >= first+count) continue;
+        assert(++proj.visits[t] == 1);
+        engram_gate(h + (size_t)t*kH*kD, kv + (size_t)(id-first)*kOut, w, kH, kD, 1, eps, st);
+    }
+}
+
 struct Dev {
     int st = 0;
     int id = 0;
@@ -287,7 +339,7 @@ struct Chunk {
     float *eg_x = nullptr, *eg_kv = nullptr, *o = nullptr, *h = nullptr;
     uint16_t *eg_x16 = nullptr, *w16 = nullptr;
     uint8_t* eg_host[2] = {nullptr, nullptr};
-    int eg_ev[2] = {0, 0};
+    int eg_ev[2] = {10, 11};
     int blas = 13;
 };
 struct Pk {
@@ -301,7 +353,7 @@ struct G {
     float eps = 1e-6f;
 };
 struct Layer {
-    int eg = 0;
+    int eg = 0, il = 0;
     x3::Mat eg_wkv;
     float* eg_w = nullptr;
 };
@@ -312,15 +364,25 @@ struct Wp {
 enum { cudaSuccess = 0, cudaMemcpyHostToDevice = 3 };
 int cudaMemcpyAsync(void* dst, const void* src, size_t bytes, int kind, int st) {
     assert(kind == cudaMemcpyHostToDevice && st == 0);
+    if (proj.host) {
+        assert(src == proj.host && dst == proj.device && bytes == proj.expected.size());
+        assert(++proj.copies == 1 && !proj.events);
+        assert(!std::memcmp(src,proj.expected.data(),bytes));
+        if (proj.failure == Projection::Copy) return 8;
+    }
     std::memcpy(dst, src, bytes);
     return cudaSuccess;
 }
 int cudaEventRecord(int ev, int st) {
-    (void) ev;
+    if (proj.host) {
+        assert(ev == 11 && proj.copies == 1 && ++proj.events == 1);
+        assert(!std::memcmp(proj.device,proj.expected.data(),proj.expected.size()));
+        if (proj.failure == Projection::Event) return 9;
+    }
     assert(st == 0);
     return cudaSuccess;
 }
-#define CK(x) do { assert((x) == cudaSuccess); } while (0)
+#define CK(x) do { if ((x) != cudaSuccess) { assert(proj.failure != Projection::None); return false; } } while (0)
 
 uint8_t byte_at(size_t i) {
     uint64_t x = (uint64_t) i * 2654435761ull + 0x9e3779b97f4a7c15ull;
@@ -336,6 +398,7 @@ struct Model {
     Pk pk;
     G g;
     Layer l;
+    bool eg_compact = false;
     std::vector<uint8_t> eg_fmt{0, 1};
     std::vector<std::unique_ptr<uint8_t[]>> blocks;
     uint8_t* host[2] = {nullptr, nullptr};
@@ -463,6 +526,99 @@ constexpr bool kGfx906 = true;
 #else
 constexpr bool kGfx906 = false;
 #endif
+
+void projected_parity() {
+    Model m;
+    auto test = [&](int T, int distinct, const char* mode, bool compact, int fmt, bool slab, int projected,
+                    Projection::Failure error = Projection::None) {
+        // Use the second layer and second slot. Shuffle repeated keys so that
+        // a representative need not be at its projected row. Padding varies.
+        uint8_t* host = m.host[1] + m.c.C*kPer;
+        std::vector<int> keys(T), ids(distinct,-1), first, inverse;
+        for (int t=0;t<T;++t) keys[t]=t%distinct;
+        std::shuffle(keys.begin(),keys.end(),std::mt19937(13579));
+        for (int t=0;t<T;++t) {
+            const int key = keys[t];
+            auto* p = host + t*kPer;
+            std::memset(p, 1+t%251, kPer);
+            if (ids[key] == -1) {
+                ids[key] = (int)first.size();
+                first.push_back(t);
+                for (int c=0;c<24;++c)
+                    for (int j=0;j<144;++j) p[c*256+j]=byte_at((size_t)key*kPer+c*256+j);
+            } else {
+                for (int c=0;c<24;++c)
+                    std::memcpy(p+c*256,host+first[ids[key]]*kPer+c*256,144);
+            }
+            inverse.push_back(ids[key]);
+        }
+        m.eg_fmt[1]=uint8_t(fmt);
+        m.eg_compact=compact;
+        setenv("DS4_MI50_EGEMM17", slab ? "1" : "0", 1);
+        unsetenv("DS4_MI50_EGUNIQUE17");
+        proj = Projection{};
+        const std::vector<uint8_t> original(host, host+T*kPer);
+        m.init_h(T);
+        assert(m.run(T,1,1));
+        assert(!std::memcmp(host,original.data(),original.size()));
+        assert(same_events(trace.evs, expected_events(T,slab && kGfx906)));
+        assert(gate_sizes == expected_gate(T,slab && kGfx906));
+        const auto ref=m.get_h(T);
+        if (mode) setenv("DS4_MI50_EGUNIQUE17",mode,1);
+        if (!kGfx906) projected=0;
+        proj.failure=error;
+        proj.host=host;
+        proj.device=m.c.eg_rows;
+        proj.hidden=m.c.h;
+        proj.visits.assign(T,0);
+        proj.projected=projected;
+        proj.expected=original;
+        if (projected) {
+            assert((int)first.size()==distinct && inverse != keys);
+            for (int t=0;t<T;++t) {
+                uint16_t map[2] = {uint16_t(inverse[t]),uint16_t(t < distinct ? first[t] : 0)};
+                std::memcpy(proj.expected.data()+(t+1)*kPer-4, map, 4);
+            }
+        }
+        m.init_h(T);
+        const bool ok=m.run(T,1,1);
+        assert(ok == (error==Projection::None));
+        assert(proj.copies==1 && proj.events==(error==Projection::Copy ? 0 : 1));
+        assert(!std::memcmp(host,proj.expected.data(),proj.expected.size()));
+        if (!ok) {
+            assert(proj.inputs == (projected && error==Projection::Gemm ? std::min(projected,768) : 0));
+            assert(!proj.gated && gate_sizes.empty());
+            assert(trace.evs.empty() == (error!=Projection::Gemm));
+            return;
+        }
+        assert(proj.inputs==projected && proj.gated==projected);
+        assert(same_events(trace.evs, expected_events(projected ? projected : T, slab && kGfx906)));
+        if (projected) {
+            assert(proj.batches == expected_gate(projected,true));
+            assert(proj.visits == std::vector<int>(T,1));
+            assert(gate_sizes == std::vector<int>(T,1));
+        } else {
+            assert(proj.batches.empty() && gate_sizes == expected_gate(T,slab && kGfx906));
+        }
+        assert(m.get_h(T) == ref);
+    };
+    for (const char* off : {"0", "", "01", "1x", "2"}) test(512,73,off,true,2,true,0);
+    test(512,73,nullptr,true,2,true,0);
+    test(512,73,"1",false,2,true,0);
+    test(512,73,"1",true,0,true,0);
+    test(512,73,"1",true,1,true,0);
+    test(512,73,"1",true,2,false,0);
+    test(512,512,"1",true,2,true,0);
+    test(768,513,"1",true,2,true,0);
+    test(767,55,"1",true,2,true,0);
+    test(512,73,"1",true,2,true,256);
+    test(768,512,"1",true,2,true,512);
+    test(3072,931,"1",true,2,true,1024);
+    for (auto error : {Projection::Copy,Projection::Event,Projection::Gemm})
+        test(512,73,"1",true,2,true,256,error);
+    proj=Projection{};
+    unsetenv("DS4_MI50_EGUNIQUE17");
+}
 
 void parity_tails() {
     Model m;
@@ -712,6 +868,7 @@ int main() {
     header_guards();
     parity_tails();
     env_and_header();
+    projected_parity();
     std::puts(kGfx906 ? "egemm17: gfx906 path verified" : "egemm17: fallback path verified");
     return 0;
 }
@@ -730,6 +887,7 @@ class Egemm17Test(unittest.TestCase):
                            input=source, text=True, check=True)
             env = dict(os.environ)
             env.pop("DS4_MI50_EGEMM17", None)
+            env.pop("DS4_MI50_EGUNIQUE17", None)
             subprocess.run([str(binary)], cwd=tmp, timeout=180, check=True, env=env)
 
     def test_mocked_parity_and_guards(self):

@@ -265,6 +265,12 @@ void engram_dequant_tok(const uint8_t* src, size_t per, int cols, int T, int hd,
 /// h[t][k] += gate[t][k] * value[t] with the gate from the normalized dot of h[t][k] * w[k] * key[t][k]
 /// (kv[t] = [key hc x dim | value dim]).
 void engram_gate(float* h, const float* kv, const float* w, int hc, int dim, int T, float eps, cudaStream_t s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// IQ4_NL Engram only, 24 columns of 256 with the two row maps in unused scale bytes.
+void eg_input17(const uint8_t* src, int first, int count, uint16_t* out, cudaStream_t s);
+void eg_gate17(float* h, const float* kv, const float* w, int T, float eps, const uint8_t* src,
+               int first, int count, cudaStream_t s);
+#endif
 
 /// out[r] = x[src[r]] for r < n (rows of cols floats).
 struct Gather {

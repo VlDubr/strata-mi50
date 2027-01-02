@@ -1820,11 +1820,11 @@ __global__ void engram_dequant_kernel(const uint8_t* __restrict__ rows, const ui
     }
 }
 
-__global__ void __launch_bounds__(1024) engram_gate_kernel(float* __restrict__ h, const float* __restrict__ kv,
-                                                           const float* __restrict__ w, int hc, int dim, float eps) {
+__device__ __forceinline__ void engram_gate_row(float* __restrict__ h, const float* __restrict__ kv,
+                                                 const float* __restrict__ w, int hc, int dim, float eps, int row) {
     const int k = blockIdx.x, t = blockIdx.y;
     float* hk = h + ((size_t) t * hc + k) * dim;
-    const float* kvt = kv + (size_t) t * (hc + 1) * dim;
+    const float* kvt = kv + (size_t) row * (hc + 1) * dim;
     const float* key = kvt + (size_t) k * dim;
     const float* val = kvt + (size_t) hc * dim;
     const float* wk = w + (size_t) k * dim;
@@ -1844,6 +1844,31 @@ __global__ void __launch_bounds__(1024) engram_gate_kernel(float* __restrict__ h
     const float gate = 1.0f / (1.0f + expf(-sq));
     for (int e = threadIdx.x; e < dim; e += blockDim.x) hk[e] = hk[e] + gate * val[e];
 }
+
+__global__ void __launch_bounds__(1024) engram_gate_kernel(float* __restrict__ h, const float* __restrict__ kv,
+                                                           const float* __restrict__ w, int hc, int dim, float eps) {
+    engram_gate_row(h, kv, w, hc, dim, eps, blockIdx.y);
+}
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// IQ4_NL embeds its scales in each 144-byte payload. The host writes two uint16_t
+// indices into the unused end of each 6336-byte row. Both travel with the original DMA.
+__global__ void eg_input17_kernel(const uint8_t* __restrict__ src, int first, uint16_t* __restrict__ out) {
+    const int t = blockIdx.y, c = blockIdx.x, e = threadIdx.x;
+    const int row = *(const uint16_t*) (src + (first + t) * 6336 + 6334);
+    const uint8_t* b = src + row * 6336 + c * 256 + (e / 32) * 18;
+    out[(t * 24 + c) * 256 + e] = __half_as_ushort(__float2half_rn(iq4nl_value(b, e % 32)));
+}
+
+__global__ void __launch_bounds__(1024) eg_gate17_kernel(float* __restrict__ h, const float* __restrict__ kv,
+                                                         const float* __restrict__ w, int hc, int dim, float eps,
+                                                         const uint8_t* __restrict__ src, int first, int count) {
+    // Entire block participates in the reduction or returns. Every original hidden
+    // row gets its own gate exactly once, in the slab containing its projected key.
+    const int row = *(const uint16_t*) (src + blockIdx.y * 6336 + 6332) - first;
+    if (row >= 0 && row < count) engram_gate_row(h, kv, w, hc, dim, eps, row);
+}
+#endif
 
 __global__ void gather_kernel(const float* __restrict__ x, Gather g, int cols, float* __restrict__ out) {
     const int r = blockIdx.y;
@@ -3520,6 +3545,17 @@ void engram_gate(float* h, const float* kv, const float* w, int hc, int dim, int
 #endif
     strata_ds4_launch(engram_gate_kernel, dim3(hc, T), 1024, 0, s, h, kv, w, hc, dim, eps);
 }
+
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+void eg_input17(const uint8_t* src, int first, int count, uint16_t* out, cudaStream_t s) {
+    strata_ds4_launch(eg_input17_kernel, dim3(24, count), 256, 0, s, src, first, out);
+}
+
+void eg_gate17(float* h, const float* kv, const float* w, int T, float eps, const uint8_t* src,
+               int first, int count, cudaStream_t s) {
+    strata_ds4_launch(eg_gate17_kernel, dim3(4, T), 1024, 0, s, h, kv, w, 4, 5120, eps, src, first, count);
+}
+#endif
 
 void gather_rows(const float* x, const Gather& g, int n, int cols, float* out, cudaStream_t s) {
 #if defined(STRATA_METAL)

@@ -15,6 +15,7 @@
 #include "ds4_marks.hpp"
 #include "ds4_index_slab.hpp"
 #include "ds4_egemm17.hpp"
+#include "ds4_egunique17.hpp"
 #include "ds4_compact17.hpp"
 #include "ds4_ring_link.hpp"
 #include "ds4_launch.h"   // strata_ds4_launch: <<<>>> on CUDA and HIP, a dispatch on Metal
@@ -13571,13 +13572,33 @@ struct Model::Impl {
             const size_t per = (size_t) cols * (ehd + ehd / 32);
             const int slot = wp.eg_slot >= 0 ? wp.eg_slot : wp.k % 2;   // (read ahead by the run: two in flight)
             uint8_t* host = c.eg_host[slot] + (size_t) l.eg * c.C * per;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            strata::ds4::Engram17View ev;
+            const bool slab17 = strata::ds4::egemm17_plan(c, H, D, cols, ehd, l.eg_wkv.n, l.eg_wkv.k, T, ev);
+            // Only reuse identical IQ4_NL projections, never the token-dependent gate.
+            // The read-ahead worker handed off this host slot and will wait on eg_ev
+            // before filling it again. The row maps fit in IQ4_NL's unused scale area.
+            const char* compact = std::getenv("DS4_MI50_EGUNIQUE17");
+            const int projected = slab17 && eg_compact && compact && !std::strcmp(compact, "1") && eg_fmt[(size_t) l.eg] == 2
+                ? strata::ds4::eg_unique17(host, T, per) : 0;
+            if (projected && std::getenv("DS4_FLOW_STATS"))
+                std::fprintf(stderr, "ds4 egunique17 gpu=%d layer=%d rows=%d projected=%d\n", d.id, l.il, T, projected);
+#endif
             CK(cudaMemcpyAsync(c.eg_rows, host, (size_t) T * per, cudaMemcpyHostToDevice, s));
             CK(cudaEventRecord(c.eg_ev[slot], s));
 #if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
             // DS4_MI50_EGEMM17: batch 768 rows through the free c.o slab (FP16 x16 then FP32 kv),
             // recycling c.eg_x in <=256-row pieces; stream order serializes the reused slab and tiles.
-            strata::ds4::Engram17View ev;
-            if (strata::ds4::egemm17_plan(c, H, D, cols, ehd, l.eg_wkv.n, l.eg_wkv.k, T, ev)) {
+            if (projected) {
+                for (int s0 = 0; s0 < projected; s0 += ev.rows) {
+                    // Keep the 256-row GEMM shape, padding the last group with row zero.
+                    const int ns = std::min(ev.rows, projected - s0);
+                    eg_input17(c.eg_rows, s0, ns, ev.x16, s);
+                    if (!gemm(d, c, l.eg_wkv, ev.x16, cols * ehd, ns, ev.kv, (H + 1) * D, 0.0f, err, ev.group))
+                        return false;
+                    eg_gate17(c.h, ev.kv, l.eg_w, T, g.eps, c.eg_rows, s0, ns, s);
+                }
+            } else if (slab17) {
                 for (int s0 = 0; s0 < T; s0 += ev.rows) {
                     const int ns = std::min(ev.rows, T - s0);
                     for (int q0 = 0; q0 < ns; q0 += ev.piece) {
