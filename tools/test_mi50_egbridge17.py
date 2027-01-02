@@ -263,6 +263,31 @@ int main(int argc, char** argv) {
     assert(fd >= 0 && !ftruncate(fd, 192+7*144) && pwrite(fd, "I", 1, 192) == 1 && !close(fd));
     clock_checks();
     validation(argv[1]);
+    {
+        Fixture f(argv[1]);
+        EgWarmStart17 bridge;
+        EgRowCache cache;
+        cache.init(6, 144, true);
+        bridge.prepare(f.pk, layers, f.paths, cache, ram);
+        assert(bridge.armed && cache.recent_start17());
+        for (auto k : Keys{0, 1, 8, 17, 24}) add(cache, k);
+        cache.recent_batch17(131072);
+        assert(cache.find(24));
+        cache.recent_batch17(131072);
+        assert(cache.find(0) && cache.find(1));
+        auto slots = cache.warm_slots17(2);
+        assert((selected(cache, 2) == Keys{0, 1}));
+        assert(ds4_egwarm17::save(dir, bridge.source, slots.size(),
+                                  [&](uint64_t i, uint64_t& k, const uint8_t*& p) {
+            return cache.warm_row17(slots.at(i), k, p);
+        }));
+        Fixture reopened(argv[1]);
+        EgWarmStart17 next;
+        EgRowCache imported;
+        imported.init(6, 144, true);
+        next.prepare(reopened.pk, layers, reopened.paths, imported, ram);
+        assert(next.armed && (selected(imported) == Keys{0, 1}) && access(image.c_str(), F_OK) != 0);
+    }
     restart(argv[1]);
 }
 """

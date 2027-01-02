@@ -23,6 +23,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -123,6 +124,30 @@ public:
         map_.emplace(key, s);
         return at(s);
     }
+    // Two tables visit each token. Age by batches, not wall time. The hit
+    // path still sets exactly one CLOCK bit. Completed intervals take that
+    // bitmap out of circulation until CLOCK needs the union again.
+    bool recent_start17() noexcept {
+        if (!compact_ || !ccap_ || ccap_ > (4ull << 30) / 144 || !cbytes_) return false;
+        if (!recent17_) recent17_.reset(new (std::nothrow) History17);
+        return !!recent17_;
+    }
+    void recent_batch17(size_t rows) noexcept {
+        if (!recent17_ || !rows) return;
+        constexpr size_t period = 2 * 65536;
+        if (recent17_->rows >= period) {
+            recent17_->rows %= period;
+            try {
+                recent_rotate17();
+            } catch (...) {
+                // Allocation failed before any live reference bit changed.
+                recent_restore17();
+                recent17_.reset();
+                return;
+            }
+        }
+        recent17_->rows += std::min(rows, period);
+    }
     // Called with readers stopped, never from find() or put(). Prefer recently
     // referenced entries when a bounded restart image cannot hold every row.
     // Order older entries first so that the normal clock evicts them first.
@@ -131,6 +156,10 @@ public:
         if (!compact_ || !csize_ || !limit) return slots;
         const size_t count = std::min(limit, csize_);
         slots.reserve(count);
+        if (count < csize_ && recent17_ && !recent17_->past[0].empty()) {
+            recent_select17(slots, count);
+            return slots;
+        }
         const size_t end = csize_ < ccap_ ? csize_ : chand_;
         for (int pass = 0; pass < 2 && slots.size() < count; ++pass) {
             for (size_t j = 0; j < csize_ && slots.size() < count; ++j) {
@@ -179,7 +208,79 @@ private:
         uint64_t key;
         uint32_t next, prev;
     };
+    struct History17 {
+        // Three preceding intervals plus a union of older references.
+        // Allocate bit storage only for 4096-slot blocks containing hits.
+        using Plane = std::vector<std::unique_ptr<uint64_t[]>>;
+        Plane past[4];
+        size_t rows = 0;
+    };
+    size_t recent_words17(size_t i) const {
+        return (std::min<size_t>(kBlock, csize_ - i * kBlock) + 63) / 64;
+    }
+    void recent_rotate17() {
+        auto& p = recent17_->past;
+        const size_t blocks = (csize_ + kBlock - 1) / kBlock;
+        History17::Plane next(blocks);
+        for (size_t i = 0; i < blocks; ++i) {
+            const size_t n = recent_words17(i);
+            const auto* src = cref_blocks_[i].get();
+            if (std::any_of(src, src + n, [](uint64_t v) { return v != 0; })) {
+                next[i].reset(new uint64_t[kBlock / 64]());
+                std::copy_n(src, n, next[i].get());
+                // A burst trim can leave unused high bits in the last
+                // physical word. Do not revive them after another grow.
+                if (i + 1 == blocks && (csize_ & 63))
+                    next[i][n - 1] &= (uint64_t{1} << (csize_ & 63)) - 1;
+            }
+        }
+        p[3].resize(blocks);   // last potentially throwing operation
+        for (size_t i = 0; i < p[2].size(); ++i) if (p[2][i]) {
+            if (!p[3][i]) p[3][i] = std::move(p[2][i]);
+            else for (size_t j = 0; j < kBlock / 64; ++j) p[3][i][j] |= p[2][i][j];
+        }
+        for (int age = 2; age > 0; --age) p[age] = std::move(p[age - 1]);
+        p[0] = std::move(next);
+        for (size_t i = 0; i < blocks; ++i)
+            if (p[0][i]) std::fill_n(cref_blocks_[i].get(), recent_words17(i), uint64_t{0});
+    }
+    // Called before the first eviction or burst trim. No victim or slot
+    // number can be recycled with references still in an older plane.
+    void recent_restore17() noexcept {
+        if (!recent17_ || recent17_->past[0].empty()) return;
+        for (auto& plane : recent17_->past) {
+            for (size_t i = 0; i < plane.size(); ++i) if (plane[i]) {
+                const size_t n = recent_words17(i);
+                for (size_t j = 0; j < n; ++j) cref_blocks_[i][j] |= plane[i][j];
+            }
+            plane.clear();
+        }
+    }
+    void recent_select17(std::vector<uint32_t>& out, size_t count) {
+        const auto& p = recent17_->past;
+        // Current hits, previous three batches of 64K tokens, older hits,
+        // then cold slots. Within a tier prefer higher physical slots.
+        for (int age = 0; age < 6 && out.size() < count; ++age) {
+            for (size_t w = (csize_ + 63) / 64; w-- && out.size() < count;) {
+                const size_t i = w / (kBlock / 64), j = w % (kBlock / 64);
+                uint64_t bits = cref_blocks_[i][j], newer = 0;
+                for (int a = 0; a < age; ++a) {
+                    newer |= bits;
+                    bits = a == 4 ? ~uint64_t{0} :
+                           (i < p[a].size() && p[a][i] ? p[a][i][j] : 0);
+                }
+                bits &= ~newer;
+                if (!bits) continue;
+                for (int bit = 63; bit >= 0 && out.size() < count; --bit) {
+                    const size_t s = w * 64 + bit;
+                    if ((bits & (uint64_t{1} << bit)) && s < csize_) out.push_back((uint32_t) s);
+                }
+            }
+        }
+        std::reverse(out.begin(), out.end());
+    }
     void reset() {
+        recent17_.reset();
         cap_ = bytes_ = 0;
         hand_ = 0;
         keys_.clear();
@@ -257,6 +358,7 @@ private:
             }
             ++csize_;
         } else {
+            if (recent17_) recent_restore17();
             while (cref_get((uint32_t) chand_)) {
                 cref_clr((uint32_t) chand_);
                 chand_ = (uint32_t) ((uint32_t) chand_ + 1 == ccap_ ? 0 : chand_ + 1);
@@ -291,6 +393,7 @@ private:
     std::vector<CompactBlock<CompactSlot>> cslot_blocks_;
     std::vector<CompactBlock<uint8_t>> cpay_blocks_;
     std::vector<std::unique_ptr<uint64_t[]>> cref_blocks_;
+    std::unique_ptr<History17> recent17_;
 };
 
 /// One row to fetch: its bytes to dst, its scales to scales.  mx8: n bytes at off of a file, [scale, 32 codes] blocks

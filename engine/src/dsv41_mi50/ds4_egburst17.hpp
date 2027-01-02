@@ -101,6 +101,7 @@ struct EgBurst17 {
     static size_t trim(EgRowCache& c) noexcept {
         if (!c.compact_ || c.cbytes_ != 144 || c.ccap_ <= base || c.ccap_ > limit) return 0;
         const size_t next = std::max(base, ((c.ccap_ - 1) / block) * block);
+        c.recent_restore17();   // before dropping or reusing the tail block
         const size_t before = c.csize_;
         while (c.csize_ > next) c.compact_unlink((uint32_t) --c.csize_);
         if (next % block == 0) {

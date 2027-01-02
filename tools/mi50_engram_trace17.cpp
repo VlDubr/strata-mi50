@@ -74,12 +74,14 @@ struct Index {
 struct Trace {
     EgRowCache cache;
     size_t mib;
+    bool recent;
     std::vector<Key> queue;
     std::unordered_set<Key> pending;
 
-    explicit Trace(size_t mb) : mib(mb) {
+    Trace(size_t mb, bool recent17) : mib(mb), recent(recent17) {
         need(mib >= 1 && mib <= 4096);
         cache.init((mib << 20) / 144, 1, true);
+        if (recent) need(cache.recent_start17());
         queue.reserve(chunk * columns);
         pending.reserve(chunk * columns);
     }
@@ -96,6 +98,7 @@ struct Trace {
                 *next.put(key) = *src;
             }
         }
+        if (recent) need(next.recent_start17());
         cache = std::move(next);
     }
 
@@ -104,6 +107,7 @@ struct Trace {
         const size_t before = cache.size();
         for (size_t p = 0; p < ids.size(); p += chunk) {
             for (size_t layer = 0; layer < tables; ++layer) {
+                cache.recent_batch17(std::min(ids.size() - p, chunk));
                 pending.clear();
                 queue.clear();
                 for (size_t i = p; i < std::min(ids.size(), p + chunk); ++i) {
@@ -130,7 +134,10 @@ struct Trace {
 
 int main(int argc, char** argv) try {
     const uint16_t endian = 1;
-    need(argc >= 3 && argc <= 6 && *reinterpret_cast<const uint8_t*>(&endian) == 1);
+    // Optional --recent17 after engram.bin, before all capacity arguments.
+    const bool recent = argc > 2 && !std::strcmp(argv[2], "--recent17");
+    const int first = recent ? 3 : 2;
+    need(argc > first && argc <= first + 4 && *reinterpret_cast<const uint8_t*>(&endian) == 1);
     FILE* f = std::fopen(argv[1], "rb");
     need(f != nullptr);
     Index index(f);
@@ -138,12 +145,12 @@ int main(int argc, char** argv) try {
     std::vector<Trace> traces;
     traces.reserve(static_cast<size_t>(argc - 2));
     unsigned long total = 0;
-    for (int i = 2; i < argc; ++i) {
+    for (int i = first; i < argc; ++i) {
         char* end = nullptr;
         const unsigned long mib = std::strtoul(argv[i], &end, 10);
         need(*argv[i] && !*end && mib > 0 && mib <= 4096 && total + mib <= 8192);
         total += mib;
-        traces.emplace_back(mib);
+        traces.emplace_back(mib, recent);
     }
     // Little-endian frames. Each nonempty frame contains a length and
     // uint32 token IDs. Reserved lengths model a cold or warm process reset.

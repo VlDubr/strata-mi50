@@ -4118,6 +4118,11 @@ struct Model::Impl {
             if (const char* w = std::getenv("DS4_MI50_EGWARM17"))
                 if (!std::strcmp(w, "1") && eg_compact && pk.eg_hd == 256)
                     eg_warm17.prepare(pk, g.eg_layers, paths, eg_cache, ram_avail(true));
+            if (eg_warm17.armed && pk.eg_layers == 2 && eg_compact && cached_row == 144) {
+                const char* opt = std::getenv("DS4_MI50_EGRECENT17");
+                if (opt && !std::strcmp(opt, "1") && eg_cache.recent_start17())
+                    std::fprintf(stderr, "ds4 egrecent17 enabled=1 period=65536\n");
+            }
 #endif
             eg_io.start(paths, nth, eg_direct);
             if (o.verbose) {
@@ -10599,6 +10604,9 @@ struct Model::Impl {
         int64_t hits = 0;
         {
             std::lock_guard<std::mutex> lk(eg_cache_mu);
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            eg_cache.recent_batch17((size_t) T);
+#endif
             for (int t = 0; t < T; ++t) {
                 const int64_t p = rows != nullptr ? rows->rpos[t] : p0 + t;
                 const int sq = rows != nullptr ? rows->rseq[t] : seq;
