@@ -118,6 +118,43 @@ int main(int argc, char** argv) {
     assert(!load(dir, s, count-1, discard));
     assert(!load(dir, s, count, [](uint64_t, const uint8_t*) { return false; }));
     assert(!load(dir, s, count, [](uint64_t, const uint8_t*) -> bool { throw 1; }));
+    // A staged consumer retains the image on failure. The directory lock
+    // excludes other publishers throughout the callback and consumption.
+    const auto consume = LoadMode::ConsumeStaged;
+    assert(!load(dir, s, count, [](uint64_t, const uint8_t*) { return false; }, consume));
+    roundtrip(dir, s, count);
+    assert(!load(dir, s, count, [](uint64_t, const uint8_t*) -> bool { throw 1; }, consume));
+    roundtrip(dir, s, count);
+    {
+        Fd stale(open(temp.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600));
+        assert(stale.fd >= 0);
+    }
+    uint64_t received = 0;
+    assert(load(dir, s, count, [&](uint64_t, const uint8_t*) {
+        if (++received == count) {
+            assert(!clear(dir) && !save(dir, s, 1, get));
+            assert(access(file.c_str(), F_OK) == 0);
+        }
+        return true;
+    }, consume));
+    assert(received == count && access(file.c_str(), F_OK) && access(temp.c_str(), F_OK));
+    assert(save(dir, s, count, get));
+    // Replace the name without changing the open inode's data. Do not remove
+    // the replacement. Cooperating publishers normally cannot race this way.
+    const auto moved = std::string(dir) + "/moved";
+    received = 0;
+    assert(load(dir, s, count, [&](uint64_t, const uint8_t*) {
+        if (++received == count) {
+            assert(!rename(file.c_str(), moved.c_str()));
+            Fd next(open(file.c_str(), O_CREAT | O_EXCL | O_WRONLY, 0600));
+            assert(next.fd >= 0);
+        }
+        return true;
+    }, consume));
+    struct stat retained{};
+    assert(!stat(file.c_str(), &retained) && !retained.st_size);
+    assert(!rename(moved.c_str(), file.c_str()));
+    roundtrip(dir, s, count);
     const auto child = fork();
     assert(child >= 0);
     if (!child) {

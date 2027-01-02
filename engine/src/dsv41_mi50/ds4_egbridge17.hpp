@@ -53,11 +53,8 @@ struct EgWarmStart17 {
             if (!dst || fresh.size() != before + 1) return false;
             std::memcpy(dst, row, 144);
             return true;
-        });
-        if (ok) {
-            cache = std::move(fresh);
-            ds4_egwarm17::clear(dir);  // the same rows now live in the lookup table
-        }
+        }, ds4_egwarm17::LoadMode::ConsumeStaged);
+        if (ok) cache = std::move(fresh);
         std::fprintf(stderr, "ds4 egwarm17 load=%d rows=%zu ms=%.2f\n", (int) ok, cache.size(), (now_ns() - start) / 1e6);
     } catch (...) {
         std::fprintf(stderr, "ds4 egwarm17 load_fallback=1\n");

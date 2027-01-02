@@ -261,15 +261,32 @@ struct Temp {
 };
 } // namespace detail
 
+// Only an isolated, discardable staging cache may receive records before
+// the final digest check. Other callers still get the prevalidated two-pass read.
+enum class LoadMode { Inspect, ConsumeStaged };
+
 template<class Put>
-bool load(const char* dir, const Source& s, uint64_t max_rows, Put put) noexcept try {
+bool load(const char* dir, const Source& s, uint64_t max_rows, Put put,
+          LoadMode mode = LoadMode::Inspect) noexcept try {
     using namespace detail;
     Fd root(directory(dir));
     if (root.fd < 0 || !unchanged(s) || !safe_target(root.fd)) return false;
     Fd file(openat(root.fd, kName, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW));
     struct stat a{}, b{};
     if (file.fd < 0 || fstat(root.fd, &a) || fstat(file.fd, &b) || a.st_dev != b.st_dev) return false;
-    return scan(file.fd, s, max_rows, discard) && scan(file.fd, s, max_rows, put);
+    if (mode == LoadMode::Inspect) return scan(file.fd, s, max_rows, discard) && scan(file.fd, s, max_rows, put);
+    if (!scan(file.fd, s, max_rows, put)) return false;
+
+    // Never reacquire the directory lock for cleanup. A concurrent save could
+    // have published a newer snapshot by then. Remove only the inode we read.
+    struct stat named{};
+    if (fstatat(root.fd, kName, &named, AT_SYMLINK_NOFOLLOW) || !private_file(named) ||
+        named.st_dev != b.st_dev || named.st_ino != b.st_ino || unlinkat(root.fd, kName, 0))
+        std::fprintf(stderr, "ds4 egwarm17 snapshot_retained=1\n");
+    // A previous interrupted save may still be occupying half the tmpfs.
+    if (safe_target(root.fd, kTemp) && unlinkat(root.fd, kTemp, 0) && errno != ENOENT)
+        std::fprintf(stderr, "ds4 egwarm17 temporary_retained=1\n");
+    return true;
 } catch (...) { return false; }
 
 template<class Get>

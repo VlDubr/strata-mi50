@@ -214,6 +214,26 @@ static void restart(const std::string& file) {
     add(loaded, 16);
     assert(selected(loaded) == Keys({8, 17, 24, 0, 16}));
 
+    // A late digest failure must discard every staged row and keep the
+    // image. The engine can still populate the original cache from GGUF.
+    b.store(c, ram);
+    {
+        int fd2 = open(image.c_str(), O_RDWR);
+        uint8_t byte = 0;
+        assert(fd2 >= 0 && lseek(fd2, -1, SEEK_END) >= 0 && read(fd2, &byte, 1) == 1);
+        byte ^= 1;
+        assert(lseek(fd2, -1, SEEK_END) >= 0 && write(fd2, &byte, 1) == 1 && !close(fd2));
+        EgWarmStart17 bad;
+        EgRowCache tmp;
+        tmp.init(expected.size(), 144, true);
+        bad.prepare(f.pk, layers, f.paths, tmp, ram);
+        assert(bad.armed && !tmp.size() && !access(image.c_str(), F_OK));
+        for (auto k : expected) assert(!tmp.find(k));
+        add(tmp, 0);
+        assert(selected(tmp) == Keys{0});
+        assert(ds4_egwarm17::clear(dir));
+    }
+
     // Duplicate in a digest-valid image must discard the entire staging cache.
     assert(ds4_egwarm17::save(dir, b.source, 3, [&](uint64_t i, uint64_t& k, const uint8_t*& p) {
         return c.warm_row17(i == 2 ? 0 : uint32_t(i), k, p);
