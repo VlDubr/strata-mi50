@@ -37,6 +37,10 @@
 #include "glm5_kernels.cuh"
 #include "glm5_vision.cuh"
 #include "ds4_os.hpp"
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#include <cerrno>
+#include <sys/resource.h>
+#endif
 #include "ds4_pcie.cuh"
 #include "ds4_pcie.hpp"
 #include "ds4_path_policy.hpp"
@@ -1723,6 +1727,84 @@ struct Model::Impl {
     };
     std::vector<uint8_t*> ram_slots, ram_chunks;
     std::vector<size_t> ram_chunk_bytes;
+    // File-backed CPU experts share the same kernel pages as buffered GGUF reads.
+    // These are borrowed Pack mappings. No persistent user-space cache.
+    struct Pin17 { size_t file, lo, hi; };
+    std::vector<Pin17> pins17;
+    std::vector<std::array<const uint8_t*, 3>> roles17;
+    bool filepin17 = false;
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+    // Checked half-open byte ranges, rounded out to full pages. Merge shared boundary
+    // pages once, never bridge a gap over an unrelated expert.
+    static bool pin_ranges17(std::vector<Pin17>& spans, size_t& total) {
+        if (spans.empty()) return false;
+        std::sort(spans.begin(), spans.end(), [](const Pin17& a, const Pin17& b) {
+            return a.file == b.file ? a.lo < b.lo : a.file < b.file;
+        });
+        size_t used = 0;
+        for (Pin17 r : spans) {
+            if (r.hi <= r.lo || r.hi > SIZE_MAX - 4095) return false;
+            r.lo &= ~size_t(4095);
+            r.hi = (r.hi + 4095) & ~size_t(4095);
+            if (used && spans[used-1].file == r.file && r.lo <= spans[used-1].hi)
+                spans[used-1].hi = std::max(spans[used-1].hi, r.hi);
+            else spans[used++] = r;
+        }
+        spans.resize(used);
+        total = 0;
+        for (const Pin17& r : spans) {
+            if (r.hi - r.lo > SIZE_MAX - total) return false;
+            total += r.hi - r.lo;
+        }
+        return true;
+    }
+    bool unpin17() {
+        bool ok = true;
+        while (!pins17.empty()) {
+            const Pin17 r = pins17.back();
+            uint8_t* p = pk.maps[r.file].first + r.lo;
+            const auto code = cudaHostUnregister(p);
+            if (code != cudaSuccess) {
+                std::fprintf(stderr, "ds4 filepin17 unregister_failed=%zu code=%d\n", pins17.size(), (int) code);
+                ok = false;
+            }
+            if (::munlock(p, r.hi - r.lo)) {
+                std::fprintf(stderr, "ds4 filepin17 munlock_failed=%zu errno=%d\n", pins17.size(), errno);
+                ok = false;
+            }
+            pins17.pop_back();
+        }
+        return ok;
+    }
+    // Return 1 on success, 0 to use the original CPU copies, -1 if rollback failed.
+    int pin17(const std::vector<Pin17>& spans, bool probe) {
+        for (Pin17 r : spans) {
+            if (probe) r.hi = r.lo + 4096;
+            uint8_t* p = pk.maps[r.file].first + r.lo;
+            // Keep the file pages off the reclaimable LRUs. Otherwise the shadow
+            // budget could mistake DMA-pinned file pages for free memory.
+            if (::mlock(p, r.hi - r.lo)) {
+                std::fprintf(stderr, "ds4 filepin17 mlock_failed=%zu errno=%d\n", pins17.size(), errno);
+                const bool unlocked = !::munlock(p, r.hi - r.lo);
+                if (!unlocked) std::fprintf(stderr, "ds4 filepin17 rollback_unlock_errno=%d\n", errno);
+                return unpin17() && unlocked ? 0 : -1;
+            }
+            const auto code = cudaHostRegister(p, r.hi - r.lo, cudaHostRegisterReadOnly);
+            if (code != cudaSuccess) {
+                std::fprintf(stderr, "ds4 filepin17 register_failed=%zu code=%d\n", pins17.size(), (int) code);
+                const auto pending = cudaGetLastError();
+                if (pending != cudaSuccess)
+                    std::fprintf(stderr, "ds4 filepin17 last_error=%d\n", (int) pending);
+                const bool unlocked = !::munlock(p, r.hi - r.lo);
+                if (!unlocked) std::fprintf(stderr, "ds4 filepin17 rollback_unlock_errno=%d\n", errno);
+                return unpin17() && unlocked ? 0 : -1;
+            }
+            pins17.push_back(r);
+            if (probe) return unpin17() ? 1 : -1;
+        }
+        return 1;
+    }
+#endif
     bool ram_pinned = false;   // the slots are pinned memory (the prompt path DMAs them from where they lie)
     bool ln_zc = false;        // the stream lane pulls the CPU lane's copied experts in place (zc_pin)
     // the one-GPU decode path (one_gpu_path, at load): the copies pulled in place (DS4_STREAM_ZC), a verify window's
@@ -2294,6 +2376,9 @@ struct Model::Impl {
         for (std::thread& t : cache_ths)
             if (t.joinable()) t.join();
         if (ram_th.joinable()) ram_th.join();
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (!unpin17()) std::fprintf(stderr, "ds4 filepin17 release_failed=1\n");
+#endif
         for (size_t i = 0; i < ram_chunks.size(); ++i) {
             if (ram_pinned || (i < zc_chunk.size() && zc_chunk[i] == 1)) (void) cudaHostUnregister(ram_chunks[i]);
             os::anon_free(ram_chunks[i], ram_chunk_bytes[i]);
@@ -2851,13 +2936,17 @@ struct Model::Impl {
         }
         return true;
     }
+    const uint8_t* copy_ptr17(const Layer& l, int sl, int r, int X) const {
+        return filepin17 ? roles17[(size_t) sl][(size_t) r]
+                         : ram_part[(size_t) sl][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r];
+    }
     const uint8_t* mx_mat(const Layer& l, int e, int r) const {   // expert e's matrix r: its RAM-tier slot, else the file's
         if (store) {
             const int s = store->find(l.il, e);
             if (s >= 0) return store->mat(s, r);
         }
         if (!l.ram.empty() && l.ram[(size_t) e] >= 0)   // (a copy with NH > 1: part 0's rows only - whole: read_mx)
-            return copy_mode ? ram_part[(size_t) l.ram[(size_t) e]][0] + cp_lay[(size_t) l.il][(size_t) r]
+            return copy_mode ? copy_ptr17(l, l.ram[(size_t) e], r, 0)
                              : ram_slots[(size_t) l.ram[(size_t) e]] + l.lay.trellis[r];
         return pk.at(l.mx_file[r], l.mx_off[r] + (uint64_t) e * l.mx_stride[r]);
     }
@@ -2871,7 +2960,7 @@ struct Model::Impl {
     // part X's rows [X n / NH, ..) of expert e's matrix r: its copy's part on node X, else where the file has them
     const uint8_t* mx_part_ptr(const Layer& l, int e, int r, int X) const {
         if (copy_mode && l.ram[(size_t) e] >= 0)
-            return ram_part[(size_t) l.ram[(size_t) e]][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r];
+            return copy_ptr17(l, l.ram[(size_t) e], r, X);
         return mx_mat(l, e, r) + (size_t) X * (size_t) (mx_n(r) / NH) * mx_row_b(l, r);
     }
     // a copy's NH parts -> the blob, and back (each matrix's rows of part X at X n / NH rows into the blob's matrix)
@@ -2879,7 +2968,7 @@ struct Model::Impl {
         for (int r = 0; r < 3; ++r) {
             const size_t nb = (size_t) (mx_n(r) / NH) * mx_row_b(l, r);
             for (int X = 0; X < NH; ++X)
-                std::memcpy(blob + l.lay.trellis[r] + (size_t) X * nb, ram_part[(size_t) s][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r], nb);
+                std::memcpy(blob + l.lay.trellis[r] + (size_t) X * nb, copy_ptr17(l, s, r, X), nb);
         }
     }
     void blob_to_ram(const Layer& l, const uint8_t* blob, int s) const {
@@ -6009,6 +6098,12 @@ struct Model::Impl {
                 in_ram = true;
             }
         }
+        if (in_ram && filepin17 && !store_blob) {
+            for (int r = 0; r < 3; ++r)
+                it.src[r] = copy_ptr17(l, l.ram[(size_t) e], r, 0);
+            ++c.it_ram;
+            return;
+        }
         if (in_ram && ram_pinned && store_blob == nullptr) {   // (DMA'd from where it lies)
             const uint8_t* p = copy_mode ? ram_part[(size_t) l.ram[(size_t) e]][0]
                                          : ram_slots[(size_t) l.ram[(size_t) e]];
@@ -6242,7 +6337,7 @@ struct Model::Impl {
                             j.dst = sb + (size_t) X * nb;
                             j.left = &it.left;
                             j.bad = &it.bad;
-                            j.mem = ram_part[(size_t) cs][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r];
+                            j.mem = copy_ptr17(l, cs, r, X);
                         }
                         sb += flow_region(r);
                         continue;
@@ -7818,6 +7913,92 @@ struct Model::Impl {
             return la.mx_off[0] + (uint64_t) a.e * la.mx_stride[0] < lb.mx_off[0] + (uint64_t) b.e * lb.mx_stride[0];
         });
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        std::vector<Pin17> spans17;
+        size_t bytes17 = 0;
+        // J: 42 GiB for shadows, retained prompts, workspace and slack.
+        // Leave another 3 GiB for compact Engram payload + metadata and
+        // 2 GiB for its on-demand file pages. Never lock the Engram tables.
+        constexpr uint64_t reserve17 = 47ull << 30;
+        const auto plan_file17 = [&] {
+            if (env_tri("DS4_MI50_LOAD17") != 1 || env_tri("DS4_COPY_PIN") != 1 || env_tri("DS4_COPY_PIN_RO") != 1 ||
+                !pk.gguf || pk.direct_reads || o.expert_cache || ram_tier || !o.ram_stripe.empty() ||
+                o.mmap_experts != 0 || huge_arena || NH != 1 || store || g.glm5 || disk_skip_auto ||
+                g.dim != 5120 || g.ff != 2304 || g.n_exp != 384 || g.nl != 40 || L.size() != 40 ||
+                devs.size() != 4 || jobs.size() != 4719 || jobs.size() != hot.size() ||
+                ram_part.size() != jobs.size() || zc_allowed() || ::sysconf(_SC_PAGESIZE) != 4096)
+                return false;
+            for (const auto& d : devs) {
+                cudaDeviceProp prop{};
+                if (cudaGetDeviceProperties(&prop, d.id) != cudaSuccess || prop.warpSize != 64 ||
+                    std::strncmp(prop.gcnArchName, "gfx906", 6) ||
+                    (prop.gcnArchName[6] && prop.gcnArchName[6] != ':')) return false;
+            }
+            if (!eg_compact || eg_cache.bytes() != 144 || eg_cache.capacity() > (2ull << 30) / 144 ||
+                pk.eg_layers != 2) return false;
+            size_t payload = 0;
+            roles17.resize(jobs.size());
+            spans17.reserve(jobs.size() * 3);
+            for (const Job& j : jobs) {
+                const Layer& l = L[(size_t) j.layer];
+                if (l.mtp || l.nm != 1 || j.e < 0 || j.e >= 384 || (size_t) j.slot >= roles17.size())
+                    return false;
+                for (int r = 0; r < 3; ++r) {
+                    const size_t f = (size_t) l.mx_file[r], n = mx_part_bytes(l, r);
+                    if (f >= pk.maps.size() || !pk.maps[f].first || !n || n > (6u << 20) ||
+                        l.mx_off[r] > pk.maps[f].second || (j.e && l.mx_stride[r] >
+                        (pk.maps[f].second - l.mx_off[r]) / (size_t) j.e)) return false;
+                    const size_t off = l.mx_off[r] + (size_t) j.e * l.mx_stride[r];
+                    if (n > pk.maps[f].second - off || (off & 15)) return false;
+                    roles17[(size_t) j.slot][r] = pk.at((int) f, off);
+                    payload += n;
+                    spans17.push_back({f, off, off + n});
+                }
+            }
+            if (payload != 53867059200ull || !pin_ranges17(spans17, bytes17) ||
+                bytes17 < payload || bytes17 - payload > 2ull * 4095 * 3 * jobs.size()) return false;
+            size_t eg_tables = 0;
+            for (const auto& kt : pk.t) {
+                if (kt.first.find(".engram.embed.") == std::string::npos) continue;
+                const Tensor& t = kt.second;
+                if ((size_t) t.file >= pk.maps.size() || !t.bytes || t.off > pk.maps[t.file].second ||
+                    t.bytes > pk.maps[t.file].second - t.off) return false;
+                ++eg_tables;
+                for (const Pin17& r : spans17)
+                    if (r.file == (size_t) t.file && r.lo < t.off + t.bytes && t.off < r.hi) {
+                        std::fprintf(stderr, "ds4 filepin17 rejected_engram_boundary=1\n");
+                        return false;
+                    }
+            }
+            if (eg_tables < 2) return false;
+            std::fprintf(stderr, "ds4 filepin17 payload=%zu page_slack=%zu engram_tables=%zu engram_overlap=0 reserve=%llu\n",
+                         payload, bytes17 - payload, eg_tables, (unsigned long long) reserve17);
+            for (const auto& r : spans17)
+                if (r.hi > pk.maps[r.file].second) return false;
+            struct rlimit rl{};
+            if (::getrlimit(RLIMIT_MEMLOCK, &rl) || rl.rlim_cur < bytes17) {
+                std::fprintf(stderr, "ds4 filepin17 memlock_limit=%llu need=%zu\n",
+                             (unsigned long long) rl.rlim_cur, bytes17);
+                return false;
+            }
+            const uint64_t room = ram_avail(true);
+            if (room == ~uint64_t{0} || room < bytes17 + reserve17) return false;
+            pins17.reserve(spans17.size());
+            return true;
+        };
+        const char* requested17 = std::getenv("DS4_MI50_FILEPIN17");
+        const bool want17 = requested17 && !std::strcmp(requested17, "1");
+        const int probe17 = want17 && plan_file17() ? pin17(spans17, true) : 0;
+        if (probe17 < 0) { err = "filepin17 probe cleanup failed"; return false; }
+        bool use_file17 = probe17 == 1;
+        if (want17) std::fprintf(stderr, "ds4 filepin17 probe=%d spans=%zu bytes=%zu\n",
+                                 probe17, spans17.size(), bytes17);
+#else
+        constexpr bool use_file17 = false;
+#endif
+        // On failed read-only registration the second pass uses the stock arena,
+        // only after every borrowed page has been unregistered and unlocked.
+        for (;;) {
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
         // The CPU copy temporarily holds both the arena and the source pages.
         // On the 108 GiB host ~15 GB of CPU pages were reclaimed before pinning,
         // including still unread pages. Hint away a completed prefix instead.
@@ -7825,7 +8006,7 @@ struct Model::Impl {
         size_t release_prefix17 = 0;
         const char* load17 = std::getenv("DS4_MI50_LOAD17");
         const char* load17c = std::getenv("DS4_MI50_LOAD17C");
-        if (load17 && !std::strcmp(load17, "1") && load17c && !std::strcmp(load17c, "1") &&
+        if (!use_file17 && load17 && !std::strcmp(load17, "1") && load17c && !std::strcmp(load17c, "1") &&
             pk.gguf && !pk.direct_reads && !o.expert_cache && !ram_tier && o.ram_stripe.empty() &&
             o.mmap_experts == 0 && !huge_arena && NH == 1 && g.dim == 5120 && g.ff == 2304 &&
             g.n_exp == 384 && g.nl == 40 && jobs.size() == hot.size() && avail != ~uint64_t{0}) {
@@ -7853,6 +8034,9 @@ struct Model::Impl {
         std::vector<std::thread> th;
         for (int t = 0; t < 12 && !jobs.empty(); ++t)
             th.emplace_back([&] {
+                // Buffered pread warms the existing GGUF pages with the same queue
+                // depth. Never touch the reserved anonymous arena on this path.
+                std::vector<uint8_t> bounce17(use_file17 ? (6u << 20) : 0);
                 for (size_t i; (i = ji.fetch_add(1)) < jobs.size() && !bad.load();) {
                     const Job& j = jobs[i];
                     const Layer& l = L[(size_t) j.layer];
@@ -7860,7 +8044,7 @@ struct Model::Impl {
                         const size_t nb = (size_t) (mx_n(r) / NH) * mx_row_b(l, r);
                         for (int X = 0; X < NH; ++X)
                             if (!pk.read_at(l.mx_file[r], l.mx_off[r] + (uint64_t) j.e * l.mx_stride[r] + (uint64_t) X * nb, nb,
-                                            ram_part[(size_t) j.slot][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r]))
+                                            use_file17 ? bounce17.data() : ram_part[(size_t) j.slot][(size_t) X] + cp_lay[(size_t) l.il][(size_t) r]))
                                 bad.store(true);
                     }
 #if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
@@ -7881,18 +8065,43 @@ struct Model::Impl {
             err = "copying the CPU lane's experts from the model's files failed";
             return false;
         }
+#if defined(__linux__) && defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        if (use_file17) {
+            const auto start17 = now_ms();
+            const uint64_t room = ram_avail(true);
+            const int pinned = room != ~uint64_t{0} && room >= bytes17 + reserve17 ? pin17(spans17, false) : 0;
+            if (pinned < 0) { err = "filepin17 rollback failed"; return false; }
+            const auto post_room = ram_avail(true);
+            if (!pinned || post_room == ~uint64_t{0} || post_room < reserve17) {
+                if (pinned && !unpin17()) { err = "filepin17 memory rollback failed"; return false; }
+                std::fprintf(stderr, "ds4 filepin17 fallback=1\n");
+                use_file17 = false;
+                continue;
+            }
+            for (size_t i = 0; i < ram_chunks.size(); ++i) os::anon_free(ram_chunks[i], ram_chunk_bytes[i]);
+            ram_chunks.clear();
+            ram_chunk_bytes.clear();
+            ram_part.clear();
+            filepin17 = ram_pinned = true;
+            std::fprintf(stderr, "ds4 filepin17 active=1 pinned_bytes=%zu spans=%zu register_ms=%.2f\n",
+                         bytes17, pins17.size(), now_ms() - start17);
+        }
+#endif
+        break;
+        }
         for (const Job& j : jobs) L[(size_t) j.layer].ram[(size_t) j.e] = j.slot;
         copy_mode = true;
         ram_held = (int) jobs.size();
         double cb = 0;
         for (const Job& j : jobs) cb += (double) L[(size_t) j.layer].blob;
-        std::fprintf(stderr, "ds4: %zu of the CPU lane's %zu experts copied into RAM (%.1f GB, %d NUMA part%s) in %.1f s%s\n",
+        if (!filepin17) std::fprintf(stderr, "ds4: %zu of the CPU lane's %zu experts copied into RAM (%.1f GB, %d NUMA part%s) in %.1f s%s\n",
                      jobs.size(), hot.size(), cb / 1e9, NH, NH > 1 ? "s" : "", (now_ms() - t0) / 1000.0,
                      jobs.size() < hot.size() ? "; the others read in place" : "");
         // Every CPU-lane expert is in RAM (zero SSD reads left): disable SSD lookahead unless DS4_AHEAD was set
         // explicitly — skips wasted per-layer gate GEMVs and unlocks out-of-order serve_lane() for multi-GPU pipelining.
         if (jobs.size() == hot.size() && std::getenv("DS4_AHEAD") == nullptr)
             ahead_mode.store(0, std::memory_order_release);
+        if (filepin17) return true;
         // DS4_COPY_PIN: pin the copies, so the prompt path DMAs each expert from where it lies instead of copying it to
         // the pinned staging first (the pass streams 122 GB at 6.8 GB/s through the staging, where the RAM-to-staging
         // and DMA probes are 24 and 28 GB/s).  The CPU lane reads the same memory, and pinned 4 KB pages can cost its
@@ -8325,7 +8534,10 @@ struct Model::Impl {
             s << hl;
         }
         char line[200];
-        if (copy_mode)
+        if (filepin17)
+            std::snprintf(line, sizeof line, "ds4 filepin17 CPU experts=%d in-place bytes=%.0f threads=%d\n",
+                          ram_held, hb_, cpu_threads());
+        else if (copy_mode)
             std::snprintf(line, sizeof line, "ds4: %d routed experts on the CPU lane (%.1f GB): %d copied into RAM (%d NUMA "
                                              "parts), the rest in place in the model's files; %d threads\n",
                           nh, hb_ / 1e9, ram_held, NH, cpu_threads());
@@ -20271,7 +20483,7 @@ bool Model::thp17_ready() const {
     // Limit this experiment to fully copied DS4 arenas. Partial placement
     // can still allocate a layer cache at the first long prompt.
     if (p_->g.glm5 || !p_->pk.gguf || !p_->copy_mode || p_->store || p_->o.expert_cache ||
-        p_->ram_chunks.empty() || p_->devs.empty()) return false;
+        (p_->ram_chunks.empty() && !p_->filepin17) || p_->devs.empty()) return false;
     int cpu = 0;
     for (const auto& layer : p_->L) cpu += layer.n_exp - layer.n_vram;
     if (cpu <= 0 || p_->ram_held != cpu) return false;

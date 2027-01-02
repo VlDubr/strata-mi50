@@ -143,7 +143,7 @@ int prctl(int code, unsigned long a, unsigned long b, unsigned long c, unsigned 
 struct Impl {
     struct { bool glm5=false; } g;
     struct { bool gguf=true; } pk;
-    bool copy_mode=true, store=false;
+    bool copy_mode=true, store=false, filepin17=false;
     struct { bool expert_cache=false; } o;
     std::vector<int> ram_chunks{1};
     struct Dev { int id; };
@@ -186,6 +186,8 @@ int main() {
     p.g.glm5=true; assert(!m.thp17_ready()); p.g.glm5=false;
     p.pk.gguf=false; assert(!m.thp17_ready()); p.pk.gguf=true;
     p.ram_chunks.clear(); assert(!m.thp17_ready());
+    p.filepin17=true; assert(m.thp17_ready());
+    p.ram_held--; assert(!m.thp17_ready());
 }
 """
 
