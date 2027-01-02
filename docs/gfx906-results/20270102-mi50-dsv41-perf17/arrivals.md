@@ -79,6 +79,34 @@ The [32,768-token trial](p17j-many105.jsonl) validated the same 14 inputs, outpu
 
 **Exclude the first J wave from isolated comparisons.** With two 16,384-token clients it took 177.47 s. Extra work entered the service during this test. The first job's [timing](p17j-many105-thermal.json) includes no cooling pause. The client output remains available. Server-side counters for this mixed interval are withheld.
 
+In a [separate retry](p17j-pairretry.jsonl), the server recorded
+[exactly two requests and 32,768 input tokens](p17j-pairretry-counts.json).
+The first content arrived at 40.77 s and 82.83 s. Both responses finished
+by 84.46 s. Neither used KV, and [the monitor](p17j-pairretry-thermal.json)
+recorded no cooling pause. The first words changed to Brass and Cedar to
+prevent reuse. Both answer hashes changed. This retry checks isolated
+timing only and does not replace the first wave in a paired comparison.
+
+## Simultaneous cold prompts with 65,536 tokens in total
+
+All 14 inputs, response hashes and usage records matched between I and J.
+Each shape had one wave. The [J thermal log](p17j-many64x105-thermal.json)
+shows no cooling pause. Times start at the earliest client send.
+
+| Clients × input | First content I / J, s | Last client ready I / J, s | Wall I / J, s | Longest gap I / J, ms |
+|---|---:|---:|---:|---:|
+| 2 × 32,768 | 78.57 / 78.30 | 158.52 / 157.96 | 160.18 / 159.58 | 513 / 525 |
+| 4 × 16,384 | 42.00 / 41.77 | 161.19 / 157.53 | 162.86 / 159.16 | 143 / 256 |
+| 8 × 8,192 | 23.70 / 24.03 | 168.40 / 170.30 | 170.07 / 171.94 | 147 / 242 |
+
+The [J counters](p17j-many64x105-counters.log) show four clients in
+one 157.28 s feed. With eight clients the engine took seven in a
+145.64 s feed, then one in 24.35 s. The first six spacings between
+[client starts of content](p17j-many64x105.jsonl) had a median of
+20.37 s. The last spacing was 24.38 s. That difference leaves much
+of the 12.77 s gap between the four- and eight-client results unexplained.
+The log does not show when the eighth prompt reached the scheduler.
+
 ## Recheck from this directory
 
 ```sh
@@ -89,6 +117,7 @@ python3 -B saturation.py --series p17h p17i p17j
 python3 -B tail.py --finished --overlap-reference p17h p17i p17j
 python3 -B edges.py p17h p17i p17j
 python3 -B many.py p17h p17i p17j
+python3 -B many.py --total 65536 p17i p17j
 python3 -B tail.py p17i72 p17j72
 python3 -B tail.py p17h p17i p17j --delay 0 50 200 --waves 2
 ```

@@ -76,6 +76,25 @@ def load(root, tag, total):
     return waves, f"{tag} edge/junction/memory_C={'/'.join(map(str, peaks))} pauses={len(pauses)} pause_s={paused:.3f}"
 
 
+def isolated_retry(root, first):
+    stem = "p17j-pairretry"
+    item = json.loads((root/(stem+".jsonl")).read_text(encoding="utf-8"))
+    counts = json.loads((root/(stem+"-counts.json")).read_text(encoding="utf-8"))
+    heat = json.loads((root/(stem+"-thermal.json")).read_text(encoding="utf-8"))
+    shape, pairs, v = wave(item)
+    require(shape == first[0] == (2, 16384) and
+            all(a != b for (a, _), (b, _) in zip(first[1], pairs)), "expected two new prompts")
+    matches = [a == b for (_, a), (_, b) in zip(first[1], pairs)]
+    require(count(counts["requests"]) == 2 and count(counts["prompt_tokens"]) == 32768
+            and counts["words"] == ["Brass", "Cedar"] and counts["match"] == matches
+            and all(type(ok) is bool for ok in counts["match"]), "retry traffic or output mismatch")
+    require(count(heat["size"]) == 32768 and number(heat["seconds"]) + .001 >= v["wall"]
+            and heat["pauses"] == [], "bad isolated retry thermal data")
+    print(f"J separate 2 x 16384 with new opening words, no matched timing delta. "
+          f"First {v['first']:.3f} s, ready {v['last_first']:.3f} s, wall {v['wall']:.3f} s. "
+          f"Outputs matching old prompts {sum(matches)}/2.")
+
+
 def report(root, tags, total=32768):
     require(len(set(tags)) == len(tags), "duplicate tag")
     data = [load(root, tag, total) for tag in tags]
@@ -93,10 +112,16 @@ def report(root, tags, total=32768):
     print("Cold 64 outputs/client. Rates in tokens/s. Deltas vs first build within each shape.")
     print("clients x input  build   first_s ready_s  wall_s   prefill  d%   decode_s decode  wall_in wall_out gap_max_ms")
     for j, ((n, k), _, base) in enumerate(ref):
+        blocked = total == 32768 and n == 2
         for tag, (waves, _) in zip(tags, data):
+            if blocked and tag == "p17j":
+                print("J 2 x 16384 excluded from timing comparisons. Concurrent external activity.")
+                isolated_retry(root, waves[j])
+                continue
             v = waves[j][2]
+            delta = "    -" if blocked and tags[0] == "p17j" else f"{100*(v['prefill_tps']/base['prefill_tps']-1):+5.1f}"
             print(f"{n:7} x {k:<6} {tag:6} {v['first']:8.3f} {v['last_first']:7.3f} {v['wall']:7.3f}"
-                  f" {v['prefill_tps']:8.2f} {100*(v['prefill_tps']/base['prefill_tps']-1):+5.1f}"
+                  f" {v['prefill_tps']:8.2f} {delta}"
                   f" {v['span']:9.3f} {v['decode_tps']:6.2f} {v['input_wall_tps']:8.2f}"
                   f" {v['output_wall_tps']:8.2f} {v['gap_ms']:10.1f}")
 

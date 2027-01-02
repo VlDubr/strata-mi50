@@ -40,11 +40,47 @@ All nine answer hashes matched the three controls. The longest control included 
 * A monitoring exception ended the first A wear attempt at startup. The successful retry is in the [storage report](storage.md). The first G cold run stopped after a transient GPU telemetry read failure. Its [partial record](p17g-partial-131072-thermal.json) is separate. The completed retry used the same binary and a cold prompt. Subsequent runs retry only transient telemetry reads and retain the thermal cutoffs.
 * A separate continuous 38-wave late-arrival experiment on H reached the 100 °C junction guard at the standard limit. Its first seven waves are excluded. The comparison for this workload uses a 105 W cap on each card throughout.
 
+The [Engram replay](egtrace17.md) compares 512 MiB, 2 GiB and 4 GiB
+of cached row data. It separates the effect of the working set during
+a run from the choice of rows to keep across a restart. The
+[long retrieval tests](novels17.md) track actual worker reads, cooling
+pauses and answers for documents with thousands of distinct records.
+
+## From the first installation to J
+
+[The original HTTP protocol](../20261230-mi50x4-v0247-dsv41/README.md)
+uses one 16-token warm-up, then three waves at each client count.
+Each client generates 128 tokens. Each cell gives median decode per
+stream after first content and aggregate throughput over the whole wave.
+All rates are tokens/s. This series has a different warm-up and sample
+count from the ten-wave comparison above.
+
+| Clients | As found | Same image after restart | perf16e | J | J aggregate vs restart |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 21.47 / 21.48 | 23.98 / 23.97 | 40.15 / 40.05 | 45.84 / 45.71 | +90.67% |
+| 2 | 18.44 / 36.68 | 21.63 / 42.94 | 40.13 / 79.32 | 45.49 / 89.86 | +109.30% |
+| 4 | 14.29 / 56.37 | 16.74 / 65.98 | 36.92 / 143.45 | 41.88 / 160.33 | +142.98% |
+| 8 | 9.01 / 70.78 | 10.90 / 85.15 | 27.82 / 212.71 | 31.69 / 241.96 | +184.16% |
+
+The [J rerun](p17jhistory-decode.jsonl) matched all 45 token and reuse
+counts from both December controls and perf16e. It matched 45 of 45
+answer hashes from perf16e and none from either December control.
+The December report also records changes after a restart. Differences
+from December include deployment and placement changes. These numbers
+cannot establish equal output quality across all releases.
+
+Both [3,401-token requests](p17jhistory-long.jsonl) reused 3,400 tokens.
+The server spent 39.7 ms and 41.6 ms on the prompt phase. Effective
+prefill was 85,668 and 81,755 tokens/s including the reused prefix.
+Only one new input token required evaluation per request. Use the
+zero-reuse table above for real prefill. Both responses matched perf16e.
+
 ## Recheck the measurements
 
 Run these commands from this directory in the checkout. The scripts use the Python standard library and local evidence files. Host-to-device byte counts refer to expert copies. Estimates for alternative slot counts come from replay of the same access order.
 
 ```sh
+python3 -B original.py p17j
 python3 -B overview.py p17a p17b p17c p17d p17e p17f p17g p17h p17i p17j
 python3 -B overview.py --full --reject-changes p17h p17i p17j
 python3 -B summary17.py p17h p17i p17j
