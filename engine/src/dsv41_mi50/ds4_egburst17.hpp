@@ -15,6 +15,13 @@ struct EgBurst17 {
     static constexpr uint64_t shrink_below = 14ull << 30;
     static constexpr size_t block = EgRowCache::kBlock;
 
+    // Two 3072-token batches, two tables with 24 keys each. A partial
+    // grant can round up by at most block-1 slots.
+    static constexpr size_t reserve_rows = 2 * 3072 * 48;
+    static bool needs(const EgRowCache& c, bool ahead) {
+        return c.csize_ <= c.ccap_ && (ahead ? c.ccap_ - c.csize_ < reserve_rows : c.csize_ == c.ccap_);
+    }
+
     static bool number(const std::string& text, uint64_t& value) {
         if (text.size() < 2 || text.back() != '\n') return false;
         value = 0;
@@ -70,9 +77,16 @@ struct EgBurst17 {
 
     // Called with the cache lock. Allocate everything before publishing a
     // grant. Never reinterpret the short final block as a full one.
-    static bool grow(EgRowCache& c) noexcept try {
+    static bool grow(EgRowCache& c, bool ahead = false) noexcept try {
         if (!c.compact_ || c.cbytes_ != 144 || c.ccap_ < base ||
-            c.csize_ != c.ccap_ || c.ccap_ >= limit) return false;
+            !needs(c, ahead) || c.ccap_ >= limit) return false;
+        // Base storage is lazy. Materialize missing blocks one per turn
+        // before granting any extension. Once above base, every block
+        // through ccap_ exists, including unused blocks retired by trim.
+        const size_t count = c.cslot_blocks_.size();
+        if (count != c.cpay_blocks_.size() || count != c.cref_blocks_.size() ||
+            count < (c.csize_ + block - 1) / block || count > (c.ccap_ + block - 1) / block ||
+            (c.ccap_ > base && count * block != c.ccap_)) return false;
         const size_t max_blocks = (limit + block - 1) / block;
         c.cslot_blocks_.reserve(max_blocks);
         c.cpay_blocks_.reserve(max_blocks);
@@ -81,10 +95,13 @@ struct EgBurst17 {
         auto pay = page<uint8_t, block * 144>();
         std::unique_ptr<uint64_t[]> refs(new uint64_t[block / 64]());
         const size_t tail = c.ccap_ % block;
-        if (tail) {
-            std::copy_n(c.cslot_blocks_.back().get(), tail, slots.get());
-            std::memcpy(pay.get(), c.cpay_blocks_.back().get(), tail * 144);
-            std::copy_n(c.cref_blocks_.back().get(), (tail + 63) / 64, refs.get());
+        if (tail && count * block > c.ccap_) {
+            // Only initialized rows of the existing short base block.
+            const size_t start = c.ccap_ - tail;
+            const size_t used = c.csize_ > start ? c.csize_ - start : 0;
+            std::copy_n(c.cslot_blocks_.back().get(), used, slots.get());
+            std::memcpy(pay.get(), c.cpay_blocks_.back().get(), used * 144);
+            std::copy_n(c.cref_blocks_.back().get(), (used + 63) / 64, refs.get());
             c.cslot_blocks_.back() = std::move(slots);
             c.cpay_blocks_.back() = std::move(pay);
             c.cref_blocks_.back() = std::move(refs);
@@ -93,7 +110,7 @@ struct EgBurst17 {
             c.cpay_blocks_.push_back(std::move(pay));
             c.cref_blocks_.push_back(std::move(refs));
         }
-        c.ccap_ = std::min(limit, c.ccap_ + block - tail);
+        c.ccap_ = std::min(limit, std::max(c.ccap_, c.cslot_blocks_.size() * block));
         return true;
     } catch (...) { return false; }
 
@@ -118,11 +135,12 @@ struct EgBurst17 {
     static std::unique_ptr<EgBurst17> start(EgRowCache& cache, std::mutex& mu,
                                             bool model_ok, Probe probe) noexcept try {
         const char* flag = std::getenv("DS4_MI50_EGBURST17");
-        if (!flag || std::strcmp(flag, "1") || sizeof(void*) != 8 || !model_ok || !cache.compact() ||
+        const bool ahead = flag && !std::strcmp(flag, "2");
+        if ((!ahead && (!flag || std::strcmp(flag, "1"))) || sizeof(void*) != 8 || !model_ok || !cache.compact() ||
             cache.bytes() != 144 || cache.capacity() != base) return {};
         auto owner = std::make_unique<EgBurst17>();
-        owner->worker = std::thread([self = owner.get(), &cache, &mu, probe] {
-            self->run(cache, mu, probe);
+        owner->worker = std::thread([self = owner.get(), &cache, &mu, probe, ahead] {
+            self->run(cache, mu, probe, ahead);
         });
         return owner;
     } catch (...) { return {}; }
@@ -152,7 +170,7 @@ private:
     }
 
     template<class Probe>
-    void run(EgRowCache& c, std::mutex& mu, Probe probe) noexcept try {
+    void run(EgRowCache& c, std::mutex& mu, Probe probe, bool ahead) noexcept try {
         using Clock = std::chrono::steady_clock;
         auto next = Clock::time_point::min();
         unsigned delay = 500;
@@ -160,7 +178,7 @@ private:
         while (!wait(delay)) {
             {
                 std::lock_guard<std::mutex> lock(mu);
-                if (c.ccap_ == base && (failed || c.csize_ < base)) {
+                if (c.ccap_ == base && (failed || !needs(c, ahead))) {
                     if (failed) break;
                     delay = 500;
                     next = Clock::time_point::min();
@@ -184,11 +202,15 @@ private:
                 delay = available < (8ull << 30) ? 0 : 1;
             } else if (available >= grow_at && c.ccap_ < limit) {
                 delay = 100;
-                if (c.csize_ < c.ccap_) continue;
+                if (!needs(c, ahead)) continue;
                 // Discard a sample that expired while waiting for the cache.
                 if (Clock::now() >= next) continue;
-                if (grow(c)) {
-                    ++grants;
+                const size_t before = c.ccap_;
+                if (grow(c, ahead)) {
+                    // One block per lock. Sample expiry and Stop are checked
+                    // between steps, including initial base materialization.
+                    if (ahead) delay = 1;
+                    if (before != c.ccap_) ++grants;
                     peak = std::max(peak, c.ccap_);
                 } else {
                     failed = true;
