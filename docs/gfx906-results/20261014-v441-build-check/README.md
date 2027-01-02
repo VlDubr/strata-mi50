@@ -1,6 +1,6 @@
 # v0.1.44.1 build check on T5810 (2026-10-14)
 
-Raw evidence for the [v0.1.44.1 build check](../../GFX906.md#v01441-build-check-on-t5810-2026-10-14-02080215-utc).
+Raw evidence for the [v0.1.44.1 build check](../../GFX906.md#v01441-build-check-on-t5810-2026-10-14-0208-0215-utc).
 
 - `build-identity.json` — the merge, the two gfx906 build fixes, the pin, both staged artifacts.
 - `artifact-hashes.txt` — full shas of the merge and fix commits, both staged artifacts, and the two
