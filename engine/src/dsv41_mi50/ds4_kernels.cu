@@ -3472,6 +3472,63 @@ static void mi50_prompt_attn17_launch(const float* q, const uint16_t* win, const
 }
 #endif
 
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+bool mi50_short_identity17(const Rows& lim, const AttnRows& ar, int win_stride,
+                           int heads, int hd, int T, int top_stride, int cand_stride, int blk, int blocks,
+                           const AttnScratch& scr) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("DS4_MI50_SHORT_ATT17");
+        return v && !std::strcmp(v, "1");
+    }();
+    if (!enabled || T < 1 || T > 2 || lim.gen || lim.use_cand_mask ||
+        (lim.R != 1 && lim.R != 2) || top_stride != 512 || cand_stride != 2048 || blk != 8 || blocks != 2048 ||
+        (win_stride != 0 && win_stride != 129) || !scr.rows || scr.max_t < T || scr.cap != 512 ||
+        split_enabled() || !mi50_index14_enabled()) return false;
+    bool any = false;
+    for (int t = 0; t < T; ++t) {
+        const int n = lim.n[t];
+        if (n < 0 || n > 512 || lim.k[t] != n || ar.nsel[t] != n ||
+            ar.win0[t] < 0 || ar.nwin[t] < 1 || ar.nwin[t] > 128 ||
+            ar.win0[t] != 129 + (win_stride ? 0 : t) - ar.nwin[t]) return false;
+        any |= n > 0;
+    }
+    return any && mi50_decode_attention(ar, heads, hd, T, top_stride, win_stride);
+}
+
+// One wave per selected row. No block consumes an index written by another.
+// Preserve the exact prefixes of both lists for the following layers.
+__global__ void __launch_bounds__(64) short_unpack17(KvPtrs kv, AttnRows ar, int* ids,
+                                                     int* cand, uint16_t* out) {
+    const int t = blockIdx.y, i = blockIdx.x, j = threadIdx.x;
+    if (i >= ar.nsel[t]) return;
+    const int row = t * 512 + i;
+    if (!j) {
+        ids[row] = i;
+        if (cand && i < (ar.nsel[t] + 7) / 8) cand[t * 2048 + i] = i;
+    }
+    const uint8_t* src = kv.ptr[t] + (size_t) i * kv_row_bytes(kKvFp4, 512);
+    uint32_t v;
+    __builtin_memcpy(&v, src + j * 4, sizeof(v));
+    const float k = e4m3_value(src[256 + j / 2]) * 16384.0f;
+    uint32_t bits[4];
+#pragma unroll
+    for (int p = 0; p < 4; ++p) {
+        const uint32_t b = v >> (8 * p);
+        const float lo = e2m1_val14(b) * k, hi = e2m1_val14(b >> 4) * k;
+        bits[p] = (__float_as_uint(lo) >> 16) | (__float_as_uint(hi) & 0xffff0000u);
+    }
+    ((uint4*) (out + row * 512))[j] = make_uint4(bits[0], bits[1], bits[2], bits[3]);
+}
+
+void mi50_short_att17(const float* q, const uint16_t* win, int win_stride, const KvPtrs& kv,
+                      int* ids, int* cand, const AttnRows& ar, const float* sink, int T, float scale,
+                      float* out, cudaStream_t s, const AttnScratch& scr) {
+    const int most = T == 1 ? ar.nsel[0] : std::max(ar.nsel[0], ar.nsel[1]);
+    strata_ds4_launch(short_unpack17, dim3(most, T), 64, 0, s, kv, ar, ids, cand, scr.rows);
+    mi50_decode_attn_launch(q, win, win_stride, &scr, ar, sink, T, scale, out, s);
+}
+#endif
+
 void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int* sel, int sel_stride,
                  const AttnRows& a, const float* sink, int heads, int d, int T, float scale, float* out, cudaStream_t s,
                  int ckv_fmt, int heads_per_block, const AttnScratch* scr) {

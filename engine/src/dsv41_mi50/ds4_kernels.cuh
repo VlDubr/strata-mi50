@@ -228,6 +228,16 @@ void sparse_attn(const float* q, const uint16_t* win, const void* ckv, const int
 void sparse_attn_multi(const float* q, const uint16_t* win, int win_stride, const KvPtrs& ckv, const int* sel,
                        int sel_stride, const AttnRows& a, const float* sink, int heads, int d, int T, float scale,
                        float* out, cudaStream_t s, const AttnScratch* scr);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+// Only an all-keys index source can replace its identity picks with this
+// launch. Call after the compressor has published the new packed KV rows.
+bool mi50_short_identity17(const Rows& lim, const AttnRows& ar, int win_stride,
+                           int heads, int hd, int T, int top_stride, int cand_stride, int blk, int blocks,
+                           const AttnScratch& scr);
+void mi50_short_att17(const float* q, const uint16_t* win, int win_stride, const KvPtrs& kv,
+                      int* ids, int* cand, const AttnRows& ar, const float* sink, int T, float scale,
+                      float* out, cudaStream_t s, const AttnScratch& scr);
+#endif
 /// The window buffer: ext[r] = ring[(p0 - n + r) % n] for the n rows before p0 (zeros before position 0); afterwards
 /// ring[(p0 + t) % n] = ext[n + t] for t < T.  The ring's rows kKvFp8 (each group of 32 at the smallest power-of-two
 /// scale its BF16 values fit under: exact for values on the FP8 grid, the window's), the window buffer's BF16 (p0 = n:

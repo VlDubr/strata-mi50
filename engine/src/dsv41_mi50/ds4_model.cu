@@ -17174,6 +17174,9 @@ struct Model::Impl {
         }
         const void* ckv = nullptr;
         int ckv_fmt = kKvFp4;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        bool short_att17 = false;
+#endif
         if (l.ratio > 0) {
             Src& sr = srcs[(size_t) l.src];
             const int R = l.ratio;
@@ -17211,6 +17214,7 @@ struct Model::Impl {
                 lim.k[t] = std::min(g.ix_topk, lim.n[t]);
                 clen_max = std::max(clen_max, lim.n[t]);
             }
+            for (int t = 0; t < T; ++t) ar.nsel[t] = lim.n[t] > 0 ? wp.topk[l.il][r0 + t] : 0;
             if (l.ix_src) {
                 Src& ks = srcs[(size_t) l.ik_src];
                 if (l.owns_k && ng > 0) {
@@ -17256,8 +17260,16 @@ struct Model::Impl {
                                       1.0f / std::sqrt((float) g.ix_hd) / std::sqrt((float) g.ix_heads), d.iw, 64, s);
                     }
                     if (all_keys) {
-                        if (l.cand_src) identity_candidates(lim, T, d.bm, cand_r, s);
-                        topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                        short_att17 = !dump_s && !l.mtp && !g.glm5 && g.win == 128 && d.ext &&
+                            mi50_short_identity17(lim, ar, 0, NHL, HD, T, (int) topk_stride(),
+                                                  (int) cand_stride(), g.cand_blk, g.cand_topk, d.attn_scr);
+                        if (!short_att17)
+#endif
+                        {
+                            if (l.cand_src) identity_candidates(lim, T, d.bm, cand_r, s);
+                            topk(d.scores, ss, T, lim, nullptr, 0, 1, topk_r, (int) topk_stride(), s);
+                        }
                     } else if (l.uses_cand && restrict_) {
                         Rows cl;   // the candidate positions of each query: its blocks x blk
                         cl.R = R;
@@ -17330,7 +17342,6 @@ struct Model::Impl {
             }
             if (ng > 0) dump_sub(d, "latent", l.il, p0, ng, d.latent, (size_t) ng * HD * 4);
             dump_sub(d, "topk", l.il, p0, T, topk_r, (size_t) T * topk_stride() * 4);
-            for (int t = 0; t < T; ++t) ar.nsel[t] = lim.n[t] > 0 ? wp.topk[l.il][r0 + t] : 0;
             ckv = (*A.ckv)[(size_t) l.dev];
         }
         if (l.mtp) {   // the block's rows (BF16), after the ring's in ext, as every query's selection
@@ -17339,8 +17350,18 @@ struct Model::Impl {
             iota_rows(topk_r, T, T, (int) topk_stride(), s);
         }
         if (NHL > 0) {
-            sparse_attn(q, d.ext, ckv, topk_r, (int) topk_stride(), ar, l.sink, NHL, HD, T,
-                        1.0f / std::sqrt((float) HD), o_r, s, ckv_fmt, 0, &d.attn_scr);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (short_att17) {
+                KvPtrs ckvp{};
+                for (int t = 0; t < T; ++t) ckvp.ptr[t] = (const uint8_t*) ckv;
+                mi50_short_att17(q, d.ext, 0, ckvp, topk_r, l.cand_src ? cand_r : nullptr,
+                                 ar, l.sink, T, 1.0f / std::sqrt((float) HD), o_r, s, d.attn_scr);
+            } else
+#endif
+            {
+                sparse_attn(q, d.ext, ckv, topk_r, (int) topk_stride(), ar, l.sink, NHL, HD, T,
+                            1.0f / std::sqrt((float) HD), o_r, s, ckv_fmt, 0, &d.attn_scr);
+            }
             dump_sub(d, "o", l.il, p0, T, o_r, (size_t) T * HQ * 4);
             Finish fo;
             fo.rd = g.rd;
@@ -17395,6 +17416,9 @@ struct Model::Impl {
             ar.nsel[t] = 0;
         }
         KvPtrs ckvp;
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+        bool short_att17 = false;
+#endif
         if (l.ratio > 0) {
             const int R = l.ratio;
             // the groups the rows complete: row t's own conversation's, into latent's row out_row[t] (-1: none)
@@ -17442,6 +17466,7 @@ struct Model::Impl {
                     cand_mask |= 1u << t;
                 }
             }
+            for (int t = 0; t < T; ++t) ar.nsel[t] = lim.n[t] > 0 ? wp.topk[l.il][t] : 0;
             if (l.ix_src) {
                 Src& ks = srcs[(size_t) l.ik_src];
                 if (l.owns_k && ng_tot > 0) {   // the index keys: the weight read once for all the completed groups
@@ -17473,8 +17498,16 @@ struct Model::Impl {
                     // the query projection and the scoring stay out if no candidate ranking is needed
                     const bool all_keys = all_fit && !any_restrict && (!l.cand_src || clen_max <= index_identity_limit(l));
                     if (all_keys) {
-                        if (l.cand_src) identity_candidates(lim, T, d.bm, d.cand, s);
-                        topk(d.scores, ss, T, lim, nullptr, 0, 1, d.topk, (int) topk_stride(), s);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+                        short_att17 = !dump_s && !l.mtp && !g.glm5 && g.win == 128 && d.ext &&
+                            mi50_short_identity17(lim, ar, g.win + 1, NHL, HD, T, (int) topk_stride(),
+                                                  (int) cand_stride(), g.cand_blk, g.cand_topk, d.attn_scr);
+                        if (!short_att17)
+#endif
+                        {
+                            if (l.cand_src) identity_candidates(lim, T, d.bm, d.cand, s);
+                            topk(d.scores, ss, T, lim, nullptr, 0, 1, d.topk, (int) topk_stride(), s);
+                        }
                     } else {
                         if (!mv(d, {job(l.i_wq_b, d.qr, d.iq, T, g.q_lora, (size_t) g.ix_heads * g.ix_hd)}, err)) return false;
                         Finish fi;
@@ -17556,12 +17589,19 @@ struct Model::Impl {
                             return false;
                     }
             }
-            for (int t = 0; t < T; ++t) ar.nsel[t] = lim.n[t] > 0 ? wp.topk[l.il][t] : 0;
             for (int t = 0; t < T; ++t) ckvp.ptr[t] = ar.nsel[t] > 0 ? (*As[t].ckv)[(size_t) l.dev] : nullptr;
         }
         if (NHL > 0) {
-            sparse_attn_multi(d.q, d.ext, g.win + 1, ckvp, d.topk, (int) topk_stride(), ar, l.sink, NHL, HD, T,
-                              1.0f / std::sqrt((float) HD), d.o, s, &d.attn_scr);
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+            if (short_att17) {
+                mi50_short_att17(d.q, d.ext, g.win + 1, ckvp, d.topk, l.cand_src ? d.cand : nullptr,
+                                 ar, l.sink, T, 1.0f / std::sqrt((float) HD), d.o, s, d.attn_scr);
+            } else
+#endif
+            {
+                sparse_attn_multi(d.q, d.ext, g.win + 1, ckvp, d.topk, (int) topk_stride(), ar, l.sink, NHL, HD, T,
+                                  1.0f / std::sqrt((float) HD), d.o, s, &d.attn_scr);
+            }
             Finish fo;
             fo.rd = g.rd;
             fo.vpp = NHL;
