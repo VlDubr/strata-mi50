@@ -8,10 +8,12 @@
 
 namespace strata::ds4 {
 
-// Return the projection size including 256-row padding, or zero without
+// Return the projection size including whole projection tiles, or zero without
 // touching host if the plan cannot save a tile or a probe chain is too long.
-inline int eg_unique17(uint8_t* host, int rows, size_t stride) {
-    if (!host || rows < 512 || rows > 4096 || rows % 256 || stride != 6336) return 0;
+inline int eg_unique17(uint8_t* host, int rows, size_t stride, int tile = 256) {
+    // Refuse an unprofitable prefix before writing any inverse or gather indices.
+    if ((tile != 256 && tile != 768) || rows < 2 * tile || rows % tile) return 0;
+    if (!host || rows > 4096 || stride != 6336) return 0;
     constexpr int cols = 24, pitch = 256, used = 8 * 18;
     constexpr unsigned bits = 13, buckets = 1u << bits;
     uint16_t slots[buckets]{};  // unique index + 1, zero for empty
@@ -31,7 +33,7 @@ inline int eg_unique17(uint8_t* host, int rows, size_t stride) {
         for (int probe = 0; ; ++probe, j = (j + 1) & (buckets - 1)) {
             if (probe == 32) return 0;
             if (!slots[j]) {
-                if (count == rows - 256) return 0;
+                if (count == rows - tile) return 0;
                 representative[count] = (uint16_t) t;
                 inverse[t] = (uint16_t) count;
                 ++count;
@@ -54,7 +56,7 @@ inline int eg_unique17(uint8_t* host, int rows, size_t stride) {
         const uint16_t pair[2] = {inverse[t], t < count ? representative[t] : uint16_t{0}};
         std::memcpy(host + (size_t) t * stride + 6332, pair, sizeof(pair));
     }
-    return (count + 255) & ~255;
+    return ((count + tile - 1) / tile) * tile;
 }
 
 }  // namespace strata::ds4

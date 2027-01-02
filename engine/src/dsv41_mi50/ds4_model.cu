@@ -13659,9 +13659,19 @@ struct Model::Impl {
             // before filling it again. The row maps fit in IQ4_NL's unused scale area.
             const char* compact = std::getenv("DS4_MI50_EGUNIQUE17");
             // A YOCO split can submit two transfers from one host slot. Leave it immutable.
-            const int projected = slab17 && eg_compact && compact && !std::strcmp(compact, "1") &&
-                                  eg_fmt[(size_t) l.eg] == 2 && yoco_layer() < 0
-                ? strata::ds4::eg_unique17(host, T, per) : 0;
+            const bool prefix17 = compact && !std::strcmp(compact, "2");
+            const bool legacy17 = compact && !std::strcmp(compact, "1");
+            const int head17 = prefix17 ? T / 768 * 768 : T;
+            const bool candidate17 = legacy17 || (prefix17 && pk.gguf && !o.expert_cache &&
+                                                   head17 >= 2304 && T <= 4096);
+            const int fmt17 = eg_fmt[(size_t) l.eg];
+            const bool ready17 = slab17 && eg_compact && fmt17 == 2 && candidate17 && yoco_layer() < 0;
+            // Keep every projected slab 768 rows even before FAT17 is ready. DENSE17=2
+            // only coalesces full slabs. The ordinary tail starts at the same row as before.
+            const int projected = ready17 ? strata::ds4::eg_unique17(host, head17, per, prefix17 ? 768 : 256) : 0;
+            if (prefix17 && std::getenv("DS4_FLOW_STATS"))
+                std::fprintf(stderr, "ds4 eghead17 gpu=%d layer=%d rows=%d head=%d projected=%d slab=%d compact=%d fmt=%d yoco=%d candidate=%d\n",
+                             d.id, l.il, T, head17, projected, (int) slab17, (int) eg_compact, fmt17, yoco_layer(), (int) candidate17);
             if (projected && std::getenv("DS4_FLOW_STATS"))
                 std::fprintf(stderr, "ds4 egunique17 gpu=%d layer=%d rows=%d projected=%d\n", d.id, l.il, T, projected);
 #endif
@@ -13672,15 +13682,16 @@ struct Model::Impl {
             // recycling c.eg_x in <=256-row pieces; stream order serializes the reused slab and tiles.
             if (projected) {
                 for (int s0 = 0; s0 < projected; s0 += ev.rows) {
-                    // Keep the 256-row GEMM shape, padding the last group with row zero.
+                    // Pad the last projection tile with row zero.
                     const int ns = std::min(ev.rows, projected - s0);
                     eg_input17(c.eg_rows, s0, ns, ev.x16, s);
                     if (!gemm(d, c, l.eg_wkv, ev.x16, cols * ehd, ns, ev.kv, (H + 1) * D, 0.0f, err, ev.group))
                         return false;
-                    eg_gate17(c.h, ev.kv, l.eg_w, T, g.eps, c.eg_rows, s0, ns, s);
+                    eg_gate17(c.h, ev.kv, l.eg_w, head17, g.eps, c.eg_rows, s0, ns, s);
                 }
-            } else if (slab17) {
-                for (int s0 = 0; s0 < T; s0 += ev.rows) {
+            }
+            if (slab17) {
+                for (int s0 = projected ? head17 : 0; s0 < T; s0 += ev.rows) {
                     const int ns = std::min(ev.rows, T - s0);
                     for (int q0 = 0; q0 < ns; q0 += ev.piece) {
                         const int nq = std::min(ev.piece, ns - q0);

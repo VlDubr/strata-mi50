@@ -25,7 +25,9 @@ def section(first, after):
 
 def harness():
     # Use the actual production gemm() and the actual layer_chunk Engram loop.
-    return (TEST.replace("@GEMM@", section("    bool gemm(Dev& d, Chunk& c,", "    // ---- the busy experts"))
+    fat = (SRC / "ds4_fat17.hpp").read_text(encoding="utf-8")
+    fuse = fat[fat.index("    bool fuse_engram("):fat.index("    bool latent(")]
+    return (TEST.replace("@FUSE@", fuse).replace("@GEMM@", section("    bool gemm(Dev& d, Chunk& c,", "    // ---- the busy experts"))
             .replace("@BLOCK@", section("        // Engram, in slabs of 256 tokens", "        prof_mark(d, 4);")))
 
 
@@ -45,6 +47,18 @@ TEST = r"""
 #include <string>
 #include <vector>
 using std::size_t;
+// Exercise gemm()'s actual 768-row coalescing branch without linking ROCm.
+#if defined(STRATA_USE_HIP) && defined(STRATA_EXPERIMENTAL_GFX906)
+#define STRATA_ROCBLAS_AVAILABLE 1
+#endif
+using hipStream_t = int;
+bool coalesce = false;
+struct FatMock : strata::ds4::Fat17Gemm {
+    int stream = 0, engram = 0, engram_refused = 0;
+    bool enabled = true, dense2 = false;
+@FUSE@
+    template<class... A> bool latent(A...) { assert(false); return false; }
+};
 using strata::ds4::Engram17View;
 
 constexpr int kH = 4, kD = 5120, kCols = 24, kEhd = 256;
@@ -196,7 +210,7 @@ int cublasGemmEx(int handle, int ta, int tb, int nc, int nr, int k, const float*
     assert(w == trace.w16 && wt == CUDA_R_16F && xt == CUDA_R_16F && yt == CUDA_R_32F);
     assert(ldw == k && k == trace.last_k && k == kWidth);
     assert(nc == trace.last_nc && nc > 0 && nc % 128 == 0 && trace.last_col + nc <= kOut);
-    assert(ldx == kWidth && ldy == kOut && nr > 0 && nr <= 256);
+    assert(ldx == kWidth && ldy == kOut && nr > 0 && (nr <= 256 || (coalesce && nr == 768)));
     assert(compute == CUBLAS_COMPUTE_32F && algo == CUBLAS_GEMM_DEFAULT_TENSOR_OP);
     assert(trace.st == 0 && *beta == 0.0f);
     const uint64_t op = (uint64_t) (uintptr_t) output;
@@ -330,7 +344,9 @@ struct Dev {
     int id = 0;
 };
 struct Chunk {
-    strata::ds4::Fat17Gemm fat17;
+    FatMock fat17;
+    uint16_t* x16 = nullptr;
+    float *qr = nullptr, *kvr = nullptr;
     int C = kMaxC;
     int A = 768;
     int HQ = 32768;
@@ -343,6 +359,7 @@ struct Chunk {
     int blas = 13;
 };
 struct Pk {
+    bool gguf = true;
     int eg_ngram = 4;
     int eg_heads = 8;
     int eg_hd = 256;
@@ -398,6 +415,7 @@ struct Model {
     Pk pk;
     G g;
     Layer l;
+    struct { bool expert_cache = false; } o;
     bool eg_compact = false;
     int yoco = -1;
     int yoco_layer() const { return yoco; }
@@ -465,6 +483,7 @@ struct Model {
         trace.y_base[1] = (uint64_t) (uintptr_t) (reinterpret_cast<uint8_t*>(c.o) +
                                                    (size_t) 768 * kWidth * sizeof(uint16_t));
         gate_sizes.clear();
+        c.fat17.dense2 = coalesce;
         const int H = kH;
         const int D = kD;
         Wp wp;
@@ -496,8 +515,9 @@ std::vector<Ev> expected_events(int T, bool batched) {
             for (int tile = 0; tile < kOut / 1280; ++tile) {
                 const int col = tile * 1280;
                 out.push_back(Ev{'r', -1, col, 1280, 0, kWidth, 0, 0, 0, 0, 0.0f});
-                for (int r = 0; r < ns; r += 256)
-                    out.push_back(Ev{'g', 1, col, 1280, std::min(256, ns - r), kWidth, kWidth, kOut, r, r, 0.0f});
+                const int step = coalesce && ns == 768 ? 768 : 256;
+                for (int r = 0; r < ns; r += step)
+                    out.push_back(Ev{'g', 1, col, 1280, std::min(step, ns - r), kWidth, kWidth, kOut, r, r, 0.0f});
             }
         }
     }
@@ -538,7 +558,14 @@ void projected_parity() {
         uint8_t* host = m.host[1] + m.c.C*kPer;
         std::vector<int> keys(T), ids(distinct,-1), first, inverse;
         for (int t=0;t<T;++t) keys[t]=t%distinct;
-        std::shuffle(keys.begin(),keys.end(),std::mt19937(13579));
+        const bool prefix = mode && !std::strcmp(mode,"2");
+        const int head = prefix ? T / 768 * 768 : T;
+        std::shuffle(keys.begin(), keys.begin()+head, std::mt19937(13579));
+        // Distinct tail payloads ensure any earlier start or gate spill is visible.
+        if (prefix) {
+            ids.resize(distinct + T-head, -1);
+            for (int t=head; t<T; ++t) keys[t]=distinct+t-head;
+        }
         for (int t=0;t<T;++t) {
             const int key = keys[t];
             auto* p = host + t*kPer;
@@ -572,12 +599,12 @@ void projected_parity() {
         proj.host=host;
         proj.device=m.c.eg_rows;
         proj.hidden=m.c.h;
-        proj.visits.assign(T,0);
+        proj.visits.assign(projected ? head : T,0);
         proj.projected=projected;
         proj.expected=original;
         if (projected) {
-            assert((int)first.size()==distinct && inverse != keys);
-            for (int t=0;t<T;++t) {
+            assert((int)first.size()==distinct+T-head && inverse != keys);
+            for (int t=0;t<head;++t) {
                 uint16_t map[2] = {uint16_t(inverse[t]),uint16_t(t < distinct ? first[t] : 0)};
                 std::memcpy(proj.expected.data()+(t+1)*kPer-4, map, 4);
             }
@@ -594,11 +621,13 @@ void projected_parity() {
             return;
         }
         assert(proj.inputs==projected && proj.gated==projected);
-        assert(same_events(trace.evs, expected_events(projected ? projected : T, slab && kGfx906)));
+        assert(same_events(trace.evs, expected_events(projected ? projected+T-head : T, slab && kGfx906)));
         if (projected) {
             assert(proj.batches == expected_gate(projected,true));
-            assert(proj.visits == std::vector<int>(T,1));
-            assert(gate_sizes == std::vector<int>(T,1));
+            assert(proj.visits == std::vector<int>(head,1));
+            std::vector<int> gates(head,1);
+            if (head < T) gates.push_back(T-head);
+            assert(gate_sizes == gates);
         } else {
             assert(proj.batches.empty() && gate_sizes == expected_gate(T,slab && kGfx906));
         }
@@ -621,6 +650,33 @@ void projected_parity() {
     test(3072,931,"1",true,2,true,1024);
     for (auto error : {Projection::Copy,Projection::Event,Projection::Gemm})
         test(512,73,"1",true,2,true,256,error);
+    coalesce = kGfx906;
+    test(3049,1536,"2",true,2,true,1536);
+    test(3047,769,"2",true,2,true,1536);
+    test(2979,768,"2",true,2,true,768);
+    test(3035,37,"2",true,2,true,768);
+    test(3072,2304,"2",true,2,true,2304);
+    test(3072,2305,"2",true,2,true,0);
+    test(3049,1537,"2",true,2,true,0);
+    test(3049,700,"1",true,2,true,0);
+    test(3049,700,"2x",true,2,true,0);
+    test(2303,700,"2",true,2,true,0);
+    test(2304,700,"2",false,2,true,0);
+    test(2304,700,"2",true,1,true,0);
+    test(2304,700,"2",true,2,false,0);
+    m.yoco = 20;
+    test(2304,700,"2",true,2,true,0);
+    m.yoco = -1;
+    m.pk.gguf = false;
+    test(2304,700,"2",true,2,true,0);
+    m.pk.gguf = true;
+    m.o.expert_cache = true;
+    test(2304,700,"2",true,2,true,0);
+    m.o.expert_cache = false;
+    coalesce = false;
+    test(3049,769,"2",true,2,true,1536);
+    for (auto error : {Projection::Copy,Projection::Event,Projection::Gemm})
+        test(3035,769,"2",true,2,true,1536,error);
     proj=Projection{};
     unsetenv("DS4_MI50_EGUNIQUE17");
 }
